@@ -1,0 +1,620 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { io, Socket } from 'socket.io-client';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Clock,
+  Code2,
+  Copy,
+  Lightbulb,
+  Lock,
+  Pause,
+  PenTool,
+  Play,
+  RotateCcw,
+  Terminal,
+} from 'lucide-react';
+import { PROBLEM_BANK, findProblem } from '../../shared/problems';
+import type {
+  EvaluationState,
+  Language,
+  Participant,
+  Role,
+  RoomPublicState,
+  RunOutput,
+  TimerState,
+  WhiteboardStroke,
+} from '../../shared/types';
+import { runCodeLocally } from '../utils/sandboxRunner';
+import { CodeEditor } from './CodeEditor';
+import { RubricPanel } from './RubricPanel';
+import { Whiteboard } from './Whiteboard';
+
+interface InterviewRoomProps {
+  roomId: string;
+  userName: string;
+  interviewerKey: string | null;
+  onExit: () => void;
+}
+
+function computeDisplaySeconds(timer: TimerState): number {
+  if (!timer.running) return Math.max(0, Math.round(timer.remainingSec));
+  return Math.max(0, Math.round(timer.remainingSec - (Date.now() - timer.updatedAt) / 1000));
+}
+
+function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const InterviewRoom: React.FC<InterviewRoomProps> = ({
+  roomId,
+  userName,
+  interviewerKey,
+  onExit,
+}) => {
+  const [room, setRoom] = useState<RoomPublicState | null>(null);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [isInterviewer, setIsInterviewer] = useState<boolean>(false);
+  const [evaluation, setEvaluation] = useState<EvaluationState | null>(null);
+  const [evalSavedAt, setEvalSavedAt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [connected, setConnected] = useState<boolean>(false);
+
+  // UI tabs
+  const [leftTab, setLeftTab] = useState<'problem' | 'whiteboard'>('problem');
+  const [showHints, setShowHints] = useState<boolean>(false);
+  const [showSolution, setShowSolution] = useState<boolean>(false);
+  const [showGuide, setShowGuide] = useState<boolean>(true);
+  const [runningCode, setRunningCode] = useState<boolean>(false);
+  const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
+  const [displaySec, setDisplaySec] = useState<number>(2700);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const socketRef = useRef<Socket | null>(null);
+  const codeEmitTimerRef = useRef<number | null>(null);
+  const evalEmitTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const flash = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+  }, []);
+
+  // Connect Socket.IO to live room
+  useEffect(() => {
+    const socket = io('/', { transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setConnected(true);
+      socket.emit('room:join', {
+        roomId,
+        name: userName,
+        role: (interviewerKey ? 'interviewer' : 'candidate') as Role,
+        interviewerKey: interviewerKey ?? undefined,
+      });
+    });
+
+    socket.on('disconnect', () => setConnected(false));
+
+    socket.on('room:error', (payload: { message: string }) => {
+      setError(payload.message);
+    });
+
+    socket.on(
+      'room:state',
+      (payload: {
+        room: RoomPublicState;
+        isInterviewer: boolean;
+        evaluation: EvaluationState | null;
+      }) => {
+        setRoom(payload.room);
+        setParticipants(payload.room.participants ?? []);
+        setIsInterviewer(payload.isInterviewer);
+        setEvaluation(payload.evaluation);
+        setDisplaySec(computeDisplaySeconds(payload.room.timer));
+      }
+    );
+
+    socket.on('room:participants', (list: Participant[]) => {
+      setParticipants(list);
+    });
+
+    socket.on('code:sync', (payload: { code: string }) => {
+      setRoom((prev) => (prev ? { ...prev, code: payload.code } : prev));
+    });
+
+    socket.on('language:sync', (payload: { language: Language; code: string }) => {
+      setRoom((prev) =>
+        prev ? { ...prev, language: payload.language, code: payload.code } : prev
+      );
+    });
+
+    socket.on(
+      'problem:sync',
+      (payload: { problemId: string; customPrompt: string | null; code: string }) => {
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                problemId: payload.problemId,
+                customPrompt: payload.customPrompt,
+                code: payload.code,
+              }
+            : prev
+        );
+      }
+    );
+
+    socket.on('timer:sync', (timer: TimerState) => {
+      setRoom((prev) => (prev ? { ...prev, timer } : prev));
+      setDisplaySec(computeDisplaySeconds(timer));
+    });
+
+    socket.on('whiteboard:stroke', (stroke: WhiteboardStroke) => {
+      setRoom((prev) =>
+        prev ? { ...prev, strokes: [...prev.strokes, stroke] } : prev
+      );
+    });
+
+    socket.on('whiteboard:replace', (strokes: WhiteboardStroke[]) => {
+      setRoom((prev) => (prev ? { ...prev, strokes } : prev));
+    });
+
+    socket.on('output:sync', (output: RunOutput) => {
+      setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
+    });
+
+    socket.on('room:status', (payload: { status: 'active' | 'completed'; timer: TimerState }) => {
+      setRoom((prev) =>
+        prev ? { ...prev, status: payload.status, timer: payload.timer } : prev
+      );
+      setDisplaySec(computeDisplaySeconds(payload.timer));
+      flash(payload.status === 'completed' ? 'Interview marked completed' : 'Status updated');
+    });
+
+    socket.on('evaluation:saved', (payload: { updatedAt: string }) => {
+      setEvalSavedAt(payload.updatedAt);
+    });
+
+    return () => {
+      socket.disconnect();
+      if (codeEmitTimerRef.current) window.clearTimeout(codeEmitTimerRef.current);
+      if (evalEmitTimerRef.current) window.clearTimeout(evalEmitTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, [flash, interviewerKey, roomId, userName]);
+
+  // Smooth local countdown ticker anchored to server timestamp
+  useEffect(() => {
+    if (!room) return;
+    const id = window.setInterval(() => {
+      setDisplaySec(computeDisplaySeconds(room.timer));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [room?.timer]);
+
+  const problem = useMemo(
+    () => findProblem(room?.problemId ?? 'two-sum'),
+    [room?.problemId]
+  );
+
+  // Deduplicate presence badges across multiple tabs (must stay BEFORE early returns!)
+  const uniqueParticipants = useMemo(() => {
+    const map = new Map<string, Participant & { tabs: number }>();
+    for (const p of participants) {
+      const k = `${p.name}|${p.role}`;
+      const existing = map.get(k);
+      if (existing) existing.tabs += 1;
+      else map.set(k, { ...p, tabs: 1 });
+    }
+    return Array.from(map.values());
+  }, [participants]);
+
+  const handleCodeChange = useCallback((nextCode: string) => {
+    setRoom((prev) => (prev ? { ...prev, code: nextCode } : prev));
+    if (codeEmitTimerRef.current) window.clearTimeout(codeEmitTimerRef.current);
+    codeEmitTimerRef.current = window.setTimeout(() => {
+      socketRef.current?.emit('code:update', { code: nextCode });
+    }, 60);
+  }, []);
+
+  const handleLanguageChange = (nextLang: Language) => {
+    const starter = problem.starterCode[nextLang];
+    setRoom((prev) => (prev ? { ...prev, language: nextLang, code: starter } : prev));
+    socketRef.current?.emit('language:change', { language: nextLang, loadStarter: true });
+    flash(`Switched to ${nextLang}`);
+  };
+
+  const handleProblemChange = (nextId: string) => {
+    const nextProb = findProblem(nextId);
+    setRoom((prev) =>
+      prev
+        ? {
+            ...prev,
+            problemId: nextId,
+            customPrompt: null,
+            code: nextProb.starterCode[prev.language],
+          }
+        : prev
+    );
+    socketRef.current?.emit('problem:change', { problemId: nextId, resetCode: true });
+    setShowHints(false);
+    setShowSolution(false);
+    flash('Problem updated for everyone');
+  };
+
+  const handleTimer = (action: 'start' | 'pause' | 'reset', durationSec?: number) => {
+    socketRef.current?.emit('timer:update', { action, durationSec });
+  };
+
+  const handleRunCode = async () => {
+    if (!room || runningCode) return;
+    setRunningCode(true);
+    try {
+      const output = await runCodeLocally(room.language, room.code, userName);
+      setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
+      socketRef.current?.emit('output:share', output);
+    } finally {
+      setRunningCode(false);
+    }
+  };
+
+  const handleAddStroke = (stroke: WhiteboardStroke) => {
+    setRoom((prev) => (prev ? { ...prev, strokes: [...prev.strokes, stroke] } : prev));
+    socketRef.current?.emit('whiteboard:stroke', stroke);
+  };
+
+  const handleEvaluationChange = (next: EvaluationState) => {
+    setEvaluation(next);
+    if (evalEmitTimerRef.current) window.clearTimeout(evalEmitTimerRef.current);
+    evalEmitTimerRef.current = window.setTimeout(() => {
+      socketRef.current?.emit('evaluation:update', next);
+    }, 200);
+  };
+
+  const handleCopyInvite = async () => {
+    const url = `${window.location.origin}${window.location.pathname}#/room/${roomId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInvite(true);
+      flash('Candidate invite link copied!');
+      window.setTimeout(() => setCopiedInvite(false), 1800);
+    } catch {
+      flash(`Share room code: ${roomId}`);
+    }
+  };
+
+  const handleDownloadReport = async () => {
+    if (!interviewerKey) return;
+    const res = await fetch(`/api/rooms/${roomId}/report?key=${encodeURIComponent(interviewerKey)}`);
+    if (!res.ok) {
+      flash('Could not export report');
+      return;
+    }
+    const text = await res.text();
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `codepair-scorecard-${roomId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flash('Markdown scorecard downloaded!');
+  };
+
+  const handleCompleteRoom = async () => {
+    if (!interviewerKey) return;
+    const res = await fetch(`/api/rooms/${roomId}/complete`, {
+      method: 'PATCH',
+      headers: { 'x-interviewer-key': interviewerKey },
+    });
+    if (!res.ok) {
+      flash('Failed to end round');
+    }
+  };
+
+  if (error) {
+    return (
+      <div className="room-error">
+        <h2>Room unavailable</h2>
+        <p>{error}</p>
+        <button className="btn primary" onClick={onExit}>
+          <ArrowLeft size={14} /> Back to Dashboard
+        </button>
+      </div>
+    );
+  }
+
+  if (!room) {
+    return (
+      <div className="room-error">
+        <div className="spinner" />
+        <p>Connecting to room <strong>{roomId}</strong>...</p>
+      </div>
+    );
+  }
+
+  const timerLow = displaySec <= 300;
+  const elapsedSec = Math.max(0, room.timer.durationSec - displaySec);
+
+  return (
+    <div className="room-shell">
+      {/* Top IDE Bar */}
+      <header className="room-topbar">
+        <div className="room-top-left">
+          <button className="btn sm" onClick={onExit}>
+            <ArrowLeft size={13} />
+            Lobby
+          </button>
+          <div className="room-identity">
+            <span className="room-title">{room.title}</span>
+            <span className="room-code">{room.id}</span>
+            <span className={`conn-dot ${connected ? 'on' : ''}`} title={connected ? 'Live WebSocket connected' : 'Reconnecting...'} />
+          </div>
+        </div>
+
+        {/* Synced Countdown Timer */}
+        <div className={`timer-cluster ${timerLow ? 'low' : ''}`}>
+          <Clock size={14} />
+          <span className="timer-digits">{formatClock(displaySec)}</span>
+          <button
+            className="icon-pill"
+            onClick={() => handleTimer(room.timer.running ? 'pause' : 'start')}
+            title={room.timer.running ? 'Pause timer' : 'Start timer'}
+          >
+            {room.timer.running ? <Pause size={12} /> : <Play size={12} />}
+          </button>
+          <button
+            className="icon-pill"
+            onClick={() => handleTimer('reset')}
+            title="Reset timer"
+          >
+            <RotateCcw size={12} />
+          </button>
+        </div>
+
+        <div className="room-top-right">
+          {/* Live Presence Avatars (grouped per user/role) */}
+          <div className="presence-row">
+            {uniqueParticipants.map((p) => (
+              <span
+                key={`${p.name}-${p.role}`}
+                className="presence-chip"
+                title={`${p.name} (${p.role})${p.tabs > 1 ? ` · ${p.tabs} tabs open` : ''}`}
+              >
+                <span className="presence-dot" style={{ background: p.color }} />
+                {p.name}
+                {p.tabs > 1 && <span className="tab-count">{p.tabs}</span>}
+                {p.role === 'interviewer' && <Lock size={10} />}
+              </span>
+            ))}
+          </div>
+
+          <span className={`role-badge ${isInterviewer ? 'host' : 'cand'}`}>
+            {isInterviewer ? 'Interviewer' : 'Candidate'}
+          </span>
+
+          <button className="btn sm" onClick={handleCopyInvite}>
+            {copiedInvite ? <Check size={13} /> : <Copy size={13} />}
+            {copiedInvite ? 'Copied' : 'Invite'}
+          </button>
+        </div>
+      </header>
+
+      {showGuide && (
+        <div className="guide-strip">
+          <span>
+            <strong>How this works:</strong>{' '}
+            <strong>Left</strong> = Problem &amp; Whiteboard •{' '}
+            <strong>Center</strong> = Live synced code (switch to <em>JavaScript</em> to run code live!)
+            {isInterviewer && (
+              <>
+                {' '}• <strong>Right</strong> = Private rubric (hidden from candidates — click <em>Invite</em> in Incognito to test!)
+              </>
+            )}
+          </span>
+          <button className="guide-close" onClick={() => setShowGuide(false)}>
+            Got it
+          </button>
+        </div>
+      )}
+
+      {/* Main Split IDE Workspace */}
+      <main className={`room-grid ${isInterviewer && evaluation ? 'with-rubric' : ''}`}>
+        {/* Left Pane: Problem / Whiteboard */}
+        <section className="pane left-pane">
+          <div className="pane-tabs">
+            <button
+              className={`pane-tab ${leftTab === 'problem' ? 'active' : ''}`}
+              onClick={() => setLeftTab('problem')}
+            >
+              <BookOpen size={13} /> Problem
+            </button>
+            <button
+              className={`pane-tab ${leftTab === 'whiteboard' ? 'active' : ''}`}
+              onClick={() => setLeftTab('whiteboard')}
+            >
+              <PenTool size={13} /> Whiteboard
+              {room.strokes.length > 0 && (
+                <span className="tab-count">{room.strokes.length}</span>
+              )}
+            </button>
+          </div>
+
+          {leftTab === 'problem' ? (
+            <div className="problem-view">
+              <div className="problem-picker-row">
+                <select
+                  className="input sm-select"
+                  value={room.problemId}
+                  onChange={(e) => handleProblemChange(e.target.value)}
+                >
+                  {PROBLEM_BANK.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      [{p.difficulty}] {p.title}
+                    </option>
+                  ))}
+                </select>
+                <span className={`diff-badge ${problem.difficulty.toLowerCase()}`}>
+                  {problem.difficulty}
+                </span>
+              </div>
+
+              <h2 className="pv-title">{problem.title}</h2>
+              <div className="pv-cat">{problem.category}</div>
+              <p className="pv-prompt">{room.customPrompt ?? problem.prompt}</p>
+
+              <div className="pv-section">
+                <div className="section-label">Examples</div>
+                {problem.examples.map((ex, i) => (
+                  <div key={i} className="example-box">
+                    <div>
+                      <strong>Input:</strong> <code>{ex.input}</code>
+                    </div>
+                    <div>
+                      <strong>Output:</strong> <code>{ex.output}</code>
+                    </div>
+                    {ex.explanation && (
+                      <div className="ex-exp">{ex.explanation}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="pv-section">
+                <div className="section-label">Constraints</div>
+                <ul className="pv-list">
+                  {problem.constraints.map((c, i) => (
+                    <li key={i}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="pv-section">
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    className="btn sm"
+                    onClick={() => setShowHints((h) => !h)}
+                  >
+                    <Lightbulb size={13} />
+                    {showHints ? 'Hide Hints' : `Show Hints (${problem.hints.length})`}
+                  </button>
+                  {isInterviewer && (
+                    <button
+                      className="btn sm"
+                      onClick={() => setShowSolution((s) => !s)}
+                    >
+                      <Lock size={12} />
+                      {showSolution ? 'Hide Solution' : 'Reference Solution'}
+                    </button>
+                  )}
+                </div>
+                {showHints && (
+                  <ul className="hints-box">
+                    {problem.hints.map((h, i) => (
+                      <li key={i}>{h}</li>
+                    ))}
+                  </ul>
+                )}
+                {isInterviewer && showSolution && (
+                  <pre className="solution-box">
+                    {problem.referenceSolution[room.language]}
+                  </pre>
+                )}
+              </div>
+            </div>
+          ) : (
+            <Whiteboard
+              strokes={room.strokes}
+              authorName={userName}
+              onAddStroke={handleAddStroke}
+              onUndo={() => socketRef.current?.emit('whiteboard:undo')}
+              onClear={() => socketRef.current?.emit('whiteboard:clear')}
+            />
+          )}
+        </section>
+
+        {/* Center Pane: Code Editor + Output Console */}
+        <section className="pane editor-pane">
+          <div className="editor-toolbar">
+            <div className="editor-toolbar-left">
+              <Code2 size={14} className="muted-icon" />
+              <select
+                className="input sm-select"
+                value={room.language}
+                onChange={(e) => handleLanguageChange(e.target.value as Language)}
+              >
+                <option value="javascript">JavaScript (Live Run)</option>
+                <option value="java">Java (Syntax Check)</option>
+                <option value="python">Python (Syntax Check)</option>
+              </select>
+              <span className="sync-hint">Ctrl/Cmd + Enter to run</span>
+            </div>
+
+            <button
+              className="btn primary sm"
+              onClick={handleRunCode}
+              disabled={runningCode}
+            >
+              <Play size={12} />
+              {runningCode
+                ? 'Running...'
+                : room.language === 'javascript'
+                  ? 'Run Code'
+                  : 'Check Code'}
+            </button>
+          </div>
+
+          <div className="editor-body">
+            <CodeEditor
+              value={room.code}
+              language={room.language}
+              onChange={handleCodeChange}
+              onRunShortcut={handleRunCode}
+            />
+          </div>
+
+          <div className="console-pane">
+            <div className="console-head">
+              <span className="console-title">
+                <Terminal size={12} /> Output Console
+              </span>
+              {room.lastOutput && (
+                <span className={`console-meta ${room.lastOutput.status}`}>
+                  {room.lastOutput.language.toUpperCase()} • {room.lastOutput.ranBy}
+                  {room.lastOutput.durationMs > 0 && ` • ${room.lastOutput.durationMs}ms`}
+                </span>
+              )}
+            </div>
+            <pre className={`console-body ${room.lastOutput?.status ?? ''}`}>
+              {room.lastOutput
+                ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
+                : 'Press "Run Code" (JavaScript runs in an isolated Web Worker) or "Check Code" (Java / Python static review).'}
+            </pre>
+          </div>
+        </section>
+
+        {/* Right Pane: Private Interviewer Rubric (ONLY rendered for verified interviewers) */}
+        {isInterviewer && evaluation && (
+          <aside className="pane rubric-pane">
+            <RubricPanel
+              evaluation={evaluation}
+              elapsedSec={elapsedSec}
+              savedAt={evalSavedAt}
+              roomStatus={room.status}
+              onChange={handleEvaluationChange}
+              onDownloadReport={handleDownloadReport}
+              onCompleteRoom={handleCompleteRoom}
+            />
+          </aside>
+        )}
+      </main>
+
+      {toast && <div className="toast-pill">{toast}</div>}
+    </div>
+  );
+};
