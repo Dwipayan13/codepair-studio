@@ -161,7 +161,14 @@ export async function executeRemotely(input: {
       };
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers['X-Auth-Token'] = apiKey;
+    if (apiKey) {
+      if (baseUrl.includes('rapidapi.com')) {
+        headers['X-RapidAPI-Key'] = apiKey;
+        headers['X-RapidAPI-Host'] = new URL(baseUrl).host;
+      } else {
+        headers['X-Auth-Token'] = apiKey;
+      }
+    }
 
     const resp = await fetch(`${baseUrl}/submissions?base64_encoded=false&wait=true`, {
       method: 'POST',
