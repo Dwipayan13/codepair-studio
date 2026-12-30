@@ -1,6 +1,8 @@
+import dns from 'node:dns';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+dns.setDefaultResultOrder('ipv4first');
 import express, { type Request } from 'express';
 import cors from 'cors';
 import { Server } from 'socket.io';
@@ -29,7 +31,13 @@ import {
   verifyPassword,
 } from './auth.js';
 import { db } from './db.js';
-import { generateAiCodeReview, generateAiInterviewTurn, getAiStatus, type AiChatTurn } from './ai.js';
+import {
+  generateAiCodeReview,
+  generateAiInterviewTurn,
+  getAiStatus,
+  listAvailableAiModels,
+  type AiChatTurn,
+} from './ai.js';
 import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
 
@@ -223,6 +231,10 @@ async function start() {
   // --- AI Code Review Adapter (Gemini / OpenAI — never mocked) ---
   app.get('/api/ai/status', (_req, res) => {
     res.json(getAiStatus());
+  });
+
+  app.get('/api/ai/models', async (_req, res) => {
+    res.json(await listAvailableAiModels());
   });
 
   app.post('/api/ai/review', async (req, res) => {
