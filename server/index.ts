@@ -6,6 +6,7 @@ import cors from 'cors';
 import { Server } from 'socket.io';
 import { PROBLEM_BANK, findProblem } from '../shared/problems.js';
 import type {
+  ChatMessage,
   EvaluationState,
   Language,
   Participant,
@@ -86,6 +87,9 @@ async function start() {
     const providedKey = String(req.headers['x-interviewer-key'] ?? req.query.key ?? '');
     const isVerifiedInterviewer =
       providedKey.length > 0 && providedKey === record.interviewerKey;
+    const isDemoShowcase =
+      record.publicState.status === 'completed' &&
+      (record.publicState.id === 'DEMO42' || record.publicState.id === 'SYS808');
 
     res.json({
       room: {
@@ -93,8 +97,10 @@ async function start() {
         participants: getParticipants(record.publicState.id),
       },
       isInterviewer: isVerifiedInterviewer,
-      // Private evaluation is strictly gated to verified interviewers
-      evaluation: isVerifiedInterviewer ? record.evaluation : null,
+      isDemoShowcase,
+      // Active room rubrics are strictly gated to verified interviewers;
+      // completed seeded showcase rooms are readable so recruiters can preview scorecards.
+      evaluation: isVerifiedInterviewer || isDemoShowcase ? record.evaluation : null,
     });
   });
 
@@ -199,13 +205,18 @@ async function start() {
           db.updateRoomFields(roomId, { candidateName: displayName });
         }
 
+        const isDemoShowcase =
+          record.publicState.status === 'completed' &&
+          (record.publicState.id === 'DEMO42' || record.publicState.id === 'SYS808');
+
         socket.emit('room:state', {
           room: {
             ...record.publicState,
             participants: getParticipants(roomId),
           },
           isInterviewer,
-          evaluation: isInterviewer ? record.evaluation : null,
+          isDemoShowcase,
+          evaluation: isInterviewer || isDemoShowcase ? record.evaluation : null,
         });
 
         io.to(roomId).emit('room:participants', getParticipants(roomId));
@@ -335,6 +346,24 @@ async function start() {
       if (!joinedRoomId || !output) return;
       db.updateRoomFields(joinedRoomId, { lastOutput: output });
       io.to(joinedRoomId).emit('output:sync', output);
+    });
+
+    socket.on('chat:send', (payload: { text: string }) => {
+      if (!joinedRoomId) return;
+      const text = String(payload?.text ?? '').trim().slice(0, 600);
+      if (!text) return;
+      const record = db.getRoom(joinedRoomId);
+      if (!record) return;
+      const msg: ChatMessage = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        author: displayName,
+        role: isInterviewer ? 'interviewer' : 'candidate',
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      const next = [...record.publicState.messages, msg].slice(-200);
+      db.updateRoomFields(joinedRoomId, { messages: next });
+      io.to(joinedRoomId).emit('chat:message', msg);
     });
 
     socket.on('evaluation:update', (evalState: EvaluationState) => {

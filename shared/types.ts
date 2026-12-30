@@ -10,6 +10,31 @@ export interface ProblemExample {
   explanation?: string;
 }
 
+export interface TestCase {
+  label: string;
+  args: unknown[];
+  expected: unknown;
+  compareMode?: 'exact' | 'unordered_array';
+}
+
+export interface TestCaseResult {
+  label: string;
+  passed: boolean;
+  argsText: string;
+  expectedText: string;
+  actualText: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  author: string;
+  role: Role;
+  text: string;
+  createdAt: string;
+}
+
 export interface Problem {
   id: string;
   title: string;
@@ -20,6 +45,8 @@ export interface Problem {
   examples: ProblemExample[];
   constraints: string[];
   hints: string[];
+  entryFunction: string;
+  testCases: TestCase[];
   starterCode: Record<Language, string>;
   referenceSolution: Record<Language, string>;
 }
@@ -80,6 +107,9 @@ export interface RunOutput {
   ranBy: string;
   ranAt: string;
   status: 'ok' | 'error' | 'info';
+  tests?: TestCaseResult[];
+  passedCount?: number;
+  totalCount?: number;
 }
 
 export interface RoomPublicState {
@@ -94,6 +124,7 @@ export interface RoomPublicState {
   status: RoomStatus;
   timer: TimerState;
   strokes: WhiteboardStroke[];
+  messages: ChatMessage[];
   lastOutput: RunOutput | null;
   participants: Participant[];
   createdAt: string;

@@ -1,4 +1,4 @@
-import type { Language, RunOutput } from '../../shared/types';
+import type { Language, Problem, RunOutput, TestCaseResult } from '../../shared/types';
 
 function formatValue(val: unknown): string {
   if (typeof val === 'string') return val;
@@ -14,18 +14,47 @@ function formatValue(val: unknown): string {
 /**
  * Executes JavaScript inside a disposable Blob Web Worker with a hard timeout
  * so infinite loops never freeze the interview room UI.
+ * When a Problem with testCases is provided, also grades every test case!
  */
 export async function runCodeLocally(
   language: Language,
   code: string,
-  ranBy: string
+  ranBy: string,
+  problem?: Problem
 ): Promise<RunOutput> {
   const ranAt = new Date().toISOString();
 
   if (language === 'javascript') {
+    const runTests = Boolean(problem && problem.testCases.length > 0);
     return new Promise((resolve) => {
       const workerCode = `
+        function deepEqual(a, b, mode) {
+          if (mode === 'unordered_array' && Array.isArray(a) && Array.isArray(b)) {
+            if (a.length !== b.length) return false;
+            const sa = [...a].sort((x, y) => x - y);
+            const sb = [...b].sort((x, y) => x - y);
+            return sa.every((v, i) => v === sb[i]);
+          }
+          try {
+            return JSON.stringify(a) === JSON.stringify(b);
+          } catch {
+            return Object.is(a, b);
+          }
+        }
+
+        function clone(v) {
+          try { return JSON.parse(JSON.stringify(v)); } catch { return v; }
+        }
+
+        function safeStr(v) {
+          if (v === undefined) return 'undefined';
+          if (v === null) return 'null';
+          if (typeof v === 'string') return JSON.stringify(v);
+          try { return JSON.stringify(v); } catch { return String(v); }
+        }
+
         self.onmessage = function(e) {
+          const { code, entryFunction, testCases } = e.data;
           const logs = [];
           const errs = [];
           const fakeConsole = {
@@ -36,14 +65,97 @@ export async function runCodeLocally(
             warn: (...args) => logs.push('[warn] ' + args.map(String).join(' ')),
             error: (...args) => errs.push(args.map(String).join(' ')),
           };
+
           const t0 = performance.now();
+          let tests = undefined;
+          let passedCount = 0;
+          let totalCount = 0;
+
           try {
-            const fn = new Function('console', e.data);
-            const result = fn(fakeConsole);
-            if (result !== undefined) logs.push('=> ' + (typeof result === 'string' ? result : JSON.stringify(result)));
-            self.postMessage({ ok: true, stdout: logs.join('\\n'), stderr: errs.join('\\n'), durationMs: performance.now() - t0 });
+            // Execute user code once to capture console output
+            const fn = new Function('console', code);
+            fn(fakeConsole);
+
+            // If structured test cases are provided, grade the target symbol
+            if (entryFunction && Array.isArray(testCases) && testCases.length > 0) {
+              const extract = new Function(
+                'console',
+                code + '\\n;return (typeof ' + entryFunction + ' !== "undefined") ? ' + entryFunction + ' : null;'
+              );
+              const silentConsole = { log: () => {}, warn: () => {}, error: () => {} };
+              const target = extract(silentConsole);
+              tests = [];
+              totalCount = testCases.length;
+
+              if (!target) {
+                for (const tc of testCases) {
+                  tests.push({
+                    label: tc.label,
+                    passed: false,
+                    argsText: tc.args.map(safeStr).join(', '),
+                    expectedText: safeStr(tc.expected),
+                    actualText: 'missing',
+                    durationMs: 0,
+                    error: 'Function or class "' + entryFunction + '" was not found.',
+                  });
+                }
+              } else {
+                for (const tc of testCases) {
+                  const ts = performance.now();
+                  try {
+                    let actual;
+                    if (entryFunction === 'LRUCache') {
+                      const [cap, ops] = tc.args;
+                      const inst = new target(cap);
+                      actual = ops.map(([op, k, v]) => {
+                        if (op === 'put') { inst.put(k, v); return null; }
+                        return inst.get(k);
+                      });
+                    } else {
+                      actual = target(...clone(tc.args));
+                    }
+                    const passed = deepEqual(actual, tc.expected, tc.compareMode);
+                    if (passed) passedCount++;
+                    tests.push({
+                      label: tc.label,
+                      passed,
+                      argsText: tc.args.map(safeStr).join(', '),
+                      expectedText: safeStr(tc.expected),
+                      actualText: safeStr(actual),
+                      durationMs: Math.round((performance.now() - ts) * 100) / 100,
+                    });
+                  } catch (caseErr) {
+                    tests.push({
+                      label: tc.label,
+                      passed: false,
+                      argsText: tc.args.map(safeStr).join(', '),
+                      expectedText: safeStr(tc.expected),
+                      actualText: 'error',
+                      durationMs: Math.round((performance.now() - ts) * 100) / 100,
+                      error: caseErr && caseErr.message ? caseErr.message : String(caseErr),
+                    });
+                  }
+                }
+              }
+            }
+
+            const allOk = !tests || passedCount === totalCount;
+            self.postMessage({
+              ok: allOk && errs.length === 0,
+              stdout: logs.join('\\n'),
+              stderr: errs.join('\\n'),
+              durationMs: performance.now() - t0,
+              tests,
+              passedCount,
+              totalCount,
+            });
           } catch (err) {
-            self.postMessage({ ok: false, stdout: logs.join('\\n'), stderr: err && err.stack ? err.stack : String(err), durationMs: performance.now() - t0 });
+            self.postMessage({
+              ok: false,
+              stdout: logs.join('\\n'),
+              stderr: err && err.stack ? err.stack : String(err),
+              durationMs: performance.now() - t0,
+            });
           }
         };
       `;
@@ -70,15 +182,26 @@ export async function runCodeLocally(
         window.clearTimeout(timer);
         worker.terminate();
         URL.revokeObjectURL(url);
-        const { ok, stdout, stderr, durationMs } = event.data;
+        const { ok, stdout, stderr, durationMs, tests, passedCount, totalCount } = event.data as {
+          ok: boolean;
+          stdout: string;
+          stderr: string;
+          durationMs: number;
+          tests?: TestCaseResult[];
+          passedCount?: number;
+          totalCount?: number;
+        };
         resolve({
           language,
-          stdout: stdout || (ok ? '(no console output)' : ''),
+          stdout: stdout || (tests ? '' : ok ? '(no console output)' : ''),
           stderr: stderr || '',
           durationMs: Math.round(durationMs * 100) / 100,
           ranBy,
           ranAt,
           status: ok ? 'ok' : 'error',
+          tests,
+          passedCount,
+          totalCount,
         });
       };
 
@@ -97,11 +220,15 @@ export async function runCodeLocally(
         });
       };
 
-      worker.postMessage(code);
+      worker.postMessage({
+        code,
+        entryFunction: runTests ? problem?.entryFunction : undefined,
+        testCases: runTests ? problem?.testCases : undefined,
+      });
     });
   }
 
-  // Static safety & structure check for Java/Python (no unsafe server eval!)
+  // Static syntax & structure check for Java/Python (no unsafe server eval!)
   const issues: string[] = [];
   const pairs: Array<[string, string]> = [
     ['(', ')'],
@@ -127,8 +254,8 @@ export async function runCodeLocally(
       ? 'Brackets & delimiters look balanced.'
       : `Issues found:\n- ${issues.join('\n- ')}`,
     '',
-    `Tip: ${language === 'java' ? 'Java' : 'Python'} runs as a static check here (no unsafe remote code execution).`,
-    'Switch the language dropdown to "JavaScript (Live Run)" to execute code live in your browser.',
+    `Note: ${language === 'java' ? 'Java' : 'Python'} runs as a static check here (no unsafe server eval).`,
+    'Switch to "JavaScript (Live Run)" for live automated test-case grading.',
   ].join('\n');
 
   return {

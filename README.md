@@ -1,21 +1,25 @@
 # CodePair Studio — Real-Time Mock Interview Room
 
+**Live Demo:** https://codepair-studio.onrender.com
+
 A full-stack collaborative technical interview platform built with **React + TypeScript + CodeMirror 6**, **Express + Socket.IO**, and **SQLite (`sql.js` WebAssembly)**.
 
-Create a shareable interview room in one click, collaborate live on code and a shared whiteboard, track time with a server-synced countdown timer, and score candidates inside a **server-gated private evaluation rubric** that exports clean Markdown scorecards.
+Create a shareable interview room in one click, collaborate live on code, a shared whiteboard, and room chat, run automated JavaScript test cases inside an isolated Web Worker, track time with a server-synced countdown timer, and score candidates inside a **server-gated private evaluation rubric** that exports clean Markdown scorecards.
 
 ## Key Features
 
 - **Real-Time Collaborative IDE (`CodeMirror 6`)**: Syntax highlighting and live Socket.IO synchronization across **Java**, **Python**, and **JavaScript**.
-- **Server-Gated Private Interviewer Rubric**:
+- **Automated Test-Case Grading (Web Worker Sandbox)**:
+  - **JavaScript** executes inside an isolated **Blob Web Worker** with a 2-second timeout and grades structured test suites per problem with **`PASS` / `FAIL` cards**, expected vs. actual diffs, and per-case timing (`ms`).
+  - **Java & Python** run safe static structural checks instead of unsafe server-side `eval`.
+- **True Server-Enforced Role Permissions**:
   - Generating a room returns a cryptographic `interviewerKey`.
-  - Both REST (`GET /api/rooms/:id`, `GET /api/rooms/:id/report`, `PATCH /api/rooms/:id/complete`) and Socket.IO (`evaluation:update`) **verify the key server-side** so candidates can never access or tamper with ratings, notes, or verdicts.
-- **Collaborative Whiteboard**: Freehand pen, rectangles, arrows, eraser, undo, and clear — normalized coordinates sync consistently across screen sizes.
-- **Safe Code Execution Architecture**:
-  - **JavaScript** executes in an isolated **Blob Web Worker** with a hard 2-second timeout (prevents infinite loops and isolates DOM access).
-  - **Java & Python** run safe static structural checks (delimiter balance, loop count, auxiliary data structure detection) instead of unsafe server-side `eval`.
-- **SQLite Persistence (`sql.js`)**: Zero native C++ build dependencies on Windows/Linux/macOS; stores relational `rooms` and `evaluations` tables persisted to `server/data/codepair.sqlite`.
-- **Curated DSA Problem Bank & Scorecard Export**: 6 built-in problems (`Easy` / `Medium` / `Hard`) with hints and starter templates in Java, Python, and JS, plus one-click `.md` scorecard export.
+  - Both REST (`GET /api/rooms/:id`, `GET /api/rooms/:id/report`, `PATCH /api/rooms/:id/complete`) and Socket.IO (`problem:change`, `timer:update`, `whiteboard:clear`, `evaluation:update`) **verify the key server-side** so candidates cannot hijack controls or access the private rubric.
+  - Built-in **Preview** button opens a real Candidate tab (`?as=candidate`) in the same browser.
+- **Read-Only Showcase Scorecards (`DEMO42`, `SYS808`)**: Completed demo rounds display their full 5-star rubric, verdict, notes, chat log, and final code so visitors can inspect finished evaluations immediately.
+- **Live Room Chat & Custom Prompts**: Persisted in SQLite with unread message badges, plus interviewer-editable follow-up prompts synced live.
+- **Collaborative Whiteboard**: Freehand pen, rectangles, arrows, eraser, undo, and interviewer-only clear — normalized coordinates sync consistently across screen sizes.
+- **SQLite Persistence (`sql.js`)**: Zero native C++ build dependencies; stores relational `rooms` and `evaluations` tables persisted to `DATA_DIR/codepair.sqlite`.
 
 ## Quick Start
 

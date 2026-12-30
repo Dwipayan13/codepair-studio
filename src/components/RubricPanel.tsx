@@ -21,6 +21,7 @@ interface RubricPanelProps {
   elapsedSec: number;
   savedAt: string | null;
   roomStatus: 'active' | 'completed';
+  readOnly?: boolean;
   onChange: (next: EvaluationState) => void;
   onDownloadReport: () => void;
   onCompleteRoom: () => void;
@@ -36,6 +37,7 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
   elapsedSec,
   savedAt,
   roomStatus,
+  readOnly = false,
   onChange,
   onDownloadReport,
   onCompleteRoom,
@@ -46,6 +48,7 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
   const avg = computeAverageScore(evaluation.scores);
 
   const setScore = (key: keyof RubricScores, value: number) => {
+    if (readOnly) return;
     onChange({
       ...evaluation,
       scores: {
@@ -57,6 +60,7 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
   };
 
   const setVerdict = (verdict: Verdict) => {
+    if (readOnly) return;
     onChange({
       ...evaluation,
       verdict,
@@ -99,9 +103,13 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
         <div>
           <div className="rubric-title">
             <Lock size={13} />
-            Private Rubric
+            {readOnly ? 'Sample Scorecard' : 'Private Rubric'}
           </div>
-          <div className="rubric-sub">Hidden from candidate • Auto-saved to SQLite</div>
+          <div className="rubric-sub">
+            {readOnly
+              ? 'Read-only showcase evaluation'
+              : 'Hidden from candidate • Auto-saved to SQLite'}
+          </div>
         </div>
         <div className="avg-badge">
           {avg !== null ? `${avg.toFixed(1)}` : '—'}
@@ -166,7 +174,9 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
           rows={3}
           placeholder="Key strengths, red flags, follow-up topics..."
           value={evaluation.summary}
+          readOnly={readOnly}
           onChange={(e) =>
+            !readOnly &&
             onChange({
               ...evaluation,
               summary: e.target.value,
@@ -179,32 +189,34 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
       {/* Timestamped Notes */}
       <div className="rubric-section" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div className="section-label">Timestamped Notes ({evaluation.notes.length})</div>
-        <form onSubmit={addNote} className="note-form">
-          <select
-            className="note-select"
-            value={noteCat}
-            onChange={(e) => setNoteCat(e.target.value as keyof RubricScores | 'general')}
-          >
-            <option value="general">General</option>
-            {RUBRIC_META.map((m) => (
-              <option key={m.key} value={m.key}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-          <div className="note-input-row">
-            <input
-              type="text"
-              className="note-input"
-              placeholder={`Add note at ${formatTime(elapsedSec)}...`}
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-            />
-            <button type="submit" className="btn primary sm" title="Add note">
-              <Plus size={13} />
-            </button>
-          </div>
-        </form>
+        {!readOnly && (
+          <form onSubmit={addNote} className="note-form">
+            <select
+              className="note-select"
+              value={noteCat}
+              onChange={(e) => setNoteCat(e.target.value as keyof RubricScores | 'general')}
+            >
+              <option value="general">General</option>
+              {RUBRIC_META.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <div className="note-input-row">
+              <input
+                type="text"
+                className="note-input"
+                placeholder={`Add note at ${formatTime(elapsedSec)}...`}
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+              />
+              <button type="submit" className="btn primary sm" title="Add note">
+                <Plus size={13} />
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="notes-list">
           {evaluation.notes.length === 0 ? (
@@ -215,13 +227,15 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
                 <div className="note-item-head">
                   <span className="note-ts">{formatTime(n.timestampSec)}</span>
                   <span className="note-cat">{n.category}</span>
-                  <button
-                    className="note-del"
-                    onClick={() => removeNote(n.id)}
-                    title="Delete note"
-                  >
-                    <Trash2 size={11} />
-                  </button>
+                  {!readOnly && (
+                    <button
+                      className="note-del"
+                      onClick={() => removeNote(n.id)}
+                      title="Delete note"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </div>
                 <div className="note-body">{n.text}</div>
               </div>
@@ -231,25 +245,27 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
       </div>
 
       {/* Footer Actions */}
-      <div className="rubric-footer">
-        <div className="saved-indicator">
-          {savedAt ? `Saved ${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Synced'}
+      {!readOnly && (
+        <div className="rubric-footer">
+          <div className="saved-indicator">
+            {savedAt ? `Saved ${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Synced'}
+          </div>
+          <div className="rubric-actions">
+            <button className="btn sm" onClick={onDownloadReport}>
+              <Download size={13} />
+              Export .md
+            </button>
+            <button
+              className="btn primary sm"
+              onClick={onCompleteRoom}
+              disabled={roomStatus === 'completed'}
+            >
+              <CheckCircle2 size={13} />
+              {roomStatus === 'completed' ? 'Completed' : 'End Round'}
+            </button>
+          </div>
         </div>
-        <div className="rubric-actions">
-          <button className="btn sm" onClick={onDownloadReport}>
-            <Download size={13} />
-            Export .md
-          </button>
-          <button
-            className="btn primary sm"
-            onClick={onCompleteRoom}
-            disabled={roomStatus === 'completed'}
-          >
-            <CheckCircle2 size={13} />
-            {roomStatus === 'completed' ? 'Completed' : 'End Round'}
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

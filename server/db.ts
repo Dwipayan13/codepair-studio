@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import initSqlJs, { Database } from 'sql.js';
 import { findProblem } from '../shared/problems.js';
 import {
+  ChatMessage,
   EvaluationState,
   Language,
   RoomPublicState,
@@ -82,6 +83,7 @@ class DatabaseService {
         status TEXT NOT NULL DEFAULT 'active',
         timer_json TEXT NOT NULL,
         strokes_json TEXT NOT NULL,
+        messages_json TEXT NOT NULL DEFAULT '[]',
         last_output_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -97,6 +99,13 @@ class DatabaseService {
         FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
       );
     `);
+
+    // Safe migration for pre-existing SQLite files
+    try {
+      this.db.run(`ALTER TABLE rooms ADD COLUMN messages_json TEXT NOT NULL DEFAULT '[]'`);
+    } catch {
+      // column already exists
+    }
   }
 
   private seedIfEmpty(): void {
@@ -124,6 +133,10 @@ class DatabaseService {
       status: 'completed',
       timer: { durationSec: 2700, remainingSec: 420, running: false, updatedAt: now },
       strokes: [],
+      messages: [
+        { id: 'm1', author: 'Dwipayan', role: 'interviewer', text: 'Feel free to talk through brute force first, then optimize!', createdAt: t1 },
+        { id: 'm2', author: 'Aarav Sen', role: 'candidate', text: 'Sure — thinking of a sliding window with a last-seen index map for O(n).', createdAt: t1 },
+      ],
       lastOutput: {
         language: 'java',
         stdout: 'Dry run verified: "abcabcbb" -> 3, "pwwkew" -> 3, "" -> 0',
@@ -179,6 +192,10 @@ class DatabaseService {
       status: 'completed',
       timer: { durationSec: 2700, remainingSec: 185, running: false, updatedAt: now },
       strokes: [],
+      messages: [
+        { id: 'm3', author: 'Dwipayan', role: 'interviewer', text: 'Aim for O(1) get and put. Walk me through eviction order.', createdAt: t2 },
+        { id: 'm4', author: 'Meera Das', role: 'candidate', text: 'Using JS Map insertion order so delete + set promotes keys in O(1).', createdAt: t2 },
+      ],
       lastOutput: {
         language: 'javascript',
         stdout: 'get(1): 1\nget(2): -1',
@@ -253,6 +270,7 @@ class DatabaseService {
     status: RoomStatus;
     timer: TimerState;
     strokes: WhiteboardStroke[];
+    messages: ChatMessage[];
     lastOutput: RunOutput | null;
     createdAt: string;
     updatedAt: string;
@@ -262,8 +280,8 @@ class DatabaseService {
       `INSERT INTO rooms (
         id, interviewer_key, title, candidate_name, interviewer_name,
         problem_id, custom_prompt, language, code, status,
-        timer_json, strokes_json, last_output_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        timer_json, strokes_json, messages_json, last_output_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.id,
         data.interviewerKey,
@@ -277,6 +295,7 @@ class DatabaseService {
         data.status,
         JSON.stringify(data.timer),
         JSON.stringify(data.strokes),
+        JSON.stringify(data.messages),
         data.lastOutput ? JSON.stringify(data.lastOutput) : null,
         data.createdAt,
         data.updatedAt,
@@ -329,6 +348,7 @@ class DatabaseService {
       status: 'active' as RoomStatus,
       timer,
       strokes: [] as WhiteboardStroke[],
+      messages: [] as ChatMessage[],
       lastOutput: null,
       createdAt: now,
       updatedAt: now,
@@ -351,6 +371,7 @@ class DatabaseService {
         status: record.status,
         timer: record.timer,
         strokes: record.strokes,
+        messages: record.messages,
         lastOutput: record.lastOutput,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
@@ -365,7 +386,8 @@ class DatabaseService {
       SELECT r.id, r.interviewer_key, r.title, r.candidate_name, r.interviewer_name,
              r.problem_id, r.custom_prompt, r.language, r.code, r.status,
              r.timer_json, r.strokes_json, r.last_output_json, r.created_at, r.updated_at,
-             e.scores_json, e.verdict, e.summary, e.notes_json, e.updated_at
+             e.scores_json, e.verdict, e.summary, e.notes_json, e.updated_at,
+             r.messages_json
       FROM rooms r
       LEFT JOIN evaluations e ON e.room_id = r.id
       WHERE r.id = ?
@@ -401,6 +423,7 @@ class DatabaseService {
         status: String(row[9]) as RoomStatus,
         timer: JSON.parse(String(row[10])),
         strokes: JSON.parse(String(row[11])),
+        messages: row[20] ? JSON.parse(String(row[20])) : [],
         lastOutput: row[12] ? JSON.parse(String(row[12])) : null,
         createdAt: String(row[13]),
         updatedAt: String(row[14]),
@@ -451,6 +474,7 @@ class DatabaseService {
       status: RoomStatus;
       timer: TimerState;
       strokes: WhiteboardStroke[];
+      messages: ChatMessage[];
       lastOutput: RunOutput | null;
       candidateName: string;
       interviewerName: string;
@@ -486,6 +510,10 @@ class DatabaseService {
     if (patch.strokes !== undefined) {
       sets.push('strokes_json = ?');
       params.push(JSON.stringify(patch.strokes));
+    }
+    if (patch.messages !== undefined) {
+      sets.push('messages_json = ?');
+      params.push(JSON.stringify(patch.messages));
     }
     if (patch.lastOutput !== undefined) {
       sets.push('last_output_json = ?');

@@ -29,6 +29,13 @@ export const PROBLEM_BANK: Problem[] = [
       'Can you avoid the O(n^2) nested loop by remembering previously seen numbers?',
       'For each number x, check whether (target - x) is already in a hash map.',
     ],
+    entryFunction: 'twoSum',
+    testCases: [
+      { label: 'Basic pair', args: [[2, 7, 11, 15], 9], expected: [0, 1], compareMode: 'unordered_array' },
+      { label: 'Middle pair', args: [[3, 2, 4], 6], expected: [1, 2], compareMode: 'unordered_array' },
+      { label: 'Duplicates', args: [[3, 3], 6], expected: [0, 1], compareMode: 'unordered_array' },
+      { label: 'Negatives', args: [[-1, -2, -3, -4, -5], -8], expected: [2, 4], compareMode: 'unordered_array' },
+    ],
     starterCode: {
       javascript: `function twoSum(nums, target) {
   // Write your solution here (aim for O(n) time)
@@ -126,6 +133,14 @@ console.log("Test 2:", twoSum([3, 2, 4], 6));`,
       'Maintain a sliding window [left, right] with unique characters.',
       'Storing the last seen index lets you jump left directly past duplicates in O(1).',
     ],
+    entryFunction: 'lengthOfLongestSubstring',
+    testCases: [
+      { label: 'Repeating pattern', args: ['abcabcbb'], expected: 3 },
+      { label: 'All identical', args: ['bbbbb'], expected: 1 },
+      { label: 'Overlap window', args: ['pwwkew'], expected: 3 },
+      { label: 'Empty string', args: [''], expected: 0 },
+      { label: 'Tricky jump-back', args: ['abba'], expected: 2 },
+    ],
     starterCode: {
       javascript: `function lengthOfLongestSubstring(s) {
   // Write your sliding-window solution here
@@ -216,6 +231,14 @@ print(length_of_longest_substring("pwwkew"))
     hints: [
       'A stack mirrors LIFO nesting naturally.',
       'Push expected closing brackets or map each closing bracket to its opening pair.',
+    ],
+    entryFunction: 'isValid',
+    testCases: [
+      { label: 'Sequential pairs', args: ['()[]{}'], expected: true },
+      { label: 'Nested pairs', args: ['{[]}'], expected: true },
+      { label: 'Mismatched pair', args: ['(]'], expected: false },
+      { label: 'Wrong order', args: ['([)]'], expected: false },
+      { label: 'Single open', args: ['('], expected: false },
     ],
     starterCode: {
       javascript: `function isValid(s) {
@@ -310,6 +333,24 @@ print(is_valid("(]"))
     hints: [
       'Combine a hash map for O(1) lookup with a doubly linked list for O(1) eviction/promotion.',
       'JavaScript Map preserves insertion order; Java has LinkedHashMap; Python has OrderedDict.',
+    ],
+    entryFunction: 'LRUCache',
+    testCases: [
+      {
+        label: 'Evict oldest (cap 2)',
+        args: [2, [['put', 1, 1], ['put', 2, 2], ['get', 1], ['put', 3, 3], ['get', 2], ['get', 3]]],
+        expected: [null, null, 1, null, -1, 3],
+      },
+      {
+        label: 'Update refreshes recency',
+        args: [2, [['put', 1, 1], ['put', 2, 2], ['put', 1, 10], ['put', 3, 3], ['get', 1], ['get', 2]]],
+        expected: [null, null, null, null, 10, -1],
+      },
+      {
+        label: 'Capacity 1 eviction',
+        args: [1, [['put', 5, 9], ['get', 5], ['put', 6, 4], ['get', 5], ['get', 6]]],
+        expected: [null, 9, null, -1, 4],
+      },
     ],
     starterCode: {
       javascript: `class LRUCache {
@@ -428,6 +469,29 @@ class LRUCache:
       'Iterate every cell; when you hit unvisited land, increment count and flood-fill its neighbors.',
       'Compare recursive DFS stack depth vs iterative BFS queue on worst-case all-land grids.',
     ],
+    entryFunction: 'numIslands',
+    testCases: [
+      {
+        label: 'Two islands',
+        args: [[['1', '1', '0', '0'], ['1', '0', '0', '1'], ['0', '0', '1', '1']]],
+        expected: 2,
+      },
+      {
+        label: 'Three diagonal',
+        args: [[['1', '0', '0'], ['0', '1', '0'], ['0', '0', '1']]],
+        expected: 3,
+      },
+      {
+        label: 'All water',
+        args: [[['0', '0'], ['0', '0']]],
+        expected: 0,
+      },
+      {
+        label: 'Single island',
+        args: [[['1', '1'], ['1', '1']]],
+        expected: 1,
+      },
+    ],
     starterCode: {
       javascript: `function numIslands(grid) {
   // Implement DFS or BFS flood-fill
@@ -516,6 +580,24 @@ void dfs(char[][] g, int r, int c) {
     hints: [
       'A min-heap storing (value, listIdx, elemIdx) yields O(N log k).',
       'Divide-and-conquer pairwise merging also runs in O(N log k) with O(1) extra heap structure.',
+    ],
+    entryFunction: 'mergeKArrays',
+    testCases: [
+      {
+        label: 'Three sorted arrays',
+        args: [[[1, 4, 5], [1, 3, 4], [2, 6]]],
+        expected: [1, 1, 2, 3, 4, 4, 5, 6],
+      },
+      {
+        label: 'Contains empty list',
+        args: [[[], [2, 5], [1]]],
+        expected: [1, 2, 5],
+      },
+      {
+        label: 'Empty input',
+        args: [[]],
+        expected: [],
+      },
     ],
     starterCode: {
       javascript: `function mergeKArrays(lists) {

@@ -4,20 +4,26 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  CheckCircle2,
   Clock,
   Code2,
   Copy,
+  Edit3,
   Eye,
   Lightbulb,
   Lock,
+  MessageSquare,
   Pause,
   PenTool,
   Play,
   RotateCcw,
+  Send,
   Terminal,
+  XCircle,
 } from 'lucide-react';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import type {
+  ChatMessage,
   EvaluationState,
   Language,
   Participant,
@@ -58,15 +64,20 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [isInterviewer, setIsInterviewer] = useState<boolean>(false);
+  const [isDemoShowcase, setIsDemoShowcase] = useState<boolean>(false);
   const [evaluation, setEvaluation] = useState<EvaluationState | null>(null);
   const [evalSavedAt, setEvalSavedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState<boolean>(false);
 
   // UI tabs
-  const [leftTab, setLeftTab] = useState<'problem' | 'whiteboard'>('problem');
+  const [leftTab, setLeftTab] = useState<'problem' | 'whiteboard' | 'chat'>('problem');
   const [showHints, setShowHints] = useState<boolean>(false);
   const [showSolution, setShowSolution] = useState<boolean>(false);
+  const [editingPrompt, setEditingPrompt] = useState<boolean>(false);
+  const [promptDraft, setPromptDraft] = useState<string>('');
+  const [chatInput, setChatInput] = useState<string>('');
+  const [unreadChat, setUnreadChat] = useState<number>(0);
   const [showGuide, setShowGuide] = useState<boolean>(true);
   const [runningCode, setRunningCode] = useState<boolean>(false);
   const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
@@ -77,6 +88,10 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const codeEmitTimerRef = useRef<number | null>(null);
   const evalEmitTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const leftTabRef = useRef<'problem' | 'whiteboard' | 'chat'>('problem');
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  leftTabRef.current = leftTab;
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
@@ -110,11 +125,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       (payload: {
         room: RoomPublicState;
         isInterviewer: boolean;
+        isDemoShowcase?: boolean;
         evaluation: EvaluationState | null;
       }) => {
-        setRoom(payload.room);
+        setRoom({
+          ...payload.room,
+          messages: payload.room.messages ?? [],
+        });
         setParticipants(payload.room.participants ?? []);
         setIsInterviewer(payload.isInterviewer);
+        setIsDemoShowcase(Boolean(payload.isDemoShowcase));
         setEvaluation(payload.evaluation);
         setDisplaySec(computeDisplaySeconds(payload.room.timer));
       }
@@ -183,6 +203,15 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
     socket.on('action:denied', (payload: { message: string }) => {
       flash(payload.message);
+    });
+
+    socket.on('chat:message', (msg: ChatMessage) => {
+      setRoom((prev) =>
+        prev ? { ...prev, messages: [...(prev.messages ?? []), msg] } : prev
+      );
+      if (leftTabRef.current !== 'chat') {
+        setUnreadChat((c) => c + 1);
+      }
     });
 
     return () => {
@@ -256,16 +285,46 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     socketRef.current?.emit('timer:update', { action, durationSec });
   };
 
+  // Auto-scroll chat when new messages arrive
+  useEffect(() => {
+    if (leftTab === 'chat') {
+      setUnreadChat(0);
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [leftTab, room?.messages?.length]);
+
   const handleRunCode = async () => {
     if (!room || runningCode) return;
     setRunningCode(true);
     try {
-      const output = await runCodeLocally(room.language, room.code, userName);
+      const output = await runCodeLocally(room.language, room.code, userName, problem);
       setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
       socketRef.current?.emit('output:share', output);
     } finally {
       setRunningCode(false);
     }
+  };
+
+  const handleSavePrompt = () => {
+    if (!room) return;
+    const trimmed = promptDraft.trim();
+    const nextPrompt = trimmed && trimmed !== problem.prompt ? trimmed : null;
+    setRoom((prev) => (prev ? { ...prev, customPrompt: nextPrompt } : prev));
+    socketRef.current?.emit('problem:change', {
+      problemId: room.problemId,
+      customPrompt: nextPrompt,
+      resetCode: false,
+    });
+    setEditingPrompt(false);
+    flash('Prompt updated for everyone');
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+    socketRef.current?.emit('chat:send', { text: trimmed });
+    setChatInput('');
   };
 
   const handleAddStroke = (stroke: WhiteboardStroke) => {
@@ -449,9 +508,21 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         </div>
       )}
 
+      {room.status === 'completed' && (
+        <div className="completed-strip">
+          <CheckCircle2 size={14} />
+          <span>
+            <strong>Interview Completed</strong>
+            {isDemoShowcase
+              ? ' — Read-only sample scorecard loaded so you can inspect a finished evaluation.'
+              : ' — Timer stopped and final code snapshot saved.'}
+          </span>
+        </div>
+      )}
+
       {/* Main Split IDE Workspace */}
-      <main className={`room-grid ${isInterviewer && evaluation ? 'with-rubric' : ''}`}>
-        {/* Left Pane: Problem / Whiteboard */}
+      <main className={`room-grid ${(isInterviewer || isDemoShowcase) && evaluation ? 'with-rubric' : ''}`}>
+        {/* Left Pane: Problem / Whiteboard / Chat */}
         <section className="pane left-pane">
           <div className="pane-tabs">
             <button
@@ -464,10 +535,20 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               className={`pane-tab ${leftTab === 'whiteboard' ? 'active' : ''}`}
               onClick={() => setLeftTab('whiteboard')}
             >
-              <PenTool size={13} /> Whiteboard
+              <PenTool size={13} /> Board
               {room.strokes.length > 0 && (
                 <span className="tab-count">{room.strokes.length}</span>
               )}
+            </button>
+            <button
+              className={`pane-tab ${leftTab === 'chat' ? 'active' : ''}`}
+              onClick={() => {
+                setLeftTab('chat');
+                setUnreadChat(0);
+              }}
+            >
+              <MessageSquare size={13} /> Chat
+              {unreadChat > 0 && <span className="tab-count unread">{unreadChat}</span>}
             </button>
           </div>
 
@@ -496,9 +577,42 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 </span>
               </div>
 
-              <h2 className="pv-title">{problem.title}</h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <h2 className="pv-title">{problem.title}</h2>
+                {isInterviewer && !editingPrompt && (
+                  <button
+                    className="icon-pill"
+                    title="Edit custom prompt or add follow-up question"
+                    onClick={() => {
+                      setPromptDraft(room.customPrompt ?? problem.prompt);
+                      setEditingPrompt(true);
+                    }}
+                  >
+                    <Edit3 size={13} />
+                  </button>
+                )}
+              </div>
               <div className="pv-cat">{problem.category}</div>
-              <p className="pv-prompt">{room.customPrompt ?? problem.prompt}</p>
+              {editingPrompt ? (
+                <div className="prompt-editor">
+                  <textarea
+                    className="rubric-textarea"
+                    rows={5}
+                    value={promptDraft}
+                    onChange={(e) => setPromptDraft(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <button className="btn primary sm" onClick={handleSavePrompt}>
+                      Save &amp; Sync
+                    </button>
+                    <button className="btn sm" onClick={() => setEditingPrompt(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="pv-prompt">{room.customPrompt ?? problem.prompt}</p>
+              )}
 
               <div className="pv-section">
                 <div className="section-label">Examples</div>
@@ -559,7 +673,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 )}
               </div>
             </div>
-          ) : (
+          ) : leftTab === 'whiteboard' ? (
             <Whiteboard
               strokes={room.strokes}
               authorName={userName}
@@ -568,6 +682,42 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               onUndo={() => socketRef.current?.emit('whiteboard:undo')}
               onClear={() => socketRef.current?.emit('whiteboard:clear')}
             />
+          ) : (
+            <div className="chat-wrap">
+              <div className="chat-list">
+                {(room.messages ?? []).length === 0 ? (
+                  <div className="notes-empty">
+                    No messages yet — send a hint, follow-up question, or edge case!
+                  </div>
+                ) : (
+                  (room.messages ?? []).map((m) => (
+                    <div key={m.id} className={`chat-bubble ${m.role}`}>
+                      <div className="chat-meta">
+                        <strong>{m.author}</strong>
+                        <span className="chat-role">{m.role}</span>
+                        <span className="chat-time">
+                          {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                      <div className="chat-text">{m.text}</div>
+                    </div>
+                  ))
+                )}
+                <div ref={chatEndRef} />
+              </div>
+              <form onSubmit={handleSendChat} className="chat-form">
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Send message to room..."
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                />
+                <button type="submit" className="btn primary sm" title="Send message">
+                  <Send size={13} />
+                </button>
+              </form>
+            </div>
           )}
         </section>
 
@@ -597,7 +747,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               {runningCode
                 ? 'Running...'
                 : room.language === 'javascript'
-                  ? 'Run Code'
+                  ? 'Run Tests'
                   : 'Check Syntax'}
             </button>
           </div>
@@ -614,7 +764,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           <div className="console-pane">
             <div className="console-head">
               <span className="console-title">
-                <Terminal size={12} /> Output Console
+                <Terminal size={12} /> Output &amp; Test Results
+                {room.lastOutput?.tests && (
+                  <span
+                    className={`test-summary-pill ${
+                      room.lastOutput.passedCount === room.lastOutput.totalCount ? 'pass' : 'fail'
+                    }`}
+                  >
+                    {room.lastOutput.passedCount}/{room.lastOutput.totalCount} Passed
+                  </span>
+                )}
               </span>
               {room.lastOutput && (
                 <span className={`console-meta ${room.lastOutput.status}`}>
@@ -623,22 +782,51 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 </span>
               )}
             </div>
-            <pre className={`console-body ${room.lastOutput?.status ?? ''}`}>
-              {room.lastOutput
-                ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
-                : 'Press "Run Code" (JavaScript runs in an isolated Web Worker) or "Check Code" (Java / Python static review).'}
-            </pre>
+            <div className="console-scroll">
+              {room.lastOutput?.tests && room.lastOutput.tests.length > 0 && (
+                <div className="test-grid">
+                  {room.lastOutput.tests.map((tc, i) => (
+                    <div key={i} className={`test-card ${tc.passed ? 'pass' : 'fail'}`}>
+                      <div className="test-card-head">
+                        {tc.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+                        <strong>{tc.label}</strong>
+                        <span className="test-ms">{tc.durationMs}ms</span>
+                      </div>
+                      <div className="test-kv">
+                        <span>In:</span> <code>{tc.argsText}</code>
+                      </div>
+                      <div className="test-kv">
+                        <span>Exp:</span> <code>{tc.expectedText}</code>
+                      </div>
+                      {!tc.passed && (
+                        <div className="test-kv">
+                          <span>Got:</span> <code>{tc.error ?? tc.actualText}</code>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(room.lastOutput?.stdout || room.lastOutput?.stderr || !room.lastOutput) && (
+                <pre className={`console-body ${room.lastOutput?.status ?? ''}`}>
+                  {room.lastOutput
+                    ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
+                    : 'Press "Run Tests" (JavaScript grades all test cases live in a Web Worker) or "Check Syntax" (Java / Python static review).'}
+                </pre>
+              )}
+            </div>
           </div>
         </section>
 
-        {/* Right Pane: Private Interviewer Rubric (ONLY rendered for verified interviewers) */}
-        {isInterviewer && evaluation && (
+        {/* Right Pane: Private Interviewer Rubric (or read-only demo showcase scorecard) */}
+        {(isInterviewer || isDemoShowcase) && evaluation && (
           <aside className="pane rubric-pane">
             <RubricPanel
               evaluation={evaluation}
               elapsedSec={elapsedSec}
               savedAt={evalSavedAt}
               roomStatus={room.status}
+              readOnly={isDemoShowcase && !isInterviewer}
               onChange={handleEvaluationChange}
               onDownloadReport={handleDownloadReport}
               onCompleteRoom={handleCompleteRoom}
