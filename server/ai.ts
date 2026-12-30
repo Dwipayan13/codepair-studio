@@ -15,7 +15,7 @@ export function getAiStatus(): {
   const apiKey = (process.env.AI_API_KEY ?? '').trim();
   const model =
     (process.env.AI_MODEL ?? '').trim() ||
-    (provider === 'gemini' ? 'gemini-2.0-flash' : provider === 'openai' ? 'gpt-4o-mini' : '');
+    (provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'openai' ? 'gpt-4o-mini' : '');
   const configured = Boolean((provider === 'gemini' || provider === 'openai') && apiKey);
   return {
     configured,
@@ -71,23 +71,37 @@ export async function generateAiCodeReview(input: {
 
   try {
     if (status.provider === 'gemini') {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(status.model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
-          }),
-        }
+      const candidates = Array.from(
+        new Set([status.model, 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite'])
       );
-      if (!resp.ok) throw new Error(`Gemini HTTP ${resp.status}`);
-      const data = (await resp.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      return { configured: true, provider: 'gemini', model: status.model, review: text };
+      let lastErr = '';
+      for (const modelName of candidates) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: promptText }] }],
+            }),
+          }
+        );
+        if (resp.status === 404) {
+          lastErr = `Gemini model "${modelName}" returned 404`;
+          continue;
+        }
+        if (!resp.ok) {
+          const errBody = await resp.text().catch(() => '');
+          throw new Error(`Gemini HTTP ${resp.status}${errBody ? `: ${errBody.slice(0, 140)}` : ''}`);
+        }
+        const data = (await resp.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        return { configured: true, provider: 'gemini', model: modelName, review: text };
+      }
+      throw new Error(lastErr || 'No compatible Gemini model available');
     }
 
     // OpenAI Chat Completions
