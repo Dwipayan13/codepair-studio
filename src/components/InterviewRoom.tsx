@@ -13,15 +13,20 @@ import {
   Lightbulb,
   Lock,
   MessageSquare,
+  Monitor,
+  Moon,
   Pause,
   PenTool,
   Play,
   RotateCcw,
   Send,
+  Sun,
   Terminal,
   XCircle,
 } from 'lucide-react';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
+import type { ThemeMode } from '../App';
+import { ConfirmDialog } from './ConfirmDialog';
 import type {
   CandidateSummary,
   CandidateWorkspace,
@@ -45,6 +50,8 @@ interface InterviewRoomProps {
   userName: string;
   interviewerKey: string | null;
   candidateId: string | null;
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onExit: () => void;
 }
 
@@ -63,8 +70,11 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   userName,
   interviewerKey,
   candidateId,
+  theme,
+  onCycleTheme,
   onExit,
 }) => {
+  const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
@@ -384,7 +394,39 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     if (!room || runningCode) return;
     setRunningCode(true);
     try {
-      const output = await runCodeLocally(room.language, room.code, userName, problem);
+      let output: RunOutput;
+      if (room.language === 'javascript') {
+        output = await runCodeLocally(room.language, room.code, userName, problem);
+      } else {
+        // Attempt real isolated remote execution (Judge0 / Piston) first
+        const resp = await fetch('/api/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ language: room.language, code: room.code }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.configured) {
+          output = {
+            language: room.language,
+            stdout: `[${data.verdict}]\n${data.stdout || '(no output)'}`,
+            stderr: data.stderr || '',
+            durationMs: data.durationMs ?? 0,
+            ranBy: userName,
+            ranAt: new Date().toISOString(),
+            status: data.verdict === 'Accepted' ? 'ok' : 'error',
+          };
+        } else {
+          // Honest static check + clear note when no remote runner is configured
+          const staticCheck = await runCodeLocally(room.language, room.code, userName, problem);
+          output = {
+            ...staticCheck,
+            stdout:
+              (data.message ? `[Execution Service Unavailable]\n${data.message}\n\n` : '') +
+              staticCheck.stdout,
+          };
+        }
+      }
       setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
       socketRef.current?.emit('output:share', output);
     } finally {
@@ -471,10 +513,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   };
 
   const handleCompleteRoom = async () => {
-    if (!interviewerKey) return;
+    setConfirmEndOpen(false);
+    const headers: Record<string, string> = {};
+    if (interviewerKey) headers['x-interviewer-key'] = interviewerKey;
     const res = await fetch(`/api/rooms/${roomId}/complete`, {
       method: 'PATCH',
-      headers: { 'x-interviewer-key': interviewerKey },
+      credentials: 'include',
+      headers,
     });
     if (!res.ok) {
       flash('Failed to end round');
@@ -521,11 +566,24 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           </div>
         </div>
 
-        {/* Synced Countdown Timer (controls restricted to interviewer) */}
-        <div className={`timer-cluster ${timerLow ? 'low' : ''}`} title={isInterviewer ? 'Synced timer controls' : 'Controlled by interviewer'}>
+        {/* Synced Countdown Timer (shows actual elapsed duration when completed) */}
+        <div
+          className={`timer-cluster ${timerLow && room.status !== 'completed' ? 'low' : ''}`}
+          title={
+            room.status === 'completed'
+              ? 'Actual completed interview duration'
+              : isInterviewer
+                ? 'Synced timer controls'
+                : 'Controlled by interviewer'
+          }
+        >
           <Clock size={14} />
-          <span className="timer-digits">{formatClock(displaySec)}</span>
-          {isInterviewer && (
+          <span className="timer-digits">
+            {room.status === 'completed'
+              ? `Done · ${formatClock(elapsedSec)}`
+              : formatClock(displaySec)}
+          </span>
+          {isInterviewer && room.status !== 'completed' && (
             <>
               <button
                 className="icon-pill"
@@ -576,6 +634,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               Preview
             </button>
           )}
+
+          <button
+            type="button"
+            className="icon-pill"
+            onClick={onCycleTheme}
+            title={`Theme: ${theme}`}
+            aria-label={`Switch theme (current: ${theme})`}
+          >
+            {theme === 'light' ? <Sun size={15} /> : theme === 'dark' ? <Moon size={15} /> : <Monitor size={15} />}
+          </button>
 
           <button className="btn sm" onClick={handleCopyInvite} title="Copy Candidate invite link">
             {copiedInvite ? <Check size={13} /> : <Copy size={13} />}
@@ -929,7 +997,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 <pre className={`console-body ${room.lastOutput?.status ?? ''}`}>
                   {room.lastOutput
                     ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
-                    : 'Press "Run Tests" (JavaScript grades all test cases live in a Web Worker) or "Check Syntax" (Java / Python static review).'}
+                    : room.language === 'javascript'
+                      ? 'Press "Run Tests" to execute your JavaScript solution against all automated test cases.'
+                      : `Press "Check Syntax" to run a ${room.language === 'java' ? 'Java' : 'Python'} structure check (or connect Judge0/Piston on the server for live compilation).`}
                 </pre>
               )}
             </div>
@@ -947,11 +1017,20 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               readOnly={isDemoShowcase && !isInterviewer}
               onChange={handleEvaluationChange}
               onDownloadReport={handleDownloadReport}
-              onCompleteRoom={handleCompleteRoom}
+              onCompleteRoom={() => setConfirmEndOpen(true)}
             />
           </aside>
         )}
       </main>
+
+      <ConfirmDialog
+        open={confirmEndOpen}
+        title="End Interview Round?"
+        message="This stops the shared timer for all participants and marks this session as completed. You can still review and export the scorecard afterward."
+        confirmLabel="End Round"
+        onConfirm={handleCompleteRoom}
+        onCancel={() => setConfirmEndOpen(false)}
+      />
 
       {toast && <div className="toast-pill">{toast}</div>}
     </div>

@@ -1,22 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Clock,
   Code2,
   FileText,
-  Layers,
-  Lock,
+  Monitor,
+  Moon,
   Plus,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
+  User,
   Users,
-  Zap,
 } from 'lucide-react';
-import { PROBLEM_BANK } from '../../shared/problems';
-import { Language, RoomSummary, VERDICT_META } from '../../shared/types';
+import { PROBLEM_BANK, findProblem } from '../../shared/problems';
+import { Language, RoomSummary, UserProfile, VERDICT_META } from '../../shared/types';
+import { getAllStoredKeys, getStoredKey, type ThemeMode } from '../App';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface HomeViewProps {
+  user: UserProfile | null;
+  theme: ThemeMode;
+  onCycleTheme: () => void;
+  onOpenAuth: (mode?: 'login' | 'register') => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -29,22 +36,44 @@ interface HomeViewProps {
   onOpenRoom: (roomId: string) => void;
 }
 
+function formatDurationShort(sec: number | null): string {
+  if (sec === null) return '—';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (m === 0) return `${s}s`;
+  return `${m}m ${s}s`;
+}
+
 export const HomeView: React.FC<HomeViewProps> = ({
+  user,
+  theme,
+  onCycleTheme,
+  onOpenAuth,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
 }) => {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
+  const [roomsError, setRoomsError] = useState<string | null>(null);
+  const [execStatus, setExecStatus] = useState<{ configured: boolean; provider: string | null } | null>(null);
 
-  // Create room form
-  const [title, setTitle] = useState('SDE Technical Screen');
-  const [interviewerName, setInterviewerName] = useState('Dwipayan');
-  const [candidateName, setCandidateName] = useState('Candidate');
+  // Create room form (no hardcoded personal names!)
+  const [title, setTitle] = useState('Technical Interview');
+  const [interviewerName, setInterviewerName] = useState(() => {
+    try {
+      return localStorage.getItem('codepair:name') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [candidateName, setCandidateName] = useState('');
   const [problemId, setProblemId] = useState(PROBLEM_BANK[0].id);
   const [language, setLanguage] = useState<Language>('javascript');
-  const [durationMin, setDurationMin] = useState(45);
+  const [durationMin, setDurationMin] = useState<number>(PROBLEM_BANK[0].timeLimitMin);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const createLockRef = useRef(false);
 
   // Join room form
   const [joinCode, setJoinCode] = useState('');
@@ -54,13 +83,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [problemQuery, setProblemQuery] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
 
+  // Confirmation modal for deletion
+  const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2600);
+  };
+
+  useEffect(() => {
+    if (user?.name) {
+      setInterviewerName(user.name);
+      setJoinName((prev) => prev || user.name);
+    }
+  }, [user?.name]);
+
   const loadRooms = async () => {
+    setRoomsError(null);
     try {
-      const res = await fetch('/api/rooms');
-      if (res.ok) {
-        const data = await res.json();
-        setRooms(data.rooms ?? []);
-      }
+      const res = await fetch('/api/rooms', {
+        credentials: 'include',
+        headers: {
+          'x-owned-keys': JSON.stringify(getAllStoredKeys()),
+        },
+      });
+      if (!res.ok) throw new Error('Failed to load rooms');
+      const data = await res.json();
+      setRooms(data.rooms ?? []);
+    } catch {
+      setRoomsError('Could not load interview history. Please retry.');
     } finally {
       setLoadingRooms(false);
     }
@@ -68,22 +120,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   useEffect(() => {
     loadRooms();
-  }, []);
+    fetch('/api/execute/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setExecStatus(d))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // Auto-sync recommended duration when user changes problem
+  const handleSelectProblem = (nextId: string) => {
+    setProblemId(nextId);
+    const prob = findProblem(nextId);
+    setDurationMin(prob.timeLimitMin);
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createLockRef.current) return;
+    createLockRef.current = true;
     setCreating(true);
+    setCreateError(null);
     try {
       await onCreateRoom({
-        title,
-        candidateName,
-        interviewerName,
+        title: title.trim() || 'Technical Interview',
+        candidateName: candidateName.trim() || 'Candidate',
+        interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
         problemId,
         language,
-        durationMin,
+        durationMin: Math.max(5, Math.min(180, Number(durationMin) || 30)),
       });
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Unable to create room.');
     } finally {
       setCreating(false);
+      createLockRef.current = false;
     }
   };
 
@@ -91,19 +161,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     e.preventDefault();
     const cleaned = joinCode.trim().toUpperCase();
     if (!cleaned) return;
-    onJoinRoom(cleaned, joinName.trim() || 'Candidate');
+    onJoinRoom(cleaned, joinName.trim() || user?.name || 'Guest');
   };
 
-  const handleDeleteRoom = async (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    const res = await fetch(`/api/rooms/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-      setRooms((prev) => prev.filter((r) => r.id !== id));
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    const key = getStoredKey(id) ?? '';
+    const res = await fetch(`/api/rooms/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: key ? { 'x-interviewer-key': key } : undefined,
+    });
+    setDeleteTarget(null);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || 'Unable to delete room.');
+      return;
     }
+    setRooms((prev) => prev.filter((r) => r.id !== id));
+    showToast(`Deleted room ${id}`);
   };
 
-  const completedCount = rooms.filter((r) => r.status === 'completed').length;
-  const activeCount = rooms.filter((r) => r.status === 'active').length;
   const filteredProblems = PROBLEM_BANK.filter((p) => {
     const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
     const q = problemQuery.trim().toLowerCase();
@@ -111,6 +190,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       !q || p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
     return matchDiff && matchQuery;
   });
+
+  const sampleRooms = rooms.filter((r) => r.isSample);
+  const myRooms = rooms.filter((r) => !r.isSample);
+  const selectedProblem = findProblem(problemId);
+
+  const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
 
   return (
     <div className="home-shell">
@@ -126,16 +211,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        <div className="nav-pills">
-          <span className="nav-pill">
-            <Zap size={12} /> WebSockets
-          </span>
-          <span className="nav-pill">
-            <Layers size={12} /> SQLite
-          </span>
-          <span className="nav-pill">
-            <Lock size={12} /> Role-Gated Rubric
-          </span>
+        <nav className="home-nav-links" aria-label="Primary navigation">
+          <a href="#problems" className="nav-link">Problems</a>
+          <a href="#samples" className="nav-link">Demo Scorecards</a>
+          <a href="#history" className="nav-link">My Sessions</a>
+        </nav>
+
+        <div className="nav-actions">
+          <button
+            type="button"
+            className="icon-pill"
+            onClick={onCycleTheme}
+            title={`Theme: ${theme} (click to switch)`}
+            aria-label={`Switch theme (current: ${theme})`}
+          >
+            <ThemeIcon size={16} />
+          </button>
+          {user ? (
+            <button type="button" className="btn sm" onClick={() => onOpenAuth('login')}>
+              <User size={13} />
+              {user.name}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="btn sm" onClick={() => onOpenAuth('login')}>
+                Login
+              </button>
+              <button type="button" className="btn primary sm" onClick={() => onOpenAuth('register')}>
+                Get Started
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -145,31 +251,38 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="hero-copy">
             <div className="hero-badge">
               <Sparkles size={13} />
-              Real-Time Technical Interview Platform
+              Code Together. Practice Smarter. Interview Better.
             </div>
             <h1>
-              Run sharper coding interviews with{' '}
-              <span className="grad-text">live code, whiteboard & rubric</span>.
+              Practice smarter.
+              <br />
+              Interview better.
+              <br />
+              <span className="grad-text">Get hired.</span>
             </h1>
             <p className="hero-sub">
-              One shareable room URL connects interviewer and candidate with real-time
-              CodeMirror sync, a collaborative whiteboard, synced countdown timer,
-              sandboxed JavaScript runner, and a <strong>server-gated private scorecard</strong>.
+              Run real-time coding interviews with isolated candidate workspaces,
+              collaborative whiteboards, room chat, automated JavaScript test grading,
+              and private interview scorecards — all in one clean workspace.
             </p>
 
-            <div className="hero-stats">
-              <div className="stat-chip">
-                <strong>{PROBLEM_BANK.length}</strong>
-                <span>Curated DSA Problems</span>
-              </div>
-              <div className="stat-chip">
-                <strong>{activeCount}</strong>
-                <span>Active Rooms</span>
-              </div>
-              <div className="stat-chip">
-                <strong>{completedCount}</strong>
-                <span>Saved Scorecards</span>
-              </div>
+            <div className="hero-cta-row">
+              <button
+                type="button"
+                className="btn primary lg"
+                onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                <Plus size={15} /> Start Free Interview
+              </button>
+              {sampleRooms[0] && (
+                <button
+                  type="button"
+                  className="btn lg"
+                  onClick={() => onOpenRoom(sampleRooms[0].id)}
+                >
+                  Try Live Demo
+                </button>
+              )}
             </div>
 
             {/* Join Existing Room */}
@@ -180,18 +293,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="join-row">
                 <input
                   type="text"
-                  placeholder="Code (e.g. DEMO42)"
+                  placeholder="Room code (e.g. DEMO42)"
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  maxLength={8}
+                  maxLength={10}
                   className="input mono"
+                  aria-label="Room code"
                 />
                 <input
                   type="text"
-                  placeholder="Your name"
+                  placeholder="Your display name"
                   value={joinName}
                   onChange={(e) => setJoinName(e.target.value)}
                   className="input"
+                  aria-label="Display name"
                 />
                 <button type="submit" className="btn">
                   Join <ArrowRight size={14} />
@@ -201,10 +316,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Create Interview Form */}
-          <form onSubmit={handleCreate} className="create-card">
+          <form id="create-room-form" onSubmit={handleCreate} className="create-card">
             <div className="create-head">
-              <h2>Start New Interview Room</h2>
-              <span className="chip-green">Interviewer Host</span>
+              <h2>Create Interview Room</h2>
+              <span className="chip-green">Private Host</span>
             </div>
 
             <label className="field">
@@ -212,6 +327,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <input
                 type="text"
                 className="input"
+                placeholder="e.g. Backend Technical Screen"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
@@ -220,37 +336,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             <div className="field-row">
               <label className="field">
-                <span>Interviewer Name</span>
+                <span>Your Name (Interviewer)</span>
                 <input
                   type="text"
                   className="input"
-                  value={interviewerName}
+                  placeholder="Enter your name"
+                  value={user ? user.name : interviewerName}
                   onChange={(e) => setInterviewerName(e.target.value)}
+                  readOnly={Boolean(user)}
                   required
                 />
               </label>
               <label className="field">
-                <span>Candidate Name</span>
+                <span>Candidate Name (optional)</span>
                 <input
                   type="text"
                   className="input"
+                  placeholder="Guests enter on join"
                   value={candidateName}
                   onChange={(e) => setCandidateName(e.target.value)}
-                  required
                 />
               </label>
             </div>
 
             <label className="field">
-              <span>Initial Problem</span>
+              <span>Initial Problem ({selectedProblem.timeLimitMin}m recommended)</span>
               <select
                 className="input"
                 value={problemId}
-                onChange={(e) => setProblemId(e.target.value)}
+                onChange={(e) => handleSelectProblem(e.target.value)}
               >
                 {PROBLEM_BANK.map((p) => (
                   <option key={p.id} value={p.id}>
-                    [{p.difficulty}] {p.title} — {p.category}
+                    [{p.difficulty}] {p.title} ({p.timeLimitMin}m)
                   </option>
                 ))}
               </select>
@@ -264,24 +382,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as Language)}
                 >
-                  <option value="javascript">JavaScript (Live Run)</option>
-                  <option value="java">Java (Syntax Check)</option>
-                  <option value="python">Python (Syntax Check)</option>
+                  <option value="javascript">JavaScript (Live Tests)</option>
+                  <option value="java">
+                    {execStatus?.configured ? 'Java (Remote Run)' : 'Java (Syntax Check)'}
+                  </option>
+                  <option value="python">
+                    {execStatus?.configured ? 'Python (Remote Run)' : 'Python (Syntax Check)'}
+                  </option>
                 </select>
               </label>
               <label className="field">
-                <span>Timer</span>
-                <select
-                  className="input"
+                <span>Duration (minutes)</span>
+                <input
+                  type="number"
+                  className="input mono"
+                  min={5}
+                  max={180}
                   value={durationMin}
                   onChange={(e) => setDurationMin(Number(e.target.value))}
-                >
-                  <option value={30}>30 minutes</option>
-                  <option value={45}>45 minutes</option>
-                  <option value={60}>60 minutes</option>
-                </select>
+                  required
+                />
               </label>
             </div>
+
+            {language !== 'javascript' && !execStatus?.configured && (
+              <div className="form-hint">
+                Live compilation for {language === 'java' ? 'Java' : 'Python'} activates when a Judge0 or Piston runner is configured on the server.
+              </div>
+            )}
+
+            {createError && <div className="form-error">{createError}</div>}
 
             <button type="submit" className="btn primary lg" disabled={creating}>
               <Plus size={16} />
@@ -290,17 +420,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             <div className="create-foot">
               <ShieldCheck size={13} />
-              Generates a private interviewer key stored in your browser so candidates can never view or edit the rubric.
+              Every candidate gets an isolated workspace. Only you can change problems, control the timer, or view private scorecards.
             </div>
           </form>
         </section>
 
         {/* Problem Bank */}
-        <section className="home-section">
+        <section id="problems" className="home-section">
           <div className="section-head">
             <div>
-              <h2>Curated DSA Problem Bank ({PROBLEM_BANK.length} Problems)</h2>
-              <p>Filter by difficulty or topic — every problem includes JS/Java/Python templates and live test cases.</p>
+              <h2>Coding Challenge Library ({PROBLEM_BANK.length} Problems)</h2>
+              <p>Filter by difficulty or pattern. Click any challenge to launch a timed practice or interview room.</p>
             </div>
           </div>
           <div className="problem-filter-row">
@@ -315,6 +445,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {(['All', 'Easy', 'Medium', 'Hard'] as const).map((lvl) => (
                 <button
                   key={lvl}
+                  type="button"
                   className={`filter-chip ${difficultyFilter === lvl ? 'active' : ''}`}
                   onClick={() => setDifficultyFilter(lvl)}
                 >
@@ -323,60 +454,118 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ))}
             </div>
           </div>
-          <div className="problem-grid">
-            {filteredProblems.map((p) => (
-              <button
-                key={p.id}
-                className="problem-card"
-                onClick={() =>
-                  onCreateRoom({
-                    title: `${p.title} Practice`,
-                    candidateName: 'Candidate',
-                    interviewerName: interviewerName || 'Interviewer',
-                    problemId: p.id,
-                    language,
-                    durationMin: p.timeLimitMin,
-                  })
-                }
-              >
-                <div className="problem-card-top">
-                  <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
-                    {p.difficulty}
-                  </span>
-                  <span className="problem-time">
-                    <Clock size={11} /> {p.timeLimitMin}m
-                  </span>
-                </div>
-                <h3>{p.title}</h3>
-                <div className="problem-cat">{p.category}</div>
-              </button>
-            ))}
-          </div>
+          {filteredProblems.length === 0 ? (
+            <div className="history-card">
+              <div className="history-empty">No problems match your search filter.</div>
+            </div>
+          ) : (
+            <div className="problem-grid">
+              {filteredProblems.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="problem-card"
+                  disabled={creating}
+                  onClick={() =>
+                    handleCreateProblemRoom(p.id, p.title, p.timeLimitMin)
+                  }
+                >
+                  <div className="problem-card-top">
+                    <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
+                      {p.difficulty}
+                    </span>
+                    <span className="problem-time">
+                      <Clock size={11} /> {p.timeLimitMin}m
+                    </span>
+                  </div>
+                  <h3>{p.title}</h3>
+                  <div className="problem-cat">{p.category}</div>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
 
-        {/* Interview History / Scorecards */}
-        <section className="home-section">
+        {/* Sample Scorecards (Clearly separated from real user sessions) */}
+        {sampleRooms.length > 0 && (
+          <section id="samples" className="home-section">
+            <div className="section-head">
+              <div>
+                <h2>Sample Scorecards (Demo Data)</h2>
+                <p>Explore read-only example evaluations to see how finished interviews and feedback reports look.</p>
+              </div>
+            </div>
+            <div className="sample-grid">
+              {sampleRooms.map((r) => {
+                const vm = VERDICT_META[r.verdict] ?? VERDICT_META.pending;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="sample-card"
+                    onClick={() => onOpenRoom(r.id)}
+                  >
+                    <div className="sample-top">
+                      <span className="sample-badge">Sample Demo</span>
+                      <span className="verdict-pill" style={{ color: vm.color, background: vm.bg }}>
+                        {vm.label}
+                      </span>
+                    </div>
+                    <h3>{r.title.replace(/^Sample:\s*/i, '')}</h3>
+                    <div className="sample-meta">
+                      <span>{r.problemTitle}</span>
+                      <span>•</span>
+                      <span className="mono">{r.language}</span>
+                      <span>•</span>
+                      <span className="mono">{formatDurationShort(r.actualDurationSec)}</span>
+                      <span>•</span>
+                      <strong className="mono">
+                        {r.averageScore !== null ? `${r.averageScore.toFixed(1)}/5` : '—'}
+                      </strong>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Private User Interview History */}
+        <section id="history" className="home-section">
           <div className="section-head">
             <div>
-              <h2>Recent Rooms & Scorecards</h2>
-              <p>Persisted in SQLite via sql.js — reopen any session or inspect past evaluations.</p>
+              <h2>Your Private Interview Sessions</h2>
+              <p>
+                {user
+                  ? `Showing rooms owned by ${user.name}.`
+                  : 'Only rooms created from this browser are shown here. Sign in to sync ownership across devices.'}
+              </p>
             </div>
           </div>
 
           <div className="history-card">
             {loadingRooms ? (
-              <div className="history-empty">Loading sessions...</div>
-            ) : rooms.length === 0 ? (
-              <div className="history-empty">No interview sessions yet. Create your first room above!</div>
+              <div className="history-empty">Loading your sessions...</div>
+            ) : roomsError ? (
+              <div className="history-empty">
+                {roomsError}{' '}
+                <button type="button" className="btn sm" onClick={loadRooms}>
+                  Retry
+                </button>
+              </div>
+            ) : myRooms.length === 0 ? (
+              <div className="history-empty">
+                You have no private interview rooms yet. Create one above to get started.
+              </div>
             ) : (
               <div className="history-table-wrap">
                 <table className="history-table">
                   <thead>
                     <tr>
                       <th>Room</th>
-                      <th>Session & Problem</th>
-                      <th>Candidate</th>
+                      <th>Session &amp; Problem</th>
                       <th>Lang</th>
+                      <th>Duration</th>
                       <th>Verdict</th>
                       <th>Score</th>
                       <th>Status</th>
@@ -384,7 +573,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {rooms.map((r) => {
+                    {myRooms.map((r) => {
                       const vm = VERDICT_META[r.verdict] ?? VERDICT_META.pending;
                       return (
                         <tr key={r.id} onClick={() => onOpenRoom(r.id)}>
@@ -395,9 +584,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <div className="cell-title">{r.title}</div>
                             <div className="cell-sub">{r.problemTitle}</div>
                           </td>
-                          <td>{r.candidateName}</td>
                           <td>
                             <span className="lang-pill">{r.language}</span>
+                          </td>
+                          <td className="mono">
+                            {r.status === 'completed'
+                              ? formatDurationShort(r.actualDurationSec)
+                              : 'Active'}
                           </td>
                           <td>
                             <span
@@ -411,15 +604,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             {r.averageScore !== null ? `${r.averageScore.toFixed(1)}/5` : '—'}
                           </td>
                           <td>
-                            <span className={`status-dot ${r.status}`}>
-                              {r.status}
-                            </span>
+                            <span className={`status-dot ${r.status}`}>{r.status}</span>
                           </td>
                           <td>
                             <button
+                              type="button"
                               className="icon-pill danger"
                               title="Delete room"
-                              onClick={(e) => handleDeleteRoom(e, r.id)}
+                              aria-label={`Delete room ${r.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget(r);
+                              }}
                             >
                               <Trash2 size={13} />
                             </button>
@@ -436,9 +632,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <footer className="home-footer">
           <FileText size={13} />
-          <span>CodePair Studio — Full-stack Express · Socket.IO · SQLite · CodeMirror 6 · React + TypeScript</span>
+          <span>CodePair Studio — Code Together. Practice Smarter. Interview Better.</span>
         </footer>
       </main>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Interview Room?"
+        message={`This will permanently delete room ${deleteTarget?.id ?? ''} and all saved candidate workspaces, chat messages, and scorecards inside it.`}
+        confirmLabel="Delete Room"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      {toast && <div className="toast-pill">{toast}</div>}
     </div>
   );
+
+  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number) {
+    if (createLockRef.current) return;
+    createLockRef.current = true;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      await onCreateRoom({
+        title: `${pTitle} Practice`,
+        candidateName: candidateName.trim() || 'Candidate',
+        interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
+        problemId: pId,
+        language,
+        durationMin: pMin,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to create room.');
+    } finally {
+      setCreating(false);
+      createLockRef.current = false;
+    }
+  }
 };

@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
-import type { Language } from '../shared/types';
+import type { Language, UserProfile } from '../shared/types';
+import { AuthModal } from './components/AuthModal';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
+
+export type ThemeMode = 'dark' | 'light' | 'system';
 
 interface ParsedRoute {
   roomId: string;
@@ -32,12 +35,28 @@ function getOrCreateCandidateId(roomId: string): string {
   }
 }
 
-function getStoredKey(roomId: string): string | null {
+export function getStoredKey(roomId: string): string | null {
   try {
     return localStorage.getItem(`codepair:key:${roomId.toUpperCase()}`);
   } catch {
     return null;
   }
+}
+
+export function getAllStoredKeys(): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('codepair:key:')) {
+        const val = localStorage.getItem(k);
+        if (val) out[k.slice('codepair:key:'.length)] = val;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return out;
 }
 
 function setStoredKey(roomId: string, key: string): void {
@@ -64,33 +83,93 @@ function setStoredName(name: string): void {
   }
 }
 
+function getStoredTheme(): ThemeMode {
+  try {
+    const t = localStorage.getItem('codepair:theme');
+    if (t === 'light' || t === 'dark' || t === 'system') return t;
+  } catch {
+    // ignore
+  }
+  return 'system';
+}
+
+function applyTheme(mode: ThemeMode): void {
+  const prefersLight =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-color-scheme: light)').matches;
+  const effective = mode === 'system' ? (prefersLight ? 'light' : 'dark') : mode;
+  document.documentElement.setAttribute('data-theme', effective);
+}
+
 export default function App() {
   const [route, setRoute] = useState<ParsedRoute | null>(() =>
     parseRouteFromHash(window.location.hash)
   );
   const roomId = route?.roomId ?? null;
   const forceCandidate = route?.forceCandidate ?? false;
+
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const [userName, setUserName] = useState<string>(() => getStoredName());
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
-  const [nameInput, setNameInput] = useState<string>(() => getStoredName() || 'Candidate');
+  const [nameInput, setNameInput] = useState<string>(() => getStoredName());
+
+  useEffect(() => {
+    applyTheme(theme);
+    try {
+      localStorage.setItem('codepair:theme', theme);
+    } catch {
+      // ignore
+    }
+    if (theme === 'system' && window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const onChange = () => applyTheme('system');
+      mq.addEventListener?.('change', onChange);
+      return () => mq.removeEventListener?.('change', onChange);
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : { user: null }))
+      .then((d) => {
+        if (d.user) {
+          setUser(d.user);
+          setUserName(d.user.name);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const onHash = () => {
       const next = parseRouteFromHash(window.location.hash);
       setRoute(next);
-      if (next && (next.forceCandidate || !getStoredName())) {
-        setPendingRoomId(next.forceCandidate ? next.roomId : null);
-        if (next.forceCandidate) setNameInput('Candidate');
+      if (next && (next.forceCandidate || (!getStoredName() && !getStoredKey(next.roomId)))) {
+        setPendingRoomId(next.forceCandidate ? next.roomId : next.roomId);
+        if (next.forceCandidate) setNameInput('');
       }
     };
     window.addEventListener('hashchange', onHash);
     if (route && (route.forceCandidate || (!getStoredName() && !getStoredKey(route.roomId)))) {
       setPendingRoomId(route.roomId);
-      if (route.forceCandidate) setNameInput('Candidate');
+      if (route.forceCandidate) setNameInput('');
     }
     return () => window.removeEventListener('hashchange', onHash);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const cycleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : prev === 'light' ? 'system' : 'dark'));
+  };
+
+  const openAuth = (mode: 'login' | 'register' = 'login') => {
+    setAuthMode(mode);
+    setAuthOpen(true);
+  };
 
   const navigateRoom = (id: string) => {
     window.location.hash = `#/room/${id}`;
@@ -111,30 +190,36 @@ export default function App() {
     language: Language;
     durationMin: number;
   }) => {
+    const hostName = user?.name || payload.interviewerName.trim() || 'Interviewer';
     const res = await fetch('/api/rooms', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      credentials: 'include',
+      body: JSON.stringify({ ...payload, interviewerName: hostName }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Could not create interview room.');
+    }
     const data = await res.json();
     const id = data.room.id as string;
     setStoredKey(id, data.interviewerKey);
-    setStoredName(payload.interviewerName);
-    setUserName(payload.interviewerName);
+    setStoredName(hostName);
+    setUserName(hostName);
     setPendingRoomId(null);
     navigateRoom(id);
   };
 
   const handleJoinRoom = (code: string, name: string) => {
-    setStoredName(name);
-    setUserName(name);
+    const cleanName = name.trim() || user?.name || 'Guest';
+    setStoredName(cleanName);
+    setUserName(cleanName);
     setPendingRoomId(null);
     navigateRoom(code);
   };
 
   const handleOpenRoom = (id: string) => {
-    const fallbackName = getStoredName() || 'Dwipayan';
+    const fallbackName = user?.name || getStoredName() || 'Guest';
     setUserName(fallbackName);
     setPendingRoomId(null);
     navigateRoom(id);
@@ -162,13 +247,14 @@ export default function App() {
           </div>
           <h2>Join Interview Room</h2>
           <p>
-            You were invited to room <span className="room-code">{roomId}</span>.
+            Room code <span className="room-code">{roomId}</span>. Enter your display name to join.
           </p>
           <label className="field">
             <span>Display Name</span>
             <input
               type="text"
               className="input"
+              placeholder="Enter your name"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               autoFocus
@@ -177,7 +263,7 @@ export default function App() {
           </label>
           <button type="submit" className="btn primary lg" style={{ width: '100%' }}>
             <Users size={15} />
-            Enter Room as Candidate
+            Enter Room
           </button>
           <button
             type="button"
@@ -196,21 +282,51 @@ export default function App() {
     const effectiveKey = forceCandidate ? null : getStoredKey(roomId);
     const candidateId = effectiveKey ? null : getOrCreateCandidateId(roomId);
     return (
-      <InterviewRoom
-        roomId={roomId}
-        userName={forceCandidate ? (nameInput.trim() || 'Candidate') : (userName || 'Guest')}
-        interviewerKey={effectiveKey}
-        candidateId={candidateId}
-        onExit={navigateHome}
-      />
+      <>
+        <InterviewRoom
+          roomId={roomId}
+          userName={forceCandidate ? (nameInput.trim() || 'Candidate') : (user?.name || userName || 'Guest')}
+          interviewerKey={effectiveKey}
+          candidateId={candidateId}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onExit={navigateHome}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={(next) => {
+            setUser(next);
+            if (next) setUserName(next.name);
+          }}
+        />
+      </>
     );
   }
 
   return (
-    <HomeView
-      onCreateRoom={handleCreateRoom}
-      onJoinRoom={handleJoinRoom}
-      onOpenRoom={handleOpenRoom}
-    />
+    <>
+      <HomeView
+        user={user}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onOpenAuth={openAuth}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        onOpenRoom={handleOpenRoom}
+      />
+      <AuthModal
+        open={authOpen}
+        initialMode={authMode}
+        user={user}
+        onClose={() => setAuthOpen(false)}
+        onAuthChange={(next) => {
+          setUser(next);
+          if (next) setUserName(next.name);
+        }}
+      />
+    </>
   );
 }

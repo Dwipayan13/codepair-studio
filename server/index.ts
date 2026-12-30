@@ -1,11 +1,12 @@
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
-import express from 'express';
+import express, { type Request } from 'express';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { PROBLEM_BANK, findProblem } from '../shared/problems.js';
 import type {
+  AuthRole,
   ChatMessage,
   EvaluationState,
   Language,
@@ -13,10 +14,46 @@ import type {
   Role,
   RunOutput,
   TimerState,
+  UserProfile,
   WhiteboardStroke,
 } from '../shared/types.js';
+import {
+  SESSION_COOKIE_NAME,
+  clearSessionCookie,
+  generateSessionToken,
+  getSessionExpiryIso,
+  hashPassword,
+  hashToken,
+  parseCookies,
+  setSessionCookie,
+  verifyPassword,
+} from './auth.js';
 import { db } from './db.js';
+import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
+
+function getSessionUserFromReq(req: Request): UserProfile | null {
+  const cookies = parseCookies(req.headers.cookie);
+  const rawToken = cookies[SESSION_COOKIE_NAME];
+  if (!rawToken) return null;
+  return db.getSessionUser(hashToken(rawToken));
+}
+
+function parseOwnedKeys(req: Request): Record<string, string> {
+  const header = req.headers['x-owned-keys'];
+  if (typeof header !== 'string' || !header.trim()) return {};
+  try {
+    const parsed = JSON.parse(header) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.length > 0) out[k.toUpperCase()] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 const PORT = Number(process.env.PORT ?? 3001);
 
@@ -32,8 +69,23 @@ async function start() {
   await db.init();
 
   const app = express();
-  app.use(cors());
+  app.set('trust proxy', 1);
+  app.use(cors({ origin: true, credentials: true }));
   app.use(express.json({ limit: '2mb' }));
+
+  // Simple in-memory rate limit for code execution endpoint (20 req/min per IP)
+  const execHits = new Map<string, { count: number; resetAt: number }>();
+  const allowExecRequest = (ip: string): boolean => {
+    const now = Date.now();
+    const cur = execHits.get(ip);
+    if (!cur || now > cur.resetAt) {
+      execHits.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (cur.count >= 20) return false;
+    cur.count += 1;
+    return true;
+  };
 
   const server = http.createServer(app);
   const io = new Server(server, {
@@ -67,26 +119,146 @@ async function start() {
 
   // --- REST API ---
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'codepair-studio', timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      service: 'codepair-studio',
+      execution: getExecutionStatus(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // --- Authentication ---
+  app.get('/api/auth/me', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    res.json({ user });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const { email, password, name, role } = req.body ?? {};
+    const cleanEmail = String(email ?? '').trim().toLowerCase();
+    const cleanName = String(name ?? '').trim();
+    const rawPw = String(password ?? '');
+    const cleanRole: AuthRole = role === 'candidate' ? 'candidate' : 'interviewer';
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (cleanName.length < 2) {
+      res.status(400).json({ error: 'Display name must be at least 2 characters.' });
+      return;
+    }
+    if (rawPw.length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters.' });
+      return;
+    }
+    if (db.getUserByEmail(cleanEmail)) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+
+    const user = db.createUser({
+      email: cleanEmail,
+      name: cleanName,
+      role: cleanRole,
+      passwordHash: hashPassword(rawPw),
+    });
+    const token = generateSessionToken();
+    db.createSession(hashToken(token), user.id, getSessionExpiryIso(true));
+    setSessionCookie(req, res, token, true);
+    res.status(201).json({ user });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password, rememberMe } = req.body ?? {};
+    const cleanEmail = String(email ?? '').trim().toLowerCase();
+    const rawPw = String(password ?? '');
+    const found = db.getUserByEmail(cleanEmail);
+    if (!found || !verifyPassword(rawPw, found.passwordHash)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    const token = generateSessionToken();
+    const remember = rememberMe !== false;
+    db.createSession(hashToken(token), found.id, getSessionExpiryIso(remember));
+    setSessionCookie(req, res, token, remember);
+    res.json({
+      user: {
+        id: found.id,
+        email: found.email,
+        name: found.name,
+        role: found.role,
+        createdAt: found.createdAt,
+      },
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const rawToken = cookies[SESSION_COOKIE_NAME];
+    if (rawToken) db.deleteSession(hashToken(rawToken));
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/auth/profile', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const { name, role } = req.body ?? {};
+    const cleanRole: AuthRole | undefined =
+      role === 'candidate' || role === 'interviewer' ? role : undefined;
+    const updated = db.updateUserProfile(user.id, String(name ?? user.name), cleanRole);
+    res.json({ user: updated });
+  });
+
+  // --- Remote Code Execution (Judge0 / Piston adapter) ---
+  app.get('/api/execute/status', (_req, res) => {
+    res.json(getExecutionStatus());
+  });
+
+  app.post('/api/execute', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded (max 20 runs/minute).' });
+      return;
+    }
+    const { language, code, stdin } = req.body ?? {};
+    if (typeof code !== 'string' || !code.trim()) {
+      res.status(400).json({ error: 'Code cannot be empty.' });
+      return;
+    }
+    const result = await executeRemotely({
+      language: String(language ?? 'javascript') as Language,
+      code: code.slice(0, 100_000),
+      stdin: typeof stdin === 'string' ? stdin.slice(0, 16_000) : '',
+    });
+    res.status(result.configured ? 200 : 503).json(result);
   });
 
   app.get('/api/problems', (_req, res) => {
     res.json({ problems: PROBLEM_BANK });
   });
 
-  app.get('/api/rooms', (_req, res) => {
-    res.json({ rooms: db.listRooms() });
+  app.get('/api/rooms', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    const ownedKeys = parseOwnedKeys(req);
+    res.json({ rooms: db.listRoomsForViewer(user?.id ?? null, ownedKeys) });
   });
 
   app.post('/api/rooms', (req, res) => {
+    const user = getSessionUserFromReq(req);
     const { title, candidateName, interviewerName, problemId, language, durationMin } = req.body ?? {};
     const record = db.createRoom({
       title,
       candidateName,
-      interviewerName,
+      interviewerName: user?.name ?? interviewerName,
       problemId,
       language,
       durationMin,
+      ownerUserId: user?.id ?? null,
     });
     res.status(201).json({
       room: { ...record.publicState, participants: [] },
@@ -101,12 +273,12 @@ async function start() {
       return;
     }
 
+    const user = getSessionUserFromReq(req);
     const providedKey = String(req.headers['x-interviewer-key'] ?? req.query.key ?? '');
     const isVerifiedInterviewer =
-      providedKey.length > 0 && providedKey === record.interviewerKey;
-    const isDemoShowcase =
-      record.publicState.status === 'completed' &&
-      (record.publicState.id === 'DEMO42' || record.publicState.id === 'SYS808');
+      (providedKey.length > 0 && providedKey === record.interviewerKey) ||
+      Boolean(user && record.ownerUserId && user.id === record.ownerUserId);
+    const isDemoShowcase = record.isSample && record.publicState.status === 'completed';
 
     res.json({
       room: {
@@ -115,8 +287,6 @@ async function start() {
       },
       isInterviewer: isVerifiedInterviewer,
       isDemoShowcase,
-      // Active room rubrics are strictly gated to verified interviewers;
-      // completed seeded showcase rooms are readable so recruiters can preview scorecards.
       evaluation: isVerifiedInterviewer || isDemoShowcase ? record.evaluation : null,
     });
   });
@@ -127,9 +297,13 @@ async function start() {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
+    const user = getSessionUserFromReq(req);
     const providedKey = String(req.headers['x-interviewer-key'] ?? '');
-    if (providedKey !== record.interviewerKey) {
-      res.status(403).json({ error: 'Only the room interviewer can complete the session' });
+    const isAuthorized =
+      (providedKey.length > 0 && providedKey === record.interviewerKey) ||
+      Boolean(user && record.ownerUserId && user.id === record.ownerUserId);
+    if (!isAuthorized) {
+      res.status(403).json({ error: 'Only the room owner can complete this interview.' });
       return;
     }
     const nextTimer: TimerState = {
@@ -150,8 +324,12 @@ async function start() {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
+    const user = getSessionUserFromReq(req);
     const providedKey = String(req.headers['x-interviewer-key'] ?? req.query.key ?? '');
-    if (providedKey !== record.interviewerKey) {
+    const isAuthorized =
+      (providedKey.length > 0 && providedKey === record.interviewerKey) ||
+      Boolean(user && record.ownerUserId && user.id === record.ownerUserId);
+    if (!isAuthorized) {
       res.status(403).json({ error: 'Interviewer access required for scorecard report' });
       return;
     }
@@ -182,11 +360,25 @@ async function start() {
   });
 
   app.delete('/api/rooms/:id', (req, res) => {
-    const ok = db.deleteRoom(req.params.id);
-    if (!ok) {
+    const record = db.getRoom(req.params.id);
+    if (!record) {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
+    if (record.isSample) {
+      res.status(403).json({ error: 'Sample showcase rooms cannot be deleted.' });
+      return;
+    }
+    const user = getSessionUserFromReq(req);
+    const providedKey = String(req.headers['x-interviewer-key'] ?? '');
+    const isOwner =
+      (providedKey.length > 0 && providedKey === record.interviewerKey) ||
+      Boolean(user && record.ownerUserId && user.id === record.ownerUserId);
+    if (!isOwner) {
+      res.status(403).json({ error: 'Only the room owner can delete this interview.' });
+      return;
+    }
+    db.deleteRoom(req.params.id);
     res.json({ ok: true });
   });
 
@@ -251,8 +443,7 @@ async function start() {
         const roomMap = presence.get(roomId)!;
 
         const isDemoShowcase =
-          record.publicState.status === 'completed' &&
-          (record.publicState.id === 'DEMO42' || record.publicState.id === 'SYS808');
+          record.isSample && record.publicState.status === 'completed';
 
         if (isInterviewer) {
           candidateId = null;

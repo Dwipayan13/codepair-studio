@@ -1,8 +1,17 @@
 export type Language = 'java' | 'python' | 'javascript';
 export type Role = 'interviewer' | 'candidate';
+export type AuthRole = 'candidate' | 'interviewer';
 export type Verdict = 'strong_hire' | 'hire' | 'lean_hire' | 'no_hire' | 'pending';
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 export type RoomStatus = 'active' | 'completed';
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  name: string;
+  role: AuthRole;
+  createdAt: string;
+}
 
 export interface ProblemExample {
   input: string;
@@ -165,6 +174,9 @@ export interface RoomSummary {
   status: RoomStatus;
   verdict: Verdict;
   averageScore: number | null;
+  isSample: boolean;
+  isOwner?: boolean;
+  actualDurationSec: number | null;
   createdAt: string;
   updatedAt: string;
 }

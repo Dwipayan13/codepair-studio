@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import initSqlJs, { Database } from 'sql.js';
 import { findProblem } from '../shared/problems.js';
 import {
+  AuthRole,
   CandidateSummary,
   CandidateWorkspace,
   ChatMessage,
@@ -14,6 +15,7 @@ import {
   RoomSummary,
   RunOutput,
   TimerState,
+  UserProfile,
   WhiteboardStroke,
   computeAverageScore,
 } from '../shared/types.js';
@@ -26,6 +28,8 @@ const DB_FILE = path.join(DATA_DIR, 'codepair.sqlite');
 export interface RoomRecord {
   publicState: Omit<RoomPublicState, 'participants'>;
   interviewerKey: string;
+  ownerUserId: string | null;
+  isSample: boolean;
   evaluation: EvaluationState;
 }
 
@@ -118,14 +122,40 @@ class DatabaseService {
         PRIMARY KEY (room_id, candidate_id),
         FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'interviewer',
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
     `);
 
-    // Safe migration for pre-existing SQLite files
-    try {
-      this.db.run(`ALTER TABLE rooms ADD COLUMN messages_json TEXT NOT NULL DEFAULT '[]'`);
-    } catch {
-      // column already exists
+    // Safe migrations for pre-existing SQLite files
+    const migrations = [
+      `ALTER TABLE rooms ADD COLUMN messages_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE rooms ADD COLUMN owner_user_id TEXT`,
+      `ALTER TABLE rooms ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0`,
+    ];
+    for (const sql of migrations) {
+      try {
+        this.db.run(sql);
+      } catch {
+        // column already exists
+      }
     }
+    // Ensure pre-existing seeded rooms are clearly flagged as samples
+    this.db.run(`UPDATE rooms SET is_sample = 1 WHERE id IN ('DEMO42', 'SYS808')`);
   }
 
   private seedIfEmpty(): void {
@@ -143,9 +173,11 @@ class DatabaseService {
     this.insertRoomRaw({
       id: 'DEMO42',
       interviewerKey: 'demo-key-42',
-      title: 'SDE-1 Backend Screen',
-      candidateName: 'Aarav Sen',
-      interviewerName: 'Dwipayan',
+      ownerUserId: null,
+      isSample: true,
+      title: 'Sample: SDE-1 Backend Screen',
+      candidateName: 'Sample Candidate A',
+      interviewerName: 'Sample Interviewer',
       problemId: p1.id,
       customPrompt: null,
       language: 'java',
@@ -154,15 +186,15 @@ class DatabaseService {
       timer: { durationSec: 2700, remainingSec: 420, running: false, updatedAt: now },
       strokes: [],
       messages: [
-        { id: 'm1', author: 'Dwipayan', role: 'interviewer', text: 'Feel free to talk through brute force first, then optimize!', createdAt: t1 },
-        { id: 'm2', author: 'Aarav Sen', role: 'candidate', text: 'Sure — thinking of a sliding window with a last-seen index map for O(n).', createdAt: t1 },
+        { id: 'm1', author: 'Sample Interviewer', role: 'interviewer', text: 'Feel free to talk through brute force first, then optimize!', createdAt: t1 },
+        { id: 'm2', author: 'Sample Candidate A', role: 'candidate', text: 'Sure — thinking of a sliding window with a last-seen index map for O(n).', createdAt: t1 },
       ],
       lastOutput: {
         language: 'java',
-        stdout: 'Dry run verified: "abcabcbb" -> 3, "pwwkew" -> 3, "" -> 0',
+        stdout: 'Sample dry run output: "abcabcbb" -> 3, "pwwkew" -> 3, "" -> 0',
         stderr: '',
         durationMs: 0,
-        ranBy: 'Dwipayan',
+        ranBy: 'Sample Interviewer',
         ranAt: t1,
         status: 'info',
       },
@@ -202,9 +234,11 @@ class DatabaseService {
     this.insertRoomRaw({
       id: 'SYS808',
       interviewerKey: 'demo-key-808',
-      title: 'Full-Stack Design Round',
-      candidateName: 'Meera Das',
-      interviewerName: 'Dwipayan',
+      ownerUserId: null,
+      isSample: true,
+      title: 'Sample: Full-Stack Design Round',
+      candidateName: 'Sample Candidate B',
+      interviewerName: 'Sample Interviewer',
       problemId: p2.id,
       customPrompt: null,
       language: 'javascript',
@@ -213,15 +247,15 @@ class DatabaseService {
       timer: { durationSec: 2700, remainingSec: 185, running: false, updatedAt: now },
       strokes: [],
       messages: [
-        { id: 'm3', author: 'Dwipayan', role: 'interviewer', text: 'Aim for O(1) get and put. Walk me through eviction order.', createdAt: t2 },
-        { id: 'm4', author: 'Meera Das', role: 'candidate', text: 'Using JS Map insertion order so delete + set promotes keys in O(1).', createdAt: t2 },
+        { id: 'm3', author: 'Sample Interviewer', role: 'interviewer', text: 'Aim for O(1) get and put. Walk me through eviction order.', createdAt: t2 },
+        { id: 'm4', author: 'Sample Candidate B', role: 'candidate', text: 'Using JS Map insertion order so delete + set promotes keys in O(1).', createdAt: t2 },
       ],
       lastOutput: {
         language: 'javascript',
         stdout: 'get(1): 1\nget(2): -1',
         stderr: '',
         durationMs: 1.8,
-        ranBy: 'Meera Das',
+        ranBy: 'Sample Candidate B',
         ranAt: t2,
         status: 'ok',
       },
@@ -280,6 +314,8 @@ class DatabaseService {
   private insertRoomRaw(data: {
     id: string;
     interviewerKey: string;
+    ownerUserId: string | null;
+    isSample: boolean;
     title: string;
     candidateName: string;
     interviewerName: string;
@@ -298,13 +334,15 @@ class DatabaseService {
   }): void {
     this.db.run(
       `INSERT INTO rooms (
-        id, interviewer_key, title, candidate_name, interviewer_name,
+        id, interviewer_key, owner_user_id, is_sample, title, candidate_name, interviewer_name,
         problem_id, custom_prompt, language, code, status,
         timer_json, strokes_json, messages_json, last_output_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.id,
         data.interviewerKey,
+        data.ownerUserId,
+        data.isSample ? 1 : 0,
         data.title,
         data.candidateName,
         data.interviewerName,
@@ -343,6 +381,7 @@ class DatabaseService {
     problemId?: string;
     language?: Language;
     durationMin?: number;
+    ownerUserId?: string | null;
   }): RoomRecord {
     const id = this.generateRoomId();
     const interviewerKey = crypto.randomBytes(16).toString('hex');
@@ -350,14 +389,17 @@ class DatabaseService {
     const language: Language =
       input.language === 'java' || input.language === 'python' || input.language === 'javascript'
         ? input.language
-        : 'java';
+        : 'javascript';
+    const clampedMin = Math.max(5, Math.min(180, Math.round(Number(input.durationMin ?? problem.timeLimitMin) || problem.timeLimitMin)));
     const now = new Date().toISOString();
-    const timer = DEFAULT_TIMER(input.durationMin ?? problem.timeLimitMin);
+    const timer = DEFAULT_TIMER(clampedMin);
     const evaluation = DEFAULT_EVAL();
 
     const record = {
       id,
       interviewerKey,
+      ownerUserId: input.ownerUserId ?? null,
+      isSample: false,
       title: input.title?.trim() || `${problem.title} Interview`,
       candidateName: input.candidateName?.trim() || 'Candidate',
       interviewerName: input.interviewerName?.trim() || 'Interviewer',
@@ -397,6 +439,8 @@ class DatabaseService {
         updatedAt: record.updatedAt,
       },
       interviewerKey,
+      ownerUserId: record.ownerUserId,
+      isSample: false,
       evaluation,
     };
   }
@@ -407,7 +451,7 @@ class DatabaseService {
              r.problem_id, r.custom_prompt, r.language, r.code, r.status,
              r.timer_json, r.strokes_json, r.last_output_json, r.created_at, r.updated_at,
              e.scores_json, e.verdict, e.summary, e.notes_json, e.updated_at,
-             r.messages_json
+             r.messages_json, r.owner_user_id, r.is_sample
       FROM rooms r
       LEFT JOIN evaluations e ON e.room_id = r.id
       WHERE r.id = ?
@@ -449,39 +493,181 @@ class DatabaseService {
         updatedAt: String(row[14]),
       },
       interviewerKey: String(row[1]),
+      ownerUserId: row[21] ? String(row[21]) : null,
+      isSample: Number(row[22] ?? 0) === 1,
       evaluation: evalObj,
     };
   }
 
-  listRooms(): RoomSummary[] {
+  /**
+   * Privacy-scoped room listing: returns only sample showcases plus rooms
+   * owned by the authenticated user or matching browser-stored interviewer keys.
+   */
+  listRoomsForViewer(
+    viewerUserId: string | null,
+    ownedKeys: Record<string, string>
+  ): RoomSummary[] {
     const res = this.db.exec(`
       SELECT r.id, r.title, r.candidate_name, r.interviewer_name,
              r.problem_id, r.language, r.status, r.created_at, r.updated_at,
-             e.verdict, e.scores_json
+             e.verdict, e.scores_json, r.interviewer_key, r.owner_user_id,
+             r.is_sample, r.timer_json
       FROM rooms r
       LEFT JOIN evaluations e ON e.room_id = r.id
       ORDER BY r.updated_at DESC
-      LIMIT 50
+      LIMIT 100
     `);
     if (!res[0]) return [];
-    return res[0].values.map((row) => {
+    const list: RoomSummary[] = [];
+    for (const row of res[0].values) {
+      const id = String(row[0]);
+      const roomKey = String(row[11]);
+      const ownerId = row[12] ? String(row[12]) : null;
+      const isSample = Number(row[13] ?? 0) === 1;
+      const isOwner =
+        Boolean(viewerUserId && ownerId && viewerUserId === ownerId) ||
+        Boolean(ownedKeys[id] && ownedKeys[id] === roomKey);
+
+      if (!isSample && !isOwner) continue;
+
       const problemId = String(row[4]);
+      const status = String(row[6]) as RoomStatus;
       const scores = row[10] ? JSON.parse(String(row[10])) : DEFAULT_EVAL().scores;
-      return {
-        id: String(row[0]),
+      const timer: TimerState = JSON.parse(String(row[14]));
+      const actualDurationSec =
+        status === 'completed'
+          ? Math.max(0, Math.round(timer.durationSec - timer.remainingSec))
+          : null;
+
+      list.push({
+        id,
         title: String(row[1]),
         candidateName: String(row[2]),
         interviewerName: String(row[3]),
         problemId,
         problemTitle: findProblem(problemId).title,
         language: String(row[5]) as Language,
-        status: String(row[6]) as RoomStatus,
+        status,
         verdict: (row[9] ? String(row[9]) : 'pending') as RoomSummary['verdict'],
         averageScore: computeAverageScore(scores),
+        isSample,
+        isOwner,
+        actualDurationSec,
         createdAt: String(row[7]),
         updatedAt: String(row[8]),
-      };
-    });
+      });
+    }
+    return list;
+  }
+
+  // --- Users & Sessions ---
+  createUser(input: {
+    email: string;
+    name: string;
+    role: AuthRole;
+    passwordHash: string;
+  }): UserProfile {
+    const id = `u-${crypto.randomBytes(10).toString('hex')}`;
+    const email = input.email.trim().toLowerCase();
+    const name = input.name.trim().slice(0, 60);
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO users (id, email, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, email, name, input.role, input.passwordHash, now]
+    );
+    this.flush();
+    return { id, email, name, role: input.role, createdAt: now };
+  }
+
+  getUserByEmail(email: string): (UserProfile & { passwordHash: string }) | null {
+    const stmt = this.db.prepare(
+      `SELECT id, email, name, role, password_hash, created_at FROM users WHERE email = ?`
+    );
+    stmt.bind([email.trim().toLowerCase()]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    return {
+      id: String(row[0]),
+      email: String(row[1]),
+      name: String(row[2]),
+      role: String(row[3]) as AuthRole,
+      passwordHash: String(row[4]),
+      createdAt: String(row[5]),
+    };
+  }
+
+  getUserById(id: string): UserProfile | null {
+    const stmt = this.db.prepare(
+      `SELECT id, email, name, role, created_at FROM users WHERE id = ?`
+    );
+    stmt.bind([id]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    return {
+      id: String(row[0]),
+      email: String(row[1]),
+      name: String(row[2]),
+      role: String(row[3]) as AuthRole,
+      createdAt: String(row[4]),
+    };
+  }
+
+  updateUserProfile(id: string, name: string, role?: AuthRole): UserProfile | null {
+    const existing = this.getUserById(id);
+    if (!existing) return null;
+    const nextRole = role ?? existing.role;
+    const cleanName = name.trim().slice(0, 60) || existing.name;
+    this.db.run(`UPDATE users SET name = ?, role = ? WHERE id = ?`, [cleanName, nextRole, id]);
+    this.flush();
+    return { ...existing, name: cleanName, role: nextRole };
+  }
+
+  createSession(tokenHash: string, userId: string, expiresAt: string): void {
+    this.db.run(
+      `INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+      [tokenHash, userId, expiresAt, new Date().toISOString()]
+    );
+    this.flush();
+  }
+
+  getSessionUser(tokenHash: string): UserProfile | null {
+    const stmt = this.db.prepare(`
+      SELECT u.id, u.email, u.name, u.role, u.created_at, s.expires_at
+      FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ?
+    `);
+    stmt.bind([tokenHash]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    if (Date.parse(String(row[5])) < Date.now()) {
+      this.deleteSession(tokenHash);
+      return null;
+    }
+    return {
+      id: String(row[0]),
+      email: String(row[1]),
+      name: String(row[2]),
+      role: String(row[3]) as AuthRole,
+      createdAt: String(row[4]),
+    };
+  }
+
+  deleteSession(tokenHash: string): void {
+    this.db.run(`DELETE FROM sessions WHERE token_hash = ?`, [tokenHash]);
+    this.flush();
   }
 
   updateRoomFields(
