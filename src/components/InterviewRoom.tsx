@@ -8,6 +8,7 @@ import {
   Clock,
   Code2,
   Copy,
+  Download,
   Edit3,
   Eye,
   Lightbulb,
@@ -76,6 +77,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   onExit,
 }) => {
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [editorFontSize, setEditorFontSize] = useState<number>(13.5);
+  const [editorWrap, setEditorWrap] = useState<boolean>(false);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
@@ -562,6 +566,26 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     if (target) flash(`Viewing ${target.name}'s workspace`);
   };
 
+  const handleDownloadSource = () => {
+    if (!room) return;
+    const ext = room.language === 'python' ? 'py' : room.language === 'java' ? 'java' : 'js';
+    const blob = new Blob([room.code], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${room.problemId}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flash(`Downloaded ${room.problemId}.${ext}`);
+  };
+
+  const handleConfirmResetCode = () => {
+    setConfirmResetOpen(false);
+    const starter = problem.starterCode[room?.language ?? 'javascript'];
+    handleCodeChange(starter);
+    flash('Reset to starter code');
+  };
+
   const handleCompleteRoom = async () => {
     setConfirmEndOpen(false);
     const headers: Record<string, string> = {};
@@ -971,7 +995,49 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 <option value="java">Java (Syntax Check)</option>
                 <option value="python">Python (Syntax Check)</option>
               </select>
-              <span className="sync-hint">Ctrl/Cmd + Enter to run</span>
+              <button
+                type="button"
+                className="icon-pill"
+                onClick={() => setEditorFontSize((s) => Math.max(11, s - 1.5))}
+                title="Decrease font size"
+                style={{ fontSize: 11, fontFamily: 'var(--mono)' }}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                className="icon-pill"
+                onClick={() => setEditorFontSize((s) => Math.min(20, s + 1.5))}
+                title="Increase font size"
+                style={{ fontSize: 11, fontFamily: 'var(--mono)' }}
+              >
+                A+
+              </button>
+              <button
+                type="button"
+                className={`icon-pill ${editorWrap ? 'active' : ''}`}
+                onClick={() => setEditorWrap((w) => !w)}
+                title="Toggle word wrap"
+                style={{ fontSize: 10, fontFamily: 'var(--mono)', width: 'auto', padding: '0 6px' }}
+              >
+                Wrap
+              </button>
+              <button
+                type="button"
+                className="icon-pill"
+                onClick={handleDownloadSource}
+                title="Download source code"
+              >
+                <Download size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-pill"
+                onClick={() => setConfirmResetOpen(true)}
+                title="Reset starter code"
+              >
+                <RotateCcw size={13} />
+              </button>
             </div>
 
             <div style={{ display: 'flex', gap: 6 }}>
@@ -1003,6 +1069,8 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             <CodeEditor
               value={room.code}
               language={room.language}
+              fontSize={editorFontSize}
+              wordWrap={editorWrap}
               onChange={handleCodeChange}
               onRunShortcut={handleRunCode}
             />
@@ -1106,6 +1174,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         confirmLabel="End Round"
         onConfirm={handleCompleteRoom}
         onCancel={() => setConfirmEndOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmResetOpen}
+        title="Reset Starter Code?"
+        message="This replaces the current code in this workspace with the default starter template."
+        confirmLabel="Reset Code"
+        danger
+        onConfirm={handleConfirmResetCode}
+        onCancel={() => setConfirmResetOpen(false)}
       />
 
       {toast && <div className="toast-pill">{toast}</div>}

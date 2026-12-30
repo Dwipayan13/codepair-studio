@@ -298,6 +298,117 @@ async function start() {
     res.json(result);
   });
 
+  // --- Interview Scheduling & ICS Calendar Export ---
+  const formatIcsDate = (iso: string) =>
+    new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+  app.get('/api/schedules', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to manage scheduled interviews.' });
+      return;
+    }
+    res.json({ schedules: db.listSchedules(user.id) });
+  });
+
+  app.post('/api/schedules', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to schedule interviews.' });
+      return;
+    }
+    const { title, candidateName, candidateEmail, problemId, language, scheduledAt, durationMin } =
+      req.body ?? {};
+    const dt = Date.parse(String(scheduledAt ?? ''));
+    if (!Number.isFinite(dt)) {
+      res.status(400).json({ error: 'Please select a valid date and time.' });
+      return;
+    }
+    const schedule = db.createSchedule({
+      ownerUserId: user.id,
+      title: String(title ?? ''),
+      candidateName: String(candidateName ?? 'Candidate'),
+      candidateEmail: String(candidateEmail ?? ''),
+      problemId: String(problemId ?? 'two-sum'),
+      language: String(language ?? 'javascript') as Language,
+      scheduledAt: new Date(dt).toISOString(),
+      durationMin: Number(durationMin ?? 45),
+    });
+    res.status(201).json({ schedule });
+  });
+
+  app.post('/api/schedules/:id/launch', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const sch = db.getSchedule(req.params.id);
+    if (!sch || sch.ownerUserId !== user.id) {
+      res.status(404).json({ error: 'Scheduled interview not found.' });
+      return;
+    }
+    const record = db.createRoom({
+      title: sch.title,
+      candidateName: sch.candidateName,
+      interviewerName: user.name,
+      problemId: sch.problemId,
+      language: sch.language,
+      durationMin: sch.durationMin,
+      ownerUserId: user.id,
+    });
+    db.attachRoomToSchedule(sch.id, record.publicState.id);
+    res.status(201).json({
+      room: { ...record.publicState, participants: [] },
+      interviewerKey: record.interviewerKey,
+    });
+  });
+
+  app.get('/api/schedules/:id/ics', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const sch = db.getSchedule(req.params.id);
+    if (!sch || sch.ownerUserId !== user.id) {
+      res.status(404).json({ error: 'Scheduled interview not found.' });
+      return;
+    }
+    const endIso = new Date(Date.parse(sch.scheduledAt) + sch.durationMin * 60_000).toISOString();
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//CodePair Studio//Interview Scheduler//EN',
+      'BEGIN:VEVENT',
+      `UID:${sch.id}@codepair-studio`,
+      `DTSTAMP:${formatIcsDate(new Date().toISOString())}`,
+      `DTSTART:${formatIcsDate(sch.scheduledAt)}`,
+      `DTEND:${formatIcsDate(endIso)}`,
+      `SUMMARY:${sch.title.replace(/[\r\n,]/g, ' ')}`,
+      `DESCRIPTION:Candidate: ${sch.candidateName} | Problem: ${sch.problemTitle} | Language: ${sch.language}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="codepair-${sch.id}.ics"`);
+    res.send(ics);
+  });
+
+  app.delete('/api/schedules/:id', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const ok = db.deleteSchedule(req.params.id, user.id);
+    if (!ok) {
+      res.status(404).json({ error: 'Scheduled interview not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   app.post('/api/execute', async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!allowExecRequest(ip)) {

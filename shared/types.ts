@@ -126,11 +126,26 @@ export interface TimerState {
 
 export interface WhiteboardStroke {
   id: string;
-  tool: 'pen' | 'rect' | 'arrow' | 'eraser';
+  tool: 'pen' | 'highlighter' | 'line' | 'rect' | 'circle' | 'arrow' | 'eraser';
   color: string;
   width: number;
   points: Array<{ x: number; y: number }>;
   author: string;
+}
+
+export interface ScheduledInterview {
+  id: string;
+  ownerUserId: string;
+  title: string;
+  candidateName: string;
+  candidateEmail: string;
+  problemId: string;
+  problemTitle: string;
+  language: Language;
+  scheduledAt: string; // ISO string
+  durationMin: number;
+  roomId: string | null;
+  createdAt: string;
 }
 
 export interface RubricScores {

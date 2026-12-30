@@ -2473,3 +2473,12 @@ body,
     color: #0f172a !important;
   }
 }
+
+.wb-templates {
+  display: flex;
+  gap: 6px;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  flex-wrap: wrap;
+}

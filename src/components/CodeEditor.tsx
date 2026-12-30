@@ -11,6 +11,8 @@ import type { Language } from '../../shared/types';
 interface CodeEditorProps {
   value: string;
   language: Language;
+  fontSize?: number;
+  wordWrap?: boolean;
   onChange: (nextCode: string) => void;
   onRunShortcut?: () => void;
 }
@@ -53,6 +55,8 @@ function getLanguageExt(lang: Language) {
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
   language,
+  fontSize = 13.5,
+  wordWrap = false,
   onChange,
   onRunShortcut,
 }) => {
@@ -76,6 +80,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         getLanguageExt(language),
         oneDark,
         customTheme,
+        EditorView.theme({
+          '&': { fontSize: `${fontSize}px` },
+        }),
+        ...(wordWrap ? [EditorView.lineWrapping] : []),
         keymap.of([
           {
             key: 'Mod-Enter',
@@ -104,7 +112,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       viewRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language]);
+  }, [language, fontSize, wordWrap]);
 
   // Apply external/remote updates cleanly without resetting cursor position
   useEffect(() => {

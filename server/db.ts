@@ -16,6 +16,7 @@ import {
   RoomStatus,
   RoomSummary,
   RunOutput,
+  ScheduledInterview,
   TimerState,
   UserProfile,
   WhiteboardStroke,
@@ -162,6 +163,21 @@ class DatabaseService {
         created_at TEXT NOT NULL,
         PRIMARY KEY (user_id, problem_id),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS scheduled_interviews (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        candidate_name TEXT NOT NULL,
+        candidate_email TEXT NOT NULL DEFAULT '',
+        problem_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        scheduled_at TEXT NOT NULL,
+        duration_min INTEGER NOT NULL,
+        room_id TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
       );
     `);
 
@@ -852,6 +868,139 @@ class DatabaseService {
         .sort((a, b) => b.total - a.total),
       recentSubmissions: recent.slice(0, 20),
     };
+  }
+
+  // --- Scheduled Interviews & ICS Calendar Export ---
+  createSchedule(input: {
+    ownerUserId: string;
+    title: string;
+    candidateName: string;
+    candidateEmail?: string;
+    problemId: string;
+    language: Language;
+    scheduledAt: string;
+    durationMin: number;
+  }): ScheduledInterview {
+    const id = `sch-${crypto.randomBytes(6).toString('hex')}`;
+    const problem = findProblem(input.problemId);
+    const now = new Date().toISOString();
+    const dur = Math.max(15, Math.min(180, Math.round(Number(input.durationMin) || 45)));
+    const lang: Language =
+      input.language === 'java' || input.language === 'python' ? input.language : 'javascript';
+    const item: ScheduledInterview = {
+      id,
+      ownerUserId: input.ownerUserId,
+      title: input.title.trim().slice(0, 80) || `${problem.title} Interview`,
+      candidateName: input.candidateName.trim().slice(0, 60) || 'Candidate',
+      candidateEmail: (input.candidateEmail ?? '').trim().slice(0, 100),
+      problemId: problem.id,
+      problemTitle: problem.title,
+      language: lang,
+      scheduledAt: input.scheduledAt,
+      durationMin: dur,
+      roomId: null,
+      createdAt: now,
+    };
+
+    this.db.run(
+      `INSERT INTO scheduled_interviews (
+        id, owner_user_id, title, candidate_name, candidate_email,
+        problem_id, language, scheduled_at, duration_min, room_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        item.id,
+        item.ownerUserId,
+        item.title,
+        item.candidateName,
+        item.candidateEmail,
+        item.problemId,
+        item.language,
+        item.scheduledAt,
+        item.durationMin,
+        null,
+        now,
+      ]
+    );
+    this.flush();
+    return item;
+  }
+
+  listSchedules(ownerUserId: string): ScheduledInterview[] {
+    const stmt = this.db.prepare(`
+      SELECT id, owner_user_id, title, candidate_name, candidate_email,
+             problem_id, language, scheduled_at, duration_min, room_id, created_at
+      FROM scheduled_interviews
+      WHERE owner_user_id = ?
+      ORDER BY scheduled_at ASC
+    `);
+    stmt.bind([ownerUserId]);
+    const list: ScheduledInterview[] = [];
+    while (stmt.step()) {
+      const row = stmt.get();
+      const pid = String(row[5]);
+      list.push({
+        id: String(row[0]),
+        ownerUserId: String(row[1]),
+        title: String(row[2]),
+        candidateName: String(row[3]),
+        candidateEmail: String(row[4] ?? ''),
+        problemId: pid,
+        problemTitle: findProblem(pid).title,
+        language: String(row[6]) as Language,
+        scheduledAt: String(row[7]),
+        durationMin: Number(row[8]),
+        roomId: row[9] ? String(row[9]) : null,
+        createdAt: String(row[10]),
+      });
+    }
+    stmt.free();
+    return list;
+  }
+
+  getSchedule(id: string): ScheduledInterview | null {
+    const stmt = this.db.prepare(`
+      SELECT id, owner_user_id, title, candidate_name, candidate_email,
+             problem_id, language, scheduled_at, duration_min, room_id, created_at
+      FROM scheduled_interviews WHERE id = ?
+    `);
+    stmt.bind([id]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    const pid = String(row[5]);
+    return {
+      id: String(row[0]),
+      ownerUserId: String(row[1]),
+      title: String(row[2]),
+      candidateName: String(row[3]),
+      candidateEmail: String(row[4] ?? ''),
+      problemId: pid,
+      problemTitle: findProblem(pid).title,
+      language: String(row[6]) as Language,
+      scheduledAt: String(row[7]),
+      durationMin: Number(row[8]),
+      roomId: row[9] ? String(row[9]) : null,
+      createdAt: String(row[10]),
+    };
+  }
+
+  attachRoomToSchedule(scheduleId: string, roomId: string): void {
+    this.db.run(`UPDATE scheduled_interviews SET room_id = ? WHERE id = ?`, [roomId, scheduleId]);
+    this.flush();
+  }
+
+  deleteSchedule(scheduleId: string, ownerUserId: string): boolean {
+    const existing = this.getSchedule(scheduleId);
+    if (!existing || existing.ownerUserId !== ownerUserId) return false;
+    this.db.run(`DELETE FROM scheduled_interviews WHERE id = ? AND owner_user_id = ?`, [
+      scheduleId,
+      ownerUserId,
+    ]);
+    this.flush();
+    return true;
   }
 
   updateRoomFields(

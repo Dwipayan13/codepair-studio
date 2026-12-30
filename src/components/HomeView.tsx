@@ -28,6 +28,7 @@ interface HomeViewProps {
   onOpenDashboard: () => void;
   onOpenVisualizer: () => void;
   onOpenPractice: () => void;
+  onOpenSchedule: () => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -56,6 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenDashboard,
   onOpenVisualizer,
   onOpenPractice,
+  onOpenSchedule,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -249,6 +251,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <a href="#problems" className="nav-link">Problems</a>
           <button type="button" className="nav-link-btn" onClick={onOpenPractice}>Quiz</button>
           <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
+          <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
           <button type="button" className="nav-link-btn" onClick={onOpenDashboard}>Dashboard</button>
         </nav>
 

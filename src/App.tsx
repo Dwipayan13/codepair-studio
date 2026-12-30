@@ -6,6 +6,7 @@ import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
 import { PlacementView } from './components/PlacementView';
+import { ScheduleView } from './components/ScheduleView';
 import { VisualizerView } from './components/VisualizerView';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -15,12 +16,14 @@ type AppRoute =
   | { page: 'dashboard' }
   | { page: 'visualizer' }
   | { page: 'practice' }
+  | { page: 'schedule' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
   if (hash.startsWith('#/practice')) return { page: 'practice' };
+  if (hash.startsWith('#/schedule')) return { page: 'schedule' };
   const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (m) {
     const params = new URLSearchParams(m[2] ?? '');
@@ -214,6 +217,11 @@ export default function App() {
     setRoute({ page: 'practice' });
   };
 
+  const navigateSchedule = () => {
+    window.location.hash = '#/schedule';
+    setRoute({ page: 'schedule' });
+  };
+
   const handleCreateRoom = async (payload: {
     title: string;
     candidateName: string;
@@ -378,6 +386,33 @@ export default function App() {
     return <PlacementView onBack={navigateHome} />;
   }
 
+  if (route.page === 'schedule') {
+    return (
+      <>
+        <ScheduleView
+          user={user}
+          onBack={navigateHome}
+          onOpenAuth={openAuth}
+          onLaunchRoom={(id, key) => {
+            setStoredKey(id, key);
+            if (user?.name) setUserName(user.name);
+            navigateRoom(id);
+          }}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={(next) => {
+            setUser(next);
+            if (next) setUserName(next.name);
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <HomeView
@@ -388,6 +423,7 @@ export default function App() {
         onOpenDashboard={navigateDashboard}
         onOpenVisualizer={navigateVisualizer}
         onOpenPractice={navigatePractice}
+        onOpenSchedule={navigateSchedule}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}
