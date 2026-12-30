@@ -50,6 +50,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [joinCode, setJoinCode] = useState('');
   const [joinName, setJoinName] = useState('');
 
+  // Problem bank search & filter
+  const [problemQuery, setProblemQuery] = useState('');
+  const [difficultyFilter, setDifficultyFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
+
   const loadRooms = async () => {
     try {
       const res = await fetch('/api/rooms');
@@ -100,6 +104,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const completedCount = rooms.filter((r) => r.status === 'completed').length;
   const activeCount = rooms.filter((r) => r.status === 'active').length;
+  const filteredProblems = PROBLEM_BANK.filter((p) => {
+    const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
+    const q = problemQuery.trim().toLowerCase();
+    const matchQuery =
+      !q || p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+    return matchDiff && matchQuery;
+  });
 
   return (
     <div className="home-shell">
@@ -288,12 +299,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section className="home-section">
           <div className="section-head">
             <div>
-              <h2>Curated DSA Problem Bank</h2>
-              <p>Click any problem to spin up a practice or live interview room immediately.</p>
+              <h2>Curated DSA Problem Bank ({PROBLEM_BANK.length} Problems)</h2>
+              <p>Filter by difficulty or topic — every problem includes JS/Java/Python templates and live test cases.</p>
+            </div>
+          </div>
+          <div className="problem-filter-row">
+            <input
+              type="text"
+              className="input"
+              placeholder="Search title or pattern (e.g. DP, Binary Search, Stack)..."
+              value={problemQuery}
+              onChange={(e) => setProblemQuery(e.target.value)}
+            />
+            <div className="filter-chips">
+              {(['All', 'Easy', 'Medium', 'Hard'] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  className={`filter-chip ${difficultyFilter === lvl ? 'active' : ''}`}
+                  onClick={() => setDifficultyFilter(lvl)}
+                >
+                  {lvl}
+                </button>
+              ))}
             </div>
           </div>
           <div className="problem-grid">
-            {PROBLEM_BANK.map((p) => (
+            {filteredProblems.map((p) => (
               <button
                 key={p.id}
                 className="problem-card"

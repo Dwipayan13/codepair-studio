@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import initSqlJs, { Database } from 'sql.js';
 import { findProblem } from '../shared/problems.js';
 import {
+  CandidateSummary,
+  CandidateWorkspace,
   ChatMessage,
   EvaluationState,
   Language,
@@ -96,6 +98,24 @@ class DatabaseService {
         summary TEXT NOT NULL,
         notes_json TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS candidate_sessions (
+        room_id TEXT NOT NULL,
+        candidate_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        language TEXT NOT NULL,
+        code TEXT NOT NULL,
+        strokes_json TEXT NOT NULL DEFAULT '[]',
+        last_output_json TEXT,
+        scores_json TEXT NOT NULL,
+        verdict TEXT NOT NULL DEFAULT 'pending',
+        summary TEXT NOT NULL DEFAULT '',
+        notes_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (room_id, candidate_id),
         FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
       );
     `);
@@ -560,10 +580,197 @@ class DatabaseService {
   deleteRoom(id: string): boolean {
     const existing = this.getRoom(id);
     if (!existing) return false;
+    this.db.run('DELETE FROM candidate_sessions WHERE room_id = ?', [id.toUpperCase()]);
     this.db.run('DELETE FROM evaluations WHERE room_id = ?', [id.toUpperCase()]);
     this.db.run('DELETE FROM rooms WHERE id = ?', [id.toUpperCase()]);
     this.flush();
     return true;
+  }
+
+  getOrCreateCandidateSession(
+    roomId: string,
+    candidateId: string,
+    name: string
+  ): { workspace: CandidateWorkspace; evaluation: EvaluationState } {
+    const rid = roomId.toUpperCase();
+    const cid = candidateId.slice(0, 64);
+    const existing = this.getCandidateSession(rid, cid);
+    if (existing) {
+      if (name && existing.workspace.name !== name && name !== 'Candidate') {
+        this.db.run(
+          'UPDATE candidate_sessions SET name = ?, updated_at = ? WHERE room_id = ? AND candidate_id = ?',
+          [name, new Date().toISOString(), rid, cid]
+        );
+        existing.workspace.name = name;
+        this.scheduleSave();
+      }
+      return existing;
+    }
+
+    const room = this.getRoom(rid);
+    const problem = findProblem(room?.publicState.problemId ?? 'two-sum');
+    const lang: Language = room?.publicState.language ?? 'javascript';
+    const now = new Date().toISOString();
+    const evalInit = DEFAULT_EVAL();
+    const workspace: CandidateWorkspace = {
+      candidateId: cid,
+      name: name || 'Candidate',
+      language: lang,
+      code: problem.starterCode[lang],
+      strokes: [],
+      lastOutput: null,
+      updatedAt: now,
+    };
+
+    this.db.run(
+      `INSERT INTO candidate_sessions (
+        room_id, candidate_id, name, language, code, strokes_json, last_output_json,
+        scores_json, verdict, summary, notes_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        rid,
+        cid,
+        workspace.name,
+        workspace.language,
+        workspace.code,
+        '[]',
+        null,
+        JSON.stringify(evalInit.scores),
+        evalInit.verdict,
+        evalInit.summary,
+        '[]',
+        now,
+        now,
+      ]
+    );
+    this.scheduleSave();
+    return { workspace, evaluation: evalInit };
+  }
+
+  getCandidateSession(
+    roomId: string,
+    candidateId: string
+  ): { workspace: CandidateWorkspace; evaluation: EvaluationState } | null {
+    const stmt = this.db.prepare(`
+      SELECT candidate_id, name, language, code, strokes_json, last_output_json,
+             scores_json, verdict, summary, notes_json, updated_at
+      FROM candidate_sessions
+      WHERE room_id = ? AND candidate_id = ?
+    `);
+    stmt.bind([roomId.toUpperCase(), candidateId]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const row = stmt.get();
+    stmt.free();
+    return {
+      workspace: {
+        candidateId: String(row[0]),
+        name: String(row[1]),
+        language: String(row[2]) as Language,
+        code: String(row[3]),
+        strokes: JSON.parse(String(row[4] ?? '[]')),
+        lastOutput: row[5] ? JSON.parse(String(row[5])) : null,
+        updatedAt: String(row[10]),
+      },
+      evaluation: {
+        scores: JSON.parse(String(row[6])),
+        verdict: String(row[7]) as EvaluationState['verdict'],
+        summary: String(row[8] ?? ''),
+        notes: JSON.parse(String(row[9] ?? '[]')),
+        updatedAt: String(row[10]),
+      },
+    };
+  }
+
+  updateCandidateWorkspace(
+    roomId: string,
+    candidateId: string,
+    patch: Partial<{
+      code: string;
+      language: Language;
+      strokes: WhiteboardStroke[];
+      lastOutput: RunOutput | null;
+      evaluation: EvaluationState;
+    }>
+  ): void {
+    const sets: string[] = ['updated_at = ?'];
+    const params: (string | null)[] = [new Date().toISOString()];
+    if (patch.code !== undefined) {
+      sets.push('code = ?');
+      params.push(patch.code);
+    }
+    if (patch.language !== undefined) {
+      sets.push('language = ?');
+      params.push(patch.language);
+    }
+    if (patch.strokes !== undefined) {
+      sets.push('strokes_json = ?');
+      params.push(JSON.stringify(patch.strokes));
+    }
+    if (patch.lastOutput !== undefined) {
+      sets.push('last_output_json = ?');
+      params.push(patch.lastOutput ? JSON.stringify(patch.lastOutput) : null);
+    }
+    if (patch.evaluation !== undefined) {
+      sets.push('scores_json = ?', 'verdict = ?', 'summary = ?', 'notes_json = ?');
+      params.push(
+        JSON.stringify(patch.evaluation.scores),
+        patch.evaluation.verdict,
+        patch.evaluation.summary,
+        JSON.stringify(patch.evaluation.notes)
+      );
+    }
+    params.push(roomId.toUpperCase(), candidateId);
+    this.db.run(
+      `UPDATE candidate_sessions SET ${sets.join(', ')} WHERE room_id = ? AND candidate_id = ?`,
+      params
+    );
+    this.scheduleSave();
+  }
+
+  resetAllCandidateCodeForProblem(roomId: string, problemId: string): void {
+    const rid = roomId.toUpperCase();
+    const problem = findProblem(problemId);
+    const sessions = this.listCandidateSummaries(rid, new Set());
+    for (const s of sessions) {
+      this.db.run(
+        'UPDATE candidate_sessions SET code = ?, last_output_json = NULL, updated_at = ? WHERE room_id = ? AND candidate_id = ?',
+        [problem.starterCode[s.language], new Date().toISOString(), rid, s.candidateId]
+      );
+    }
+    this.scheduleSave();
+  }
+
+  listCandidateSummaries(roomId: string, onlineIds: Set<string>): CandidateSummary[] {
+    const stmt = this.db.prepare(`
+      SELECT candidate_id, name, language, last_output_json, scores_json, verdict, updated_at
+      FROM candidate_sessions
+      WHERE room_id = ?
+      ORDER BY created_at ASC
+    `);
+    stmt.bind([roomId.toUpperCase()]);
+    const list: CandidateSummary[] = [];
+    while (stmt.step()) {
+      const row = stmt.get();
+      const cid = String(row[0]);
+      const out: RunOutput | null = row[3] ? JSON.parse(String(row[3])) : null;
+      const scores = JSON.parse(String(row[4]));
+      list.push({
+        candidateId: cid,
+        name: String(row[1]),
+        language: String(row[2]) as Language,
+        online: onlineIds.has(cid),
+        passedCount: typeof out?.passedCount === 'number' ? out.passedCount : null,
+        totalCount: typeof out?.totalCount === 'number' ? out.totalCount : null,
+        verdict: String(row[5]) as CandidateSummary['verdict'],
+        averageScore: computeAverageScore(scores),
+        updatedAt: String(row[6]),
+      });
+    }
+    stmt.free();
+    return list;
   }
 }
 

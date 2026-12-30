@@ -1,6 +1,7 @@
+import { EXTRA_PROBLEMS } from './extraProblems.js';
 import type { Problem } from './types';
 
-export const PROBLEM_BANK: Problem[] = [
+const CORE_PROBLEMS: Problem[] = [
   {
     id: 'two-sum',
     title: 'Two Sum',
@@ -672,6 +673,8 @@ def merge_k_arrays(lists: list[list[int]]) -> list[int]:
     },
   },
 ];
+
+export const PROBLEM_BANK: Problem[] = [...CORE_PROBLEMS, ...EXTRA_PROBLEMS];
 
 export function findProblem(id: string): Problem {
   return PROBLEM_BANK.find((p) => p.id === id) ?? PROBLEM_BANK[0];

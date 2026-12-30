@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import type {
+  CandidateSummary,
+  CandidateWorkspace,
   ChatMessage,
   EvaluationState,
   Language,
@@ -42,6 +44,7 @@ interface InterviewRoomProps {
   roomId: string;
   userName: string;
   interviewerKey: string | null;
+  candidateId: string | null;
   onExit: () => void;
 }
 
@@ -59,10 +62,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   roomId,
   userName,
   interviewerKey,
+  candidateId,
   onExit,
 }) => {
   const [room, setRoom] = useState<RoomPublicState | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
+  const [activeCandidateId, setActiveCandidateId] = useState<string | null>(candidateId);
   const [isInterviewer, setIsInterviewer] = useState<boolean>(false);
   const [isDemoShowcase, setIsDemoShowcase] = useState<boolean>(false);
   const [evaluation, setEvaluation] = useState<EvaluationState | null>(null);
@@ -89,9 +95,11 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const evalEmitTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const leftTabRef = useRef<'problem' | 'whiteboard' | 'chat'>('problem');
+  const activeCidRef = useRef<string | null>(activeCandidateId);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   leftTabRef.current = leftTab;
+  activeCidRef.current = activeCandidateId;
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
@@ -111,6 +119,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         name: userName,
         role: (interviewerKey ? 'interviewer' : 'candidate') as Role,
         interviewerKey: interviewerKey ?? undefined,
+        candidateId: candidateId ?? undefined,
       });
     });
 
@@ -126,6 +135,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         room: RoomPublicState;
         isInterviewer: boolean;
         isDemoShowcase?: boolean;
+        candidateId?: string | null;
+        activeCandidateId?: string | null;
+        candidates?: CandidateSummary[];
         evaluation: EvaluationState | null;
       }) => {
         setRoom({
@@ -135,8 +147,64 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         setParticipants(payload.room.participants ?? []);
         setIsInterviewer(payload.isInterviewer);
         setIsDemoShowcase(Boolean(payload.isDemoShowcase));
+        if (payload.isInterviewer) {
+          setCandidates(payload.candidates ?? []);
+          setActiveCandidateId(payload.activeCandidateId ?? null);
+        } else {
+          setActiveCandidateId(payload.candidateId ?? candidateId);
+        }
         setEvaluation(payload.evaluation);
         setDisplaySec(computeDisplaySeconds(payload.room.timer));
+      }
+    );
+
+    socket.on('candidate:list', (list: CandidateSummary[]) => {
+      setCandidates(list);
+      // Auto-focus first candidate when one joins if none is selected yet
+      if (!activeCidRef.current && list.length > 0) {
+        const firstId = list[0].candidateId;
+        setActiveCandidateId(firstId);
+        socket.emit('interviewer:focus', { candidateId: firstId });
+      }
+    });
+
+    socket.on(
+      'workspace:sync',
+      (payload: {
+        workspace: CandidateWorkspace | null;
+        evaluation: EvaluationState | null;
+        fallbackRoom?: RoomPublicState;
+      }) => {
+        if (payload.workspace) {
+          const ws = payload.workspace;
+          setActiveCandidateId(ws.candidateId);
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  language: ws.language,
+                  code: ws.code,
+                  strokes: ws.strokes,
+                  lastOutput: ws.lastOutput,
+                }
+              : prev
+          );
+          setEvaluation(payload.evaluation);
+        } else if (payload.fallbackRoom) {
+          setActiveCandidateId(null);
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  language: payload.fallbackRoom!.language,
+                  code: payload.fallbackRoom!.code,
+                  strokes: payload.fallbackRoom!.strokes,
+                  lastOutput: payload.fallbackRoom!.lastOutput,
+                }
+              : prev
+          );
+          setEvaluation(payload.evaluation);
+        }
       }
     );
 
@@ -144,11 +212,17 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       setParticipants(list);
     });
 
-    socket.on('code:sync', (payload: { code: string }) => {
+    socket.on('code:sync', (payload: { code: string; candidateId?: string }) => {
+      if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
+        return;
+      }
       setRoom((prev) => (prev ? { ...prev, code: payload.code } : prev));
     });
 
-    socket.on('language:sync', (payload: { language: Language; code: string }) => {
+    socket.on('language:sync', (payload: { language: Language; code: string; candidateId?: string }) => {
+      if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
+        return;
+      }
       setRoom((prev) =>
         prev ? { ...prev, language: payload.language, code: payload.code } : prev
       );
@@ -156,14 +230,15 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
     socket.on(
       'problem:sync',
-      (payload: { problemId: string; customPrompt: string | null; code: string }) => {
+      (payload: { problemId: string; customPrompt: string | null; code: string; resetAll?: boolean }) => {
         setRoom((prev) =>
           prev
             ? {
                 ...prev,
                 problemId: payload.problemId,
                 customPrompt: payload.customPrompt,
-                code: payload.code,
+                code: payload.resetAll ? payload.code : prev.code,
+                lastOutput: payload.resetAll ? null : prev.lastOutput,
               }
             : prev
         );
@@ -175,17 +250,29 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       setDisplaySec(computeDisplaySeconds(timer));
     });
 
-    socket.on('whiteboard:stroke', (stroke: WhiteboardStroke) => {
+    socket.on('whiteboard:stroke', (payload: WhiteboardStroke | { stroke: WhiteboardStroke; candidateId?: string }) => {
+      const wrapped = 'stroke' in payload;
+      const cid = wrapped ? payload.candidateId : undefined;
+      if (cid && activeCidRef.current && cid !== activeCidRef.current) return;
+      const stroke = wrapped ? payload.stroke : payload;
       setRoom((prev) =>
         prev ? { ...prev, strokes: [...prev.strokes, stroke] } : prev
       );
     });
 
-    socket.on('whiteboard:replace', (strokes: WhiteboardStroke[]) => {
+    socket.on('whiteboard:replace', (payload: WhiteboardStroke[] | { strokes: WhiteboardStroke[]; candidateId?: string }) => {
+      const isArr = Array.isArray(payload);
+      const cid = isArr ? undefined : payload.candidateId;
+      if (cid && activeCidRef.current && cid !== activeCidRef.current) return;
+      const strokes = isArr ? payload : payload.strokes;
       setRoom((prev) => (prev ? { ...prev, strokes } : prev));
     });
 
-    socket.on('output:sync', (output: RunOutput) => {
+    socket.on('output:sync', (payload: RunOutput | { output: RunOutput; candidateId?: string }) => {
+      const wrapped = 'output' in payload;
+      const cid = wrapped ? payload.candidateId : undefined;
+      if (cid && activeCidRef.current && cid !== activeCidRef.current) return;
+      const output = wrapped ? payload.output : payload;
       setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
     });
 
@@ -359,7 +446,8 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
   const handleDownloadReport = async () => {
     if (!interviewerKey) return;
-    const res = await fetch(`/api/rooms/${roomId}/report?key=${encodeURIComponent(interviewerKey)}`);
+    const cidParam = activeCandidateId ? `&candidateId=${encodeURIComponent(activeCandidateId)}` : '';
+    const res = await fetch(`/api/rooms/${roomId}/report?key=${encodeURIComponent(interviewerKey)}${cidParam}`);
     if (!res.ok) {
       flash('Could not export report');
       return;
@@ -373,6 +461,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     flash('Markdown scorecard downloaded!');
+  };
+
+  const handleSelectCandidate = (cid: string) => {
+    setActiveCandidateId(cid);
+    socketRef.current?.emit('interviewer:focus', { candidateId: cid });
+    const target = candidates.find((c) => c.candidateId === cid);
+    if (target) flash(`Viewing ${target.name}'s workspace`);
   };
 
   const handleCompleteRoom = async () => {
@@ -721,8 +816,31 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           )}
         </section>
 
-        {/* Center Pane: Code Editor + Output Console */}
+        {/* Center Pane: Candidate Switcher (Interviewer) + Code Editor + Output Console */}
         <section className="pane editor-pane">
+          {isInterviewer && candidates.length > 0 && (
+            <div className="cand-switcher">
+              <span className="cand-switcher-label">
+                Candidates ({candidates.length}):
+              </span>
+              {candidates.map((c) => (
+                <button
+                  key={c.candidateId}
+                  className={`cand-pill ${activeCandidateId === c.candidateId ? 'active' : ''}`}
+                  onClick={() => handleSelectCandidate(c.candidateId)}
+                >
+                  <span className={`cand-online-dot ${c.online ? 'on' : ''}`} />
+                  <strong>{c.name}</strong>
+                  {c.totalCount !== null && c.passedCount !== null && (
+                    <span className="cand-score">
+                      {c.passedCount}/{c.totalCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="editor-toolbar">
             <div className="editor-toolbar-left">
               <Code2 size={14} className="muted-icon" />

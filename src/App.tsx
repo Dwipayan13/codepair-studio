@@ -19,6 +19,19 @@ function parseRouteFromHash(hash: string): ParsedRoute | null {
   };
 }
 
+function getOrCreateCandidateId(roomId: string): string {
+  const storageKey = `codepair:cid:${roomId.toUpperCase()}`;
+  try {
+    const existing = sessionStorage.getItem(storageKey);
+    if (existing) return existing;
+    const generated = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    sessionStorage.setItem(storageKey, generated);
+    return generated;
+  } catch {
+    return `c-${Math.random().toString(36).slice(2, 9)}`;
+  }
+}
+
 function getStoredKey(roomId: string): string | null {
   try {
     return localStorage.getItem(`codepair:key:${roomId.toUpperCase()}`);
@@ -181,11 +194,13 @@ export default function App() {
 
   if (roomId) {
     const effectiveKey = forceCandidate ? null : getStoredKey(roomId);
+    const candidateId = effectiveKey ? null : getOrCreateCandidateId(roomId);
     return (
       <InterviewRoom
         roomId={roomId}
         userName={forceCandidate ? (nameInput.trim() || 'Candidate') : (userName || 'Guest')}
         interviewerKey={effectiveKey}
+        candidateId={candidateId}
         onExit={navigateHome}
       />
     );

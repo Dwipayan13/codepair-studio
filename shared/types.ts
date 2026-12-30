@@ -55,8 +55,31 @@ export interface Participant {
   socketId: string;
   name: string;
   role: Role;
+  candidateId?: string;
   joinedAt: string;
   color: string;
+}
+
+export interface CandidateSummary {
+  candidateId: string;
+  name: string;
+  language: Language;
+  online: boolean;
+  passedCount: number | null;
+  totalCount: number | null;
+  verdict: Verdict;
+  averageScore: number | null;
+  updatedAt: string;
+}
+
+export interface CandidateWorkspace {
+  candidateId: string;
+  name: string;
+  language: Language;
+  code: string;
+  strokes: WhiteboardStroke[];
+  lastOutput: RunOutput | null;
+  updatedAt: string;
 }
 
 export interface TimerState {

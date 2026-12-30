@@ -8,7 +8,10 @@ Create a shareable interview room in one click, collaborate live on code, a shar
 
 ## Key Features
 
-- **Real-Time Collaborative IDE (`CodeMirror 6`)**: Syntax highlighting and live Socket.IO synchronization across **Java**, **Python**, and **JavaScript**.
+- **Per-Candidate Isolated Workspaces (`candidate_sessions`)**:
+  - When multiple candidates join the same room, **each candidate gets their own private code editor, whiteboard, test output, and evaluation rubric** (isolated via Socket.IO `ws:<roomId>:<candidateId>` channels and SQLite `candidate_sessions`).
+  - Interviewers switch between live candidates using the **Candidate Switcher** bar (`name · online dot · X/Y tests passed`) and export per-candidate Markdown scorecards.
+- **20-Problem Curated DSA Bank (with Search & Difficulty Filter)**: Covers Arrays/Hash Maps, Sliding Window, Two Pointers, Stack, Binary Search, Intervals, Greedy, Dynamic Programming, Graphs, Heaps, and System Design (`LRU Cache`) — every problem includes JS/Java/Python starter code, private reference solutions, and automated JS test suites.
 - **Automated Test-Case Grading (Web Worker Sandbox)**:
   - **JavaScript** executes inside an isolated **Blob Web Worker** with a 2-second timeout and grades structured test suites per problem with **`PASS` / `FAIL` cards**, expected vs. actual diffs, and per-case timing (`ms`).
   - **Java & Python** run safe static structural checks instead of unsafe server-side `eval`.
