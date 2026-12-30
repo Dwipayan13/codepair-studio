@@ -7,6 +7,7 @@ import {
   Clock,
   Code2,
   Copy,
+  Eye,
   Lightbulb,
   Lock,
   Pause,
@@ -180,6 +181,10 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       setEvalSavedAt(payload.updatedAt);
     });
 
+    socket.on('action:denied', (payload: { message: string }) => {
+      flash(payload.message);
+    });
+
     return () => {
       socket.disconnect();
       if (codeEmitTimerRef.current) window.clearTimeout(codeEmitTimerRef.current);
@@ -277,7 +282,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   };
 
   const handleCopyInvite = async () => {
-    const url = `${window.location.origin}${window.location.pathname}#/room/${roomId}`;
+    const url = `${window.location.origin}${window.location.pathname}#/room/${roomId}?as=candidate`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedInvite(true);
@@ -286,6 +291,11 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     } catch {
       flash(`Share room code: ${roomId}`);
     }
+  };
+
+  const handlePreviewCandidate = () => {
+    const url = `${window.location.origin}${window.location.pathname}#/room/${roomId}?as=candidate`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleDownloadReport = async () => {
@@ -357,24 +367,28 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           </div>
         </div>
 
-        {/* Synced Countdown Timer */}
-        <div className={`timer-cluster ${timerLow ? 'low' : ''}`}>
+        {/* Synced Countdown Timer (controls restricted to interviewer) */}
+        <div className={`timer-cluster ${timerLow ? 'low' : ''}`} title={isInterviewer ? 'Synced timer controls' : 'Controlled by interviewer'}>
           <Clock size={14} />
           <span className="timer-digits">{formatClock(displaySec)}</span>
-          <button
-            className="icon-pill"
-            onClick={() => handleTimer(room.timer.running ? 'pause' : 'start')}
-            title={room.timer.running ? 'Pause timer' : 'Start timer'}
-          >
-            {room.timer.running ? <Pause size={12} /> : <Play size={12} />}
-          </button>
-          <button
-            className="icon-pill"
-            onClick={() => handleTimer('reset')}
-            title="Reset timer"
-          >
-            <RotateCcw size={12} />
-          </button>
+          {isInterviewer && (
+            <>
+              <button
+                className="icon-pill"
+                onClick={() => handleTimer(room.timer.running ? 'pause' : 'start')}
+                title={room.timer.running ? 'Pause timer' : 'Start timer'}
+              >
+                {room.timer.running ? <Pause size={12} /> : <Play size={12} />}
+              </button>
+              <button
+                className="icon-pill"
+                onClick={() => handleTimer('reset')}
+                title="Reset timer"
+              >
+                <RotateCcw size={12} />
+              </button>
+            </>
+          )}
         </div>
 
         <div className="room-top-right">
@@ -398,7 +412,18 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             {isInterviewer ? 'Interviewer' : 'Candidate'}
           </span>
 
-          <button className="btn sm" onClick={handleCopyInvite}>
+          {isInterviewer && (
+            <button
+              className="btn sm"
+              onClick={handlePreviewCandidate}
+              title="Open a genuine Candidate tab right in this browser"
+            >
+              <Eye size={13} />
+              Preview
+            </button>
+          )}
+
+          <button className="btn sm" onClick={handleCopyInvite} title="Copy Candidate invite link">
             {copiedInvite ? <Check size={13} /> : <Copy size={13} />}
             {copiedInvite ? 'Copied' : 'Invite'}
           </button>
@@ -408,12 +433,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       {showGuide && (
         <div className="guide-strip">
           <span>
-            <strong>How this works:</strong>{' '}
-            <strong>Left</strong> = Problem &amp; Whiteboard •{' '}
-            <strong>Center</strong> = Live synced code (switch to <em>JavaScript</em> to run code live!)
-            {isInterviewer && (
+            {isInterviewer ? (
               <>
-                {' '}• <strong>Right</strong> = Private rubric (hidden from candidates — click <em>Invite</em> in Incognito to test!)
+                <strong>Interviewer View:</strong> You control the problem, timer, whiteboard clear, private rubric, and reference solution. Click <em>Preview</em> to open a real Candidate tab in this browser.
+              </>
+            ) : (
+              <>
+                <strong>Candidate View:</strong> Problem &amp; timer are controlled by your interviewer. Edit code together, draw on the Whiteboard, and press <em>Run Code</em> in JavaScript.
               </>
             )}
           </span>
@@ -448,17 +474,23 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
           {leftTab === 'problem' ? (
             <div className="problem-view">
               <div className="problem-picker-row">
-                <select
-                  className="input sm-select"
-                  value={room.problemId}
-                  onChange={(e) => handleProblemChange(e.target.value)}
-                >
-                  {PROBLEM_BANK.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      [{p.difficulty}] {p.title}
-                    </option>
-                  ))}
-                </select>
+                {isInterviewer ? (
+                  <select
+                    className="input sm-select"
+                    value={room.problemId}
+                    onChange={(e) => handleProblemChange(e.target.value)}
+                  >
+                    {PROBLEM_BANK.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{p.difficulty}] {p.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="section-label" style={{ marginBottom: 0 }}>
+                    Assigned Problem
+                  </span>
+                )}
                 <span className={`diff-badge ${problem.difficulty.toLowerCase()}`}>
                   {problem.difficulty}
                 </span>
@@ -531,6 +563,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             <Whiteboard
               strokes={room.strokes}
               authorName={userName}
+              canClear={isInterviewer}
               onAddStroke={handleAddStroke}
               onUndo={() => socketRef.current?.emit('whiteboard:undo')}
               onClear={() => socketRef.current?.emit('whiteboard:clear')}
@@ -565,7 +598,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 ? 'Running...'
                 : room.language === 'javascript'
                   ? 'Run Code'
-                  : 'Check Code'}
+                  : 'Check Syntax'}
             </button>
           </div>
 

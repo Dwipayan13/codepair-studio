@@ -5,6 +5,7 @@ import type { WhiteboardStroke } from '../../shared/types';
 interface WhiteboardProps {
   strokes: WhiteboardStroke[];
   authorName: string;
+  canClear?: boolean;
   onAddStroke: (stroke: WhiteboardStroke) => void;
   onUndo: () => void;
   onClear: () => void;
@@ -70,6 +71,7 @@ function drawStroke(
 export const Whiteboard: React.FC<WhiteboardProps> = ({
   strokes,
   authorName,
+  canClear = true,
   onAddStroke,
   onUndo,
   onClear,
@@ -207,9 +209,11 @@ export const Whiteboard: React.FC<WhiteboardProps> = ({
           <button className="icon-pill" onClick={onUndo} title="Undo last stroke">
             <Undo2 size={14} />
           </button>
-          <button className="icon-pill danger" onClick={onClear} title="Clear board">
-            <Trash2 size={14} />
-          </button>
+          {canClear && (
+            <button className="icon-pill danger" onClick={onClear} title="Clear entire board (Interviewer only)">
+              <Trash2 size={14} />
+            </button>
+          )}
         </div>
       </div>
 

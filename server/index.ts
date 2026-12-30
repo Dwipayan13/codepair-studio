@@ -238,6 +238,10 @@ async function start() {
       'problem:change',
       (payload: { problemId: string; customPrompt?: string | null; resetCode?: boolean }) => {
         if (!joinedRoomId) return;
+        if (!isInterviewer) {
+          socket.emit('action:denied', { message: 'Only the interviewer can change the problem.' });
+          return;
+        }
         const record = db.getRoom(joinedRoomId);
         if (!record) return;
         const problem = findProblem(payload.problemId);
@@ -261,6 +265,10 @@ async function start() {
       'timer:update',
       (payload: { action: 'start' | 'pause' | 'reset'; durationSec?: number }) => {
         if (!joinedRoomId) return;
+        if (!isInterviewer) {
+          socket.emit('action:denied', { message: 'Only the interviewer can control the timer.' });
+          return;
+        }
         const record = db.getRoom(joinedRoomId);
         if (!record) return;
         const cur = record.publicState.timer;
@@ -315,6 +323,10 @@ async function start() {
 
     socket.on('whiteboard:clear', () => {
       if (!joinedRoomId) return;
+      if (!isInterviewer) {
+        socket.emit('action:denied', { message: 'Only the interviewer can clear the entire board.' });
+        return;
+      }
       db.updateRoomFields(joinedRoomId, { strokes: [] });
       io.to(joinedRoomId).emit('whiteboard:replace', []);
     });

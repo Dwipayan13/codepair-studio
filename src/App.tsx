@@ -4,9 +4,19 @@ import type { Language } from '../shared/types';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
 
-function parseRoomIdFromHash(hash: string): string | null {
-  const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)/);
-  return m ? m[1].toUpperCase() : null;
+interface ParsedRoute {
+  roomId: string;
+  forceCandidate: boolean;
+}
+
+function parseRouteFromHash(hash: string): ParsedRoute | null {
+  const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
+  if (!m) return null;
+  const params = new URLSearchParams(m[2] ?? '');
+  return {
+    roomId: m[1].toUpperCase(),
+    forceCandidate: params.get('as') === 'candidate',
+  };
 }
 
 function getStoredKey(roomId: string): string | null {
@@ -42,24 +52,28 @@ function setStoredName(name: string): void {
 }
 
 export default function App() {
-  const [roomId, setRoomId] = useState<string | null>(() =>
-    parseRoomIdFromHash(window.location.hash)
+  const [route, setRoute] = useState<ParsedRoute | null>(() =>
+    parseRouteFromHash(window.location.hash)
   );
+  const roomId = route?.roomId ?? null;
+  const forceCandidate = route?.forceCandidate ?? false;
   const [userName, setUserName] = useState<string>(() => getStoredName());
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState<string>(() => getStoredName() || 'Candidate');
 
   useEffect(() => {
     const onHash = () => {
-      const id = parseRoomIdFromHash(window.location.hash);
-      setRoomId(id);
-      if (id && !getStoredName()) {
-        setPendingRoomId(id);
+      const next = parseRouteFromHash(window.location.hash);
+      setRoute(next);
+      if (next && (next.forceCandidate || !getStoredName())) {
+        setPendingRoomId(next.forceCandidate ? next.roomId : null);
+        if (next.forceCandidate) setNameInput('Candidate');
       }
     };
     window.addEventListener('hashchange', onHash);
-    if (roomId && !getStoredName() && !getStoredKey(roomId)) {
-      setPendingRoomId(roomId);
+    if (route && (route.forceCandidate || (!getStoredName() && !getStoredKey(route.roomId)))) {
+      setPendingRoomId(route.roomId);
+      if (route.forceCandidate) setNameInput('Candidate');
     }
     return () => window.removeEventListener('hashchange', onHash);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,12 +81,12 @@ export default function App() {
 
   const navigateRoom = (id: string) => {
     window.location.hash = `#/room/${id}`;
-    setRoomId(id);
+    setRoute({ roomId: id, forceCandidate: false });
   };
 
   const navigateHome = () => {
     window.location.hash = '';
-    setRoomId(null);
+    setRoute(null);
     setPendingRoomId(null);
   };
 
@@ -166,11 +180,12 @@ export default function App() {
   }
 
   if (roomId) {
+    const effectiveKey = forceCandidate ? null : getStoredKey(roomId);
     return (
       <InterviewRoom
         roomId={roomId}
-        userName={userName || 'Guest'}
-        interviewerKey={getStoredKey(roomId)}
+        userName={forceCandidate ? (nameInput.trim() || 'Candidate') : (userName || 'Guest')}
+        interviewerKey={effectiveKey}
         onExit={navigateHome}
       />
     );
