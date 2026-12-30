@@ -12,6 +12,7 @@ export interface AiChatTurn {
 }
 
 let cachedGeminiModels: { fetchedAt: number; keyPrefix: string; models: string[] } | null = null;
+let lastWorkingGeminiModel: string | null = null;
 const GEMINI_CACHE_MS = 10 * 60 * 1000;
 
 export function getAiStatus(): {
@@ -23,7 +24,7 @@ export function getAiStatus(): {
   const apiKey = (process.env.AI_API_KEY ?? '').trim();
   const model =
     (process.env.AI_MODEL ?? '').trim() ||
-    (provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'openai' ? 'gpt-4o-mini' : '');
+    (provider === 'gemini' ? 'gemini-flash-lite-latest' : provider === 'openai' ? 'gpt-4o-mini' : '');
   const configured = Boolean((provider === 'gemini' || provider === 'openai') && apiKey);
   return {
     configured,
@@ -89,7 +90,9 @@ async function fetchGeminiGenerateModels(apiKey: string): Promise<string[]> {
         (n) =>
           Boolean(n) &&
           n.includes('gemini') &&
-          !/(tts|image|audio|embedding|live|robotics|computer-use|veo|imagen|transcribe)/i.test(n)
+          !/(tts|image|audio|embedding|live|robotics|computer-use|veo|imagen|transcribe|omni|nano-banana)/i.test(
+            n
+          )
       );
     cachedGeminiModels = { fetchedAt: Date.now(), keyPrefix, models: filtered };
     return filtered;
@@ -105,59 +108,63 @@ function rankGeminiCandidates(liveModels: string[], preferredModel: string): str
     if (m && set.has(m) && !ranked.includes(m)) ranked.push(m);
   };
 
-  // Prefer fast flash-lite and current flash models first if available on this key
+  // Reuse the last model that returned a real 200 response for instant replies
+  if (lastWorkingGeminiModel) addIfLive(lastWorkingGeminiModel);
+
   const preferenceOrder = [
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash',
     'gemini-flash-lite-latest',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3-flash-preview',
     'gemini-flash-latest',
     preferredModel,
   ];
   for (const m of preferenceOrder) addIfLive(m);
 
-  // Then any other live flash model (newest version names sort later in ASCII, so reverse sort)
+  // Any other live flash model (skip retired 2.5 if alternatives exist)
   const extraFlash = liveModels
-    .filter((n) => n.includes('flash') && !ranked.includes(n))
+    .filter((n) => n.includes('flash') && !ranked.includes(n) && !n.startsWith('gemini-2.5'))
     .sort()
     .reverse();
   for (const m of extraFlash) ranked.push(m);
 
-  // Fallback static list only if model listing itself failed
   if (ranked.length === 0) {
     return Array.from(
-      new Set([
-        'gemini-2.5-flash-lite',
-        'gemini-2.5-flash',
-        'gemini-flash-latest',
-        preferredModel,
-      ].filter(Boolean))
+      new Set(
+        [
+          'gemini-flash-lite-latest',
+          'gemini-3.5-flash-lite',
+          'gemini-3.1-flash-lite',
+          'gemini-3-flash-preview',
+          'gemini-flash-latest',
+        ].filter(Boolean)
+      )
     );
   }
-  return ranked.slice(0, 5);
+  return ranked.slice(0, 6);
 }
 
 async function callGeminiOnce(
   apiKey: string,
   modelName: string,
-  promptText: string,
-  useThinkingOff: boolean
+  promptText: string
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 14000);
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const body = useThinkingOff
-      ? {
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
-        }
-      : { contents: [{ parts: [{ text: promptText }] }] };
     return await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+        }),
       }
     );
   } finally {
@@ -184,13 +191,7 @@ async function callGeminiWithFallback(
   for (const modelName of candidates) {
     const t0 = Date.now();
     try {
-      let resp = await callGeminiOnce(apiKey, modelName, promptText, true);
-      if (resp.status === 400) {
-        const b = await resp.clone().text().catch(() => '');
-        if (/thinking|generationconfig|unknown name/i.test(b)) {
-          resp = await callGeminiOnce(apiKey, modelName, promptText, false);
-        }
-      }
+      const resp = await callGeminiOnce(apiKey, modelName, promptText);
       const ms = Date.now() - t0;
       if (resp.ok) {
         const data = (await resp.json()) as {
@@ -202,6 +203,7 @@ async function callGeminiWithFallback(
             .join('')
             .trim() ?? '';
         if (text) {
+          lastWorkingGeminiModel = modelName;
           return { configured: true, provider: 'gemini', model: modelName, review: text };
         }
         attempts.push(`${modelName}: empty text (${ms}ms)`);
