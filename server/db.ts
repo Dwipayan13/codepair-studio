@@ -15,7 +15,9 @@ import {
   computeAverageScore,
 } from '../shared/types.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'server', 'data');
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(process.cwd(), 'server', 'data');
 const DB_FILE = path.join(DATA_DIR, 'codepair.sqlite');
 
 export interface RoomRecord {

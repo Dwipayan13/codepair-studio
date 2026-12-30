@@ -34,6 +34,23 @@ npm run build
 npm start
 ```
 
+## Deployment
+
+Because CodePair Studio uses **Express + Socket.IO WebSockets + SQLite**, it must be hosted on a Node/container platform (**Render**, **Railway**, **Fly.io**, or **Hugging Face Spaces Docker**) — static-only hosts like GitHub Pages or Netlify cannot run the WebSocket backend.
+
+### Render (Blueprint — Free Tier)
+1. Push this repo to GitHub (already includes [`render.yaml`](render.yaml)).
+2. Go to [render.com](https://render.com) → **New → Blueprint** → connect `Dwipayan13/codepair-studio`.
+3. Render automatically runs `npm ci --include=dev && npm run build` and starts `node dist-server/server/index.js`.
+
+### Docker / Hugging Face Spaces
+```bash
+docker build -t codepair-studio .
+docker run -p 3001:3001 codepair-studio
+```
+
+> **Note:** Free ephemeral filesystems reset SQLite data on redeploy/sleep unless you mount a persistent disk at `DATA_DIR`. Demo rooms (`DEMO42`, `SYS808`) are re-seeded automatically on startup.
+
 ## REST API Surface
 
 | Method | Endpoint | Auth | Description |

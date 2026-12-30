@@ -364,8 +364,8 @@ async function start() {
     });
   }
 
-  server.listen(PORT, () => {
-    console.log(`CodePair Studio API & Socket.IO listening on http://localhost:${PORT}`);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`CodePair Studio API & Socket.IO listening on http://0.0.0.0:${PORT}`);
   });
 
   // Ensure pending SQLite writes flush on exit
