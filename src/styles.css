@@ -2276,3 +2276,200 @@ body,
     font-size: 10px;
   }
 }
+
+/* --- AI Review Box, Placement MCQ Quiz & Print PDF Scorecard --- */
+.ai-review-box {
+  margin: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  background: rgba(167, 139, 250, 0.08);
+  padding: 8px 10px;
+}
+
+.ai-review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #c4b5fd;
+  margin-bottom: 5px;
+}
+
+.ai-review-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ai-review-body {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.mcq-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.08);
+  flex-wrap: wrap;
+}
+
+.mcq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcq-card {
+  padding: 16px 18px;
+}
+
+.mcq-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mcq-q {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.mcq-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mcq-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.mcq-opt:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.mcq-opt.selected {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.mcq-opt.correct {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.mcq-opt.wrong {
+  border-color: #f43f5e;
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
+[data-theme='light'] .mcq-opt.correct {
+  color: #065f46;
+}
+
+[data-theme='light'] .mcq-opt.wrong {
+  color: #9f1239;
+}
+
+.mcq-letter {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-3);
+  flex-shrink: 0;
+}
+
+.mcq-exp {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.mcq-exp.ok {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.mcq-exp.bad {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+@media (max-width: 720px) {
+  .mcq-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  body,
+  html,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .room-topbar,
+  .guide-strip,
+  .left-pane,
+  .editor-pane,
+  .rubric-footer,
+  .note-form,
+  .note-del,
+  .toast-pill {
+    display: none !important;
+  }
+  .room-shell,
+  .room-grid,
+  .room-grid.with-rubric,
+  .rubric-pane,
+  .rubric-panel {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .note-item,
+  .rubric-textarea {
+    border: 1px solid #cbd5e1 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

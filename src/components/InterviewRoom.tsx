@@ -20,6 +20,7 @@ import {
   Play,
   RotateCcw,
   Send,
+  Sparkles,
   Sun,
   Terminal,
   XCircle,
@@ -96,6 +97,8 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const [unreadChat, setUnreadChat] = useState<number>(0);
   const [showGuide, setShowGuide] = useState<boolean>(true);
   const [runningCode, setRunningCode] = useState<boolean>(false);
+  const [reviewingAi, setReviewingAi] = useState<boolean>(false);
+  const [aiReviewText, setAiReviewText] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
   const [displaySec, setDisplaySec] = useState<number>(2700);
   const [toast, setToast] = useState<string | null>(null);
@@ -446,6 +449,38 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       }
     } finally {
       setRunningCode(false);
+    }
+  };
+
+  const handleAiReview = async () => {
+    if (!room || reviewingAi) return;
+    setReviewingAi(true);
+    setAiReviewText(null);
+    try {
+      const res = await fetch('/api/ai/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          problemId: room.problemId,
+          language: room.language,
+          code: room.code,
+          passedCount: room.lastOutput?.passedCount,
+          totalCount: room.lastOutput?.totalCount,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiReviewText(data.message || data.error || 'AI review unavailable.');
+      } else {
+        setAiReviewText(
+          `[${data.provider?.toUpperCase()} · ${data.model}]\n\n${data.review || data.message || 'No feedback returned.'}`
+        );
+      }
+    } catch {
+      setAiReviewText('Unable to reach AI review endpoint.');
+    } finally {
+      setReviewingAi(false);
     }
   };
 
@@ -939,18 +974,29 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               <span className="sync-hint">Ctrl/Cmd + Enter to run</span>
             </div>
 
-            <button
-              className="btn primary sm"
-              onClick={handleRunCode}
-              disabled={runningCode}
-            >
-              <Play size={12} />
-              {runningCode
-                ? 'Running...'
-                : room.language === 'javascript'
-                  ? 'Run Tests'
-                  : 'Check Syntax'}
-            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                className="btn sm"
+                onClick={handleAiReview}
+                disabled={reviewingAi}
+                title="Request real AI code review (requires AI_PROVIDER & AI_API_KEY on server)"
+              >
+                <Sparkles size={12} />
+                {reviewingAi ? 'Reviewing...' : 'AI Review'}
+              </button>
+              <button
+                className="btn primary sm"
+                onClick={handleRunCode}
+                disabled={runningCode}
+              >
+                <Play size={12} />
+                {runningCode
+                  ? 'Running...'
+                  : room.language === 'javascript'
+                    ? 'Run Tests'
+                    : 'Check Syntax'}
+              </button>
+            </div>
           </div>
 
           <div className="editor-body">
@@ -984,6 +1030,21 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               )}
             </div>
             <div className="console-scroll">
+              {aiReviewText && (
+                <div className="ai-review-box">
+                  <div className="ai-review-head">
+                    <span><Sparkles size={12} /> AI Code Review (Advisory)</span>
+                    <button
+                      type="button"
+                      className="note-del"
+                      onClick={() => setAiReviewText(null)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <pre className="ai-review-body">{aiReviewText}</pre>
+                </div>
+              )}
               {room.lastOutput?.tests && room.lastOutput.tests.length > 0 && (
                 <div className="test-grid">
                   {room.lastOutput.tests.map((tc, i) => (

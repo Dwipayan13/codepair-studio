@@ -1,0 +1,169 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Code2,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
+import { MCQ_BANK, MCQ_TOPICS, type McqTopic } from '../../shared/mcqs';
+
+interface PlacementViewProps {
+  onBack: () => void;
+}
+
+export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
+  const [topic, setTopic] = useState<McqTopic | 'All'>('All');
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [submitted, setSubmitted] = useState(false);
+
+  const questions = useMemo(
+    () => (topic === 'All' ? MCQ_BANK : MCQ_BANK.filter((q) => q.topic === topic)),
+    [topic]
+  );
+
+  const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
+  const correctCount = questions.filter((q) => answers[q.id] === q.correctIndex).length;
+  const scorePct =
+    questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
+
+  const reset = (nextTopic?: McqTopic | 'All') => {
+    if (nextTopic) setTopic(nextTopic);
+    setAnswers({});
+    setSubmitted(false);
+  };
+
+  return (
+    <div className="home-shell">
+      <header className="home-nav">
+        <div className="brand">
+          <button type="button" className="btn sm" onClick={onBack}>
+            <ArrowLeft size={14} /> Home
+          </button>
+          <div className="brand-icon">
+            <Code2 size={18} />
+          </div>
+          <div>
+            <span className="brand-name">Placement Prep</span>
+          </div>
+        </div>
+        <span className="nav-pill">
+          {answeredCount}/{questions.length} Answered
+        </span>
+      </header>
+
+      <main className="home-main">
+        <div className="section-head">
+          <h2>CS Fundamentals &amp; Placement Quiz</h2>
+          <p>
+            Original technical MCQs covering DSA, DBMS/SQL, OS, Computer Networks, OOP, and Java/Python — with detailed explanations.
+          </p>
+        </div>
+
+        <div className="problem-filter-row" style={{ marginBottom: 18 }}>
+          <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
+            {MCQ_TOPICS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`filter-chip ${topic === t ? 'active' : ''}`}
+                onClick={() => reset(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {submitted && (
+          <div className="history-card mcq-summary">
+            <div>
+              <h3 style={{ margin: '0 0 4px' }}>
+                Score: {correctCount} / {questions.length} ({scorePct}%)
+              </h3>
+              <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
+                Review the highlighted answers and explanations below to reinforce weak topics.
+              </p>
+            </div>
+            <button type="button" className="btn sm" onClick={() => reset()}>
+              <RotateCcw size={13} /> Retake Quiz
+            </button>
+          </div>
+        )}
+
+        <div className="mcq-list">
+          {questions.map((q, idx) => {
+            const picked = answers[q.id];
+            const isCorrect = picked === q.correctIndex;
+            return (
+              <div key={q.id} className="history-card mcq-card">
+                <div className="mcq-meta">
+                  <span className="lang-pill">
+                    Q{idx + 1} · {q.topic}
+                  </span>
+                  <span className={`diff-badge ${q.difficulty.toLowerCase()}`}>
+                    {q.difficulty}
+                  </span>
+                </div>
+                <h3 className="mcq-q">{q.question}</h3>
+                <div className="mcq-options">
+                  {q.options.map((opt, optIdx) => {
+                    const selected = picked === optIdx;
+                    let stateCls = selected ? 'selected' : '';
+                    if (submitted) {
+                      if (optIdx === q.correctIndex) stateCls = 'correct';
+                      else if (selected && optIdx !== q.correctIndex) stateCls = 'wrong';
+                    }
+                    return (
+                      <button
+                        key={optIdx}
+                        type="button"
+                        className={`mcq-opt ${stateCls}`}
+                        disabled={submitted}
+                        onClick={() =>
+                          setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
+                        }
+                      >
+                        <span className="mcq-letter">
+                          {String.fromCharCode(65 + optIdx)}
+                        </span>
+                        <span>{opt}</span>
+                        {submitted && optIdx === q.correctIndex && (
+                          <CheckCircle2 size={15} style={{ marginLeft: 'auto' }} />
+                        )}
+                        {submitted && selected && optIdx !== q.correctIndex && (
+                          <XCircle size={15} style={{ marginLeft: 'auto' }} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {submitted && (
+                  <div className={`mcq-exp ${isCorrect ? 'ok' : 'bad'}`}>
+                    <strong>{isCorrect ? 'Correct!' : 'Explanation:'}</strong> {q.explanation}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {!submitted && (
+          <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <button
+              type="button"
+              className="btn primary lg"
+              disabled={answeredCount === 0}
+              onClick={() => {
+                setSubmitted(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              Submit Quiz ({answeredCount}/{questions.length})
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

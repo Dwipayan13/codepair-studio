@@ -5,6 +5,7 @@ import { AuthModal } from './components/AuthModal';
 import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
+import { PlacementView } from './components/PlacementView';
 import { VisualizerView } from './components/VisualizerView';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -13,11 +14,13 @@ type AppRoute =
   | { page: 'home' }
   | { page: 'dashboard' }
   | { page: 'visualizer' }
+  | { page: 'practice' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  if (hash.startsWith('#/practice')) return { page: 'practice' };
   const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (m) {
     const params = new URLSearchParams(m[2] ?? '');
@@ -206,6 +209,11 @@ export default function App() {
     setRoute({ page: 'visualizer' });
   };
 
+  const navigatePractice = () => {
+    window.location.hash = '#/practice';
+    setRoute({ page: 'practice' });
+  };
+
   const handleCreateRoom = async (payload: {
     title: string;
     candidateName: string;
@@ -366,6 +374,10 @@ export default function App() {
     return <VisualizerView onBack={navigateHome} />;
   }
 
+  if (route.page === 'practice') {
+    return <PlacementView onBack={navigateHome} />;
+  }
+
   return (
     <>
       <HomeView
@@ -375,6 +387,7 @@ export default function App() {
         onOpenAuth={openAuth}
         onOpenDashboard={navigateDashboard}
         onOpenVisualizer={navigateVisualizer}
+        onOpenPractice={navigatePractice}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}

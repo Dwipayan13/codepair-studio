@@ -9,7 +9,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 
-type AlgoKey = 'bubble' | 'insertion' | 'quick' | 'binary';
+type AlgoKey = 'bubble' | 'selection' | 'insertion' | 'merge' | 'quick' | 'binary';
 
 interface AlgoStep {
   array: number[];
@@ -32,11 +32,23 @@ const ALGO_META: Record<
     space: 'O(1)',
     desc: 'Repeatedly compares adjacent elements and swaps them if out of order, bubbling the largest value to the end each pass.',
   },
+  selection: {
+    name: 'Selection Sort',
+    time: 'O(n²)',
+    space: 'O(1)',
+    desc: 'Finds the minimum element from the unsorted region and swaps it into the front of that region on each pass.',
+  },
   insertion: {
     name: 'Insertion Sort',
     time: 'O(n²)',
     space: 'O(1)',
     desc: 'Builds a sorted prefix one element at a time by shifting larger elements rightward until the current key fits.',
+  },
+  merge: {
+    name: 'Merge Sort',
+    time: 'O(n log n)',
+    space: 'O(n)',
+    desc: 'Divides the array recursively into halves and merges sorted halves stably back together.',
   },
   quick: {
     name: 'Quick Sort',
@@ -164,6 +176,102 @@ function buildInsertionSteps(input: number[]): AlgoStep[] {
       message: `Place key ${key} at index ${j + 1}.`,
     });
   }
+  return steps;
+}
+
+function buildSelectionSteps(input: number[]): AlgoStep[] {
+  const arr = input.slice();
+  const steps: AlgoStep[] = [];
+  const sorted: number[] = [];
+  let comparisons = 0;
+  let swaps = 0;
+  for (let i = 0; i < arr.length; i++) {
+    let minIdx = i;
+    for (let j = i + 1; j < arr.length; j++) {
+      comparisons++;
+      steps.push({
+        array: arr.slice(),
+        active: [j, minIdx],
+        pivot: minIdx,
+        sorted: sorted.slice(),
+        comparisons,
+        swaps,
+        message: `Compare ${arr[j]} (idx ${j}) with current min ${arr[minIdx]} (idx ${minIdx}).`,
+      });
+      if (arr[j] < arr[minIdx]) minIdx = j;
+    }
+    if (minIdx !== i) {
+      [arr[i], arr[minIdx]] = [arr[minIdx], arr[i]];
+      swaps++;
+    }
+    sorted.push(i);
+    steps.push({
+      array: arr.slice(),
+      active: [i],
+      sorted: sorted.slice(),
+      comparisons,
+      swaps,
+      message: `Placed minimum ${arr[i]} at sorted index ${i}.`,
+    });
+  }
+  return steps;
+}
+
+function buildMergeSteps(input: number[]): AlgoStep[] {
+  const arr = input.slice();
+  const steps: AlgoStep[] = [];
+  let comparisons = 0;
+  let writes = 0;
+
+  function mergeSort(l: number, r: number) {
+    if (l >= r) return;
+    const m = Math.floor((l + r) / 2);
+    mergeSort(l, m);
+    mergeSort(m + 1, r);
+
+    const left = arr.slice(l, m + 1);
+    const right = arr.slice(m + 1, r + 1);
+    let i = 0, j = 0, k = l;
+    while (i < left.length && j < right.length) {
+      comparisons++;
+      if (left[i] <= right[j]) {
+        arr[k] = left[i++];
+      } else {
+        arr[k] = right[j++];
+      }
+      writes++;
+      steps.push({
+        array: arr.slice(),
+        active: [k],
+        pivot: m,
+        sorted: l === 0 && r === arr.length - 1 ? Array.from({ length: k + 1 }, (_, x) => x) : [],
+        comparisons,
+        swaps: writes,
+        message: `Merge [${l}..${m}] & [${m + 1}..${r}] → wrote ${arr[k]} at index ${k}.`,
+      });
+      k++;
+    }
+    while (i < left.length) { arr[k++] = left[i++]; writes++; }
+    while (j < right.length) { arr[k++] = right[j++]; writes++; }
+    steps.push({
+      array: arr.slice(),
+      active: Array.from({ length: r - l + 1 }, (_, x) => l + x),
+      sorted: l === 0 && r === arr.length - 1 ? Array.from({ length: arr.length }, (_, x) => x) : [],
+      comparisons,
+      swaps: writes,
+      message: `Merged sorted segment [${l}..${r}].`,
+    });
+  }
+
+  steps.push({
+    array: arr.slice(),
+    active: [],
+    sorted: [],
+    comparisons: 0,
+    swaps: 0,
+    message: `Starting Merge Sort on [${arr.join(', ')}].`,
+  });
+  mergeSort(0, arr.length - 1);
   return steps;
 }
 
@@ -339,7 +447,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
 
   const steps = useMemo(() => {
     if (algo === 'bubble') return buildBubbleSteps(numbers);
+    if (algo === 'selection') return buildSelectionSteps(numbers);
     if (algo === 'insertion') return buildInsertionSteps(numbers);
+    if (algo === 'merge') return buildMergeSteps(numbers);
     if (algo === 'quick') return buildQuickSteps(numbers);
     return buildBinarySteps(numbers, target);
   }, [algo, numbers, target]);

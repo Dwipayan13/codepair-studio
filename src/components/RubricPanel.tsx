@@ -4,6 +4,7 @@ import {
   Download,
   Lock,
   Plus,
+  Printer,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -251,9 +252,18 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
             {savedAt ? `Saved ${new Date(savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Synced'}
           </div>
           <div className="rubric-actions">
+            <button
+              className="btn sm"
+              type="button"
+              onClick={() => window.print()}
+              title="Print or save scorecard as PDF"
+            >
+              <Printer size={13} />
+              PDF
+            </button>
             <button className="btn sm" onClick={onDownloadReport}>
               <Download size={13} />
-              Export .md
+              .md
             </button>
             <button
               className="btn primary sm"
@@ -261,7 +271,7 @@ export const RubricPanel: React.FC<RubricPanelProps> = ({
               disabled={roomStatus === 'completed'}
             >
               <CheckCircle2 size={13} />
-              {roomStatus === 'completed' ? 'Completed' : 'End Round'}
+              {roomStatus === 'completed' ? 'Done' : 'End'}
             </button>
           </div>
         </div>
