@@ -10,6 +10,7 @@ import {
   DashboardStats,
   Difficulty,
   EvaluationState,
+  InterviewEvent,
   Language,
   PracticeSubmission,
   RoomPublicState,
@@ -178,6 +179,18 @@ class DatabaseService {
         room_id TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS interview_events (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        candidate_id TEXT,
+        event_type TEXT NOT NULL,
+        language TEXT,
+        code TEXT,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
       );
     `);
 
@@ -1001,6 +1014,64 @@ class DatabaseService {
     ]);
     this.flush();
     return true;
+  }
+
+  // --- Interview Time Machine Events ---
+  recordEvent(input: {
+    roomId: string;
+    candidateId?: string | null;
+    eventType: InterviewEvent['eventType'];
+    language?: Language | null;
+    code?: string | null;
+    summary: string;
+  }): void {
+    const id = `ev-${crypto.randomBytes(8).toString('hex')}`;
+    this.db.run(
+      `INSERT INTO interview_events (
+        id, room_id, candidate_id, event_type, language, code, summary, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.roomId.toUpperCase(),
+        input.candidateId ?? null,
+        input.eventType,
+        input.language ?? null,
+        input.code ?? null,
+        input.summary.slice(0, 180),
+        new Date().toISOString(),
+      ]
+    );
+    this.scheduleSave();
+  }
+
+  listEvents(roomId: string, candidateId?: string | null): InterviewEvent[] {
+    const rid = roomId.toUpperCase();
+    const stmt = candidateId
+      ? this.db.prepare(
+          `SELECT id, room_id, candidate_id, event_type, language, code, summary, created_at
+           FROM interview_events WHERE room_id = ? AND candidate_id = ? ORDER BY created_at ASC LIMIT 250`
+        )
+      : this.db.prepare(
+          `SELECT id, room_id, candidate_id, event_type, language, code, summary, created_at
+           FROM interview_events WHERE room_id = ? ORDER BY created_at ASC LIMIT 250`
+        );
+    stmt.bind(candidateId ? [rid, candidateId] : [rid]);
+    const list: InterviewEvent[] = [];
+    while (stmt.step()) {
+      const row = stmt.get();
+      list.push({
+        id: String(row[0]),
+        roomId: String(row[1]),
+        candidateId: row[2] ? String(row[2]) : null,
+        eventType: String(row[3]) as InterviewEvent['eventType'],
+        language: row[4] ? (String(row[4]) as Language) : null,
+        code: row[5] ? String(row[5]) : null,
+        summary: String(row[6]),
+        createdAt: String(row[7]),
+      });
+    }
+    stmt.free();
+    return list;
   }
 
   updateRoomFields(

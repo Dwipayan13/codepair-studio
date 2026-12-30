@@ -549,6 +549,26 @@ async function start() {
     res.send(markdown);
   });
 
+  app.get('/api/rooms/:id/events', (req, res) => {
+    const record = db.getRoom(req.params.id);
+    if (!record) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    const user = getSessionUserFromReq(req);
+    const providedKey = String(req.headers['x-interviewer-key'] ?? req.query.key ?? '');
+    const isAuthorized =
+      (providedKey.length > 0 && providedKey === record.interviewerKey) ||
+      Boolean(user && record.ownerUserId && user.id === record.ownerUserId) ||
+      (record.isSample && record.publicState.status === 'completed');
+    if (!isAuthorized) {
+      res.status(403).json({ error: 'Interviewer access required for replay timeline.' });
+      return;
+    }
+    const cid = typeof req.query.candidateId === 'string' && req.query.candidateId ? req.query.candidateId : null;
+    res.json({ events: db.listEvents(record.publicState.id, cid) });
+  });
+
   app.delete('/api/rooms/:id', (req, res) => {
     const record = db.getRoom(req.params.id);
     if (!record) {
@@ -573,6 +593,8 @@ async function start() {
   });
 
   // --- Socket.IO Real-Time Collaboration (Per-Candidate Isolated Workspaces) ---
+  const lastSnapshotAt = new Map<string, number>();
+
   io.on('connection', (socket) => {
     let joinedRoomId: string | null = null;
     let isInterviewer = false;
@@ -730,8 +752,21 @@ async function start() {
     socket.on('code:update', (payload: { code: string }) => {
       if (!joinedRoomId || typeof payload?.code !== 'string') return;
       const cid = activeWorkspaceId();
+      const snapKey = `${joinedRoomId}:${cid ?? 'room'}`;
+      const nowMs = Date.now();
+      const shouldSnap = nowMs - (lastSnapshotAt.get(snapKey) ?? 0) > 6000;
       if (cid) {
         db.updateCandidateWorkspace(joinedRoomId, cid, { code: payload.code });
+        if (shouldSnap) {
+          lastSnapshotAt.set(snapKey, nowMs);
+          db.recordEvent({
+            roomId: joinedRoomId,
+            candidateId: cid,
+            eventType: 'code_snapshot',
+            code: payload.code,
+            summary: `Code edited by ${displayName}`,
+          });
+        }
         socket.to(workspaceChannel(joinedRoomId, cid)).emit('code:sync', {
           code: payload.code,
           author: displayName,
@@ -745,6 +780,15 @@ async function start() {
         });
       } else {
         db.updateRoomFields(joinedRoomId, { code: payload.code });
+        if (shouldSnap) {
+          lastSnapshotAt.set(snapKey, nowMs);
+          db.recordEvent({
+            roomId: joinedRoomId,
+            eventType: 'code_snapshot',
+            code: payload.code,
+            summary: `Code edited by ${displayName}`,
+          });
+        }
         socket.to(`int:${joinedRoomId}`).emit('code:sync', {
           code: payload.code,
           author: displayName,
@@ -939,8 +983,21 @@ async function start() {
     socket.on('output:share', (output: RunOutput) => {
       if (!joinedRoomId || !output) return;
       const cid = activeWorkspaceId();
+      const summary =
+        typeof output.totalCount === 'number'
+          ? `Test run by ${displayName}: ${output.passedCount ?? 0}/${output.totalCount} passed`
+          : `Output run by ${displayName} (${output.language})`;
       if (cid) {
+        const sess = db.getCandidateSession(joinedRoomId, cid);
         db.updateCandidateWorkspace(joinedRoomId, cid, { lastOutput: output });
+        db.recordEvent({
+          roomId: joinedRoomId,
+          candidateId: cid,
+          eventType: 'test_run',
+          language: output.language,
+          code: sess?.workspace.code ?? null,
+          summary,
+        });
         io.to(workspaceChannel(joinedRoomId, cid)).emit('output:sync', {
           output,
           candidateId: cid,
@@ -951,7 +1008,15 @@ async function start() {
         });
         emitCandidateList(joinedRoomId);
       } else {
+        const rec = db.getRoom(joinedRoomId);
         db.updateRoomFields(joinedRoomId, { lastOutput: output });
+        db.recordEvent({
+          roomId: joinedRoomId,
+          eventType: 'test_run',
+          language: output.language,
+          code: rec?.publicState.code ?? null,
+          summary,
+        });
         io.to(`int:${joinedRoomId}`).emit('output:sync', { output });
       }
     });

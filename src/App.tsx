@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile } from '../shared/types';
 import { AuthModal } from './components/AuthModal';
+import { CommandPalette } from './components/CommandPalette';
 import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
@@ -125,6 +126,20 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const [userName, setUserName] = useState<string>(() => getStoredName());
@@ -437,6 +452,28 @@ export default function App() {
           setUser(next);
           if (next) setUserName(next.name);
         }}
+      />
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        onNavigate={(page) => {
+          if (page === 'home') navigateHome();
+          else if (page === 'dashboard') navigateDashboard();
+          else if (page === 'visualizer') navigateVisualizer();
+          else if (page === 'practice') navigatePractice();
+          else navigateSchedule();
+        }}
+        onCycleTheme={cycleTheme}
+        onLaunchProblem={(pId, pTitle, durationMin) =>
+          handleCreateRoom({
+            title: `${pTitle} Practice`,
+            candidateName: 'Candidate',
+            interviewerName: user?.name || userName || 'Interviewer',
+            problemId: pId,
+            language: 'javascript',
+            durationMin,
+          }).catch(() => {})
+        }
       />
     </>
   );

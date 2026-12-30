@@ -11,6 +11,7 @@ import {
   Download,
   Edit3,
   Eye,
+  History,
   Lightbulb,
   Lock,
   MessageSquare,
@@ -29,6 +30,7 @@ import {
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ReplayModal } from './ReplayModal';
 import type {
   CandidateSummary,
   CandidateWorkspace,
@@ -78,6 +80,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 }) => {
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [replayOpen, setReplayOpen] = useState(false);
   const [editorFontSize, setEditorFontSize] = useState<number>(13.5);
   const [editorWrap, setEditorWrap] = useState<boolean>(false);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
@@ -698,6 +701,17 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             {isInterviewer ? 'Interviewer' : 'Candidate'}
           </span>
 
+          {(isInterviewer || isDemoShowcase) && (
+            <button
+              className="btn sm"
+              onClick={() => setReplayOpen(true)}
+              title="Open Interview Time Machine replay"
+            >
+              <History size={13} />
+              Replay
+            </button>
+          )}
+
           {isInterviewer && (
             <button
               className="btn sm"
@@ -1184,6 +1198,14 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         danger
         onConfirm={handleConfirmResetCode}
         onCancel={() => setConfirmResetOpen(false)}
+      />
+
+      <ReplayModal
+        open={replayOpen}
+        roomId={roomId}
+        interviewerKey={interviewerKey}
+        candidateId={activeCandidateId}
+        onClose={() => setReplayOpen(false)}
       />
 
       {toast && <div className="toast-pill">{toast}</div>}

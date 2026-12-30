@@ -148,6 +148,17 @@ export interface ScheduledInterview {
   createdAt: string;
 }
 
+export interface InterviewEvent {
+  id: string;
+  roomId: string;
+  candidateId: string | null;
+  eventType: 'code_snapshot' | 'language_change' | 'problem_change' | 'test_run' | 'chat';
+  language: Language | null;
+  code: string | null;
+  summary: string;
+  createdAt: string;
+}
+
 export interface RubricScores {
   problemSolving: number; // 0-5 (0 = unrated)
   codeQuality: number;
