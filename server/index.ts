@@ -29,7 +29,7 @@ import {
   verifyPassword,
 } from './auth.js';
 import { db } from './db.js';
-import { generateAiCodeReview, getAiStatus } from './ai.js';
+import { generateAiCodeReview, generateAiInterviewTurn, getAiStatus, type AiChatTurn } from './ai.js';
 import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
 
@@ -243,6 +243,36 @@ async function start() {
       code,
       passedCount: typeof passedCount === 'number' ? passedCount : undefined,
       totalCount: typeof totalCount === 'number' ? totalCount : undefined,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/interview', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const { mode, personality, difficulty, targetRole, history, codeContext, requestSummary } =
+      req.body ?? {};
+    const safeHistory: AiChatTurn[] = Array.isArray(history)
+      ? history
+          .filter(
+            (m): m is AiChatTurn =>
+              Boolean(m) &&
+              (m.role === 'user' || m.role === 'assistant') &&
+              typeof m.content === 'string'
+          )
+          .slice(-20)
+      : [];
+    const result = await generateAiInterviewTurn({
+      mode: String(mode ?? 'Technical DSA').slice(0, 60),
+      personality: String(personality ?? 'Professional').slice(0, 40),
+      difficulty: String(difficulty ?? 'Intermediate').slice(0, 30),
+      targetRole: String(targetRole ?? 'Software Engineer').slice(0, 60),
+      history: safeHistory,
+      codeContext: typeof codeContext === 'string' ? codeContext.slice(0, 4000) : undefined,
+      requestSummary: Boolean(requestSummary),
     });
     res.status(result.configured ? 200 : 503).json(result);
   });

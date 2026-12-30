@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Bot,
   Calendar,
   Code2,
   Home,
@@ -22,7 +23,9 @@ interface CommandAction {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
-  onNavigate: (page: 'home' | 'dashboard' | 'visualizer' | 'practice' | 'schedule') => void;
+  onNavigate: (
+    page: 'home' | 'dashboard' | 'visualizer' | 'practice' | 'schedule' | 'ai-interview'
+  ) => void;
   onCycleTheme: () => void;
   onLaunchProblem: (problemId: string, title: string, durationMin: number) => void;
 }
@@ -43,6 +46,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const actions = useMemo<CommandAction[]>(() => {
     const base: CommandAction[] = [
       { id: 'nav-home', label: 'Go to Home', group: 'Navigate', icon: <Home size={14} />, run: () => onNavigate('home') },
+      { id: 'nav-ai', label: 'Start AI Mock Interview', group: 'Navigate', icon: <Bot size={14} />, run: () => onNavigate('ai-interview') },
       { id: 'nav-dash', label: 'Go to Candidate Dashboard', group: 'Navigate', icon: <LayoutDashboard size={14} />, run: () => onNavigate('dashboard') },
       { id: 'nav-viz', label: 'Open Algorithm Visualizer', group: 'Navigate', icon: <Activity size={14} />, run: () => onNavigate('visualizer') },
       { id: 'nav-quiz', label: 'Open Placement MCQ Quiz', group: 'Navigate', icon: <BookOpen size={14} />, run: () => onNavigate('practice') },

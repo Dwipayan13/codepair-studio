@@ -29,6 +29,7 @@ interface HomeViewProps {
   onOpenVisualizer: () => void;
   onOpenPractice: () => void;
   onOpenSchedule: () => void;
+  onOpenAiInterview: () => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -58,6 +59,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenVisualizer,
   onOpenPractice,
   onOpenSchedule,
+  onOpenAiInterview,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -249,6 +251,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <nav className="home-nav-links" aria-label="Primary navigation">
           <a href="#problems" className="nav-link">Problems</a>
+          <button type="button" className="nav-link-btn" onClick={onOpenAiInterview}>AI Interview</button>
           <button type="button" className="nav-link-btn" onClick={onOpenPractice}>Quiz</button>
           <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
           <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
@@ -311,6 +314,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
               >
                 <Plus size={15} /> Start Free Interview
+              </button>
+              <button
+                type="button"
+                className="btn lg"
+                onClick={onOpenAiInterview}
+              >
+                <Sparkles size={15} /> Practice with AI
               </button>
               {sampleRooms[0] && (
                 <button
