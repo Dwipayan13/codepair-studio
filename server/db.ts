@@ -2,14 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import initSqlJs, { Database } from 'sql.js';
-import { findProblem } from '../shared/problems.js';
 import {
   AuthRole,
   CandidateSummary,
   CandidateWorkspace,
   ChatMessage,
+  DashboardStats,
+  Difficulty,
   EvaluationState,
   Language,
+  PracticeSubmission,
   RoomPublicState,
   RoomStatus,
   RoomSummary,
@@ -19,6 +21,7 @@ import {
   WhiteboardStroke,
   computeAverageScore,
 } from '../shared/types.js';
+import { PROBLEM_BANK, findProblem } from '../shared/problems.js';
 
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
@@ -137,6 +140,27 @@ class DatabaseService {
         user_id TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS practice_submissions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        problem_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        passed_count INTEGER NOT NULL,
+        total_count INTEGER NOT NULL,
+        accepted INTEGER NOT NULL,
+        duration_ms REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS problem_bookmarks (
+        user_id TEXT NOT NULL,
+        problem_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, problem_id),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
     `);
@@ -668,6 +692,166 @@ class DatabaseService {
   deleteSession(tokenHash: string): void {
     this.db.run(`DELETE FROM sessions WHERE token_hash = ?`, [tokenHash]);
     this.flush();
+  }
+
+  // --- Practice Progress, Bookmarks & Analytics ---
+  recordPracticeSubmission(input: {
+    userId: string;
+    problemId: string;
+    language: Language;
+    passedCount: number;
+    totalCount: number;
+    durationMs: number;
+  }): PracticeSubmission {
+    const id = `sub-${crypto.randomBytes(8).toString('hex')}`;
+    const problem = findProblem(input.problemId);
+    const total = Math.max(0, Math.round(input.totalCount));
+    const passed = Math.max(0, Math.min(total, Math.round(input.passedCount)));
+    const accepted = total > 0 && passed === total;
+    const now = new Date().toISOString();
+
+    this.db.run(
+      `INSERT INTO practice_submissions (
+        id, user_id, problem_id, language, passed_count, total_count, accepted, duration_ms, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.userId, problem.id, input.language, passed, total, accepted ? 1 : 0, input.durationMs, now]
+    );
+    this.flush();
+
+    return {
+      id,
+      problemId: problem.id,
+      problemTitle: problem.title,
+      difficulty: problem.difficulty,
+      category: problem.category,
+      language: input.language,
+      passedCount: passed,
+      totalCount: total,
+      accepted,
+      durationMs: input.durationMs,
+      createdAt: now,
+    };
+  }
+
+  getBookmarkedIds(userId: string): string[] {
+    const stmt = this.db.prepare(
+      `SELECT problem_id FROM problem_bookmarks WHERE user_id = ? ORDER BY created_at DESC`
+    );
+    stmt.bind([userId]);
+    const ids: string[] = [];
+    while (stmt.step()) ids.push(String(stmt.get()[0]));
+    stmt.free();
+    return ids;
+  }
+
+  toggleBookmark(userId: string, problemId: string): { bookmarked: boolean; bookmarkedIds: string[] } {
+    const stmt = this.db.prepare(
+      `SELECT 1 FROM problem_bookmarks WHERE user_id = ? AND problem_id = ?`
+    );
+    stmt.bind([userId, problemId]);
+    const exists = stmt.step();
+    stmt.free();
+
+    if (exists) {
+      this.db.run(`DELETE FROM problem_bookmarks WHERE user_id = ? AND problem_id = ?`, [
+        userId,
+        problemId,
+      ]);
+    } else {
+      this.db.run(
+        `INSERT INTO problem_bookmarks (user_id, problem_id, created_at) VALUES (?, ?, ?)`,
+        [userId, problemId, new Date().toISOString()]
+      );
+    }
+    this.flush();
+    return { bookmarked: !exists, bookmarkedIds: this.getBookmarkedIds(userId) };
+  }
+
+  getDashboardStats(userId: string): DashboardStats {
+    const stmt = this.db.prepare(`
+      SELECT id, problem_id, language, passed_count, total_count, accepted, duration_ms, created_at
+      FROM practice_submissions
+      WHERE user_id = ?
+      ORDER BY created_at DESC
+      LIMIT 200
+    `);
+    stmt.bind([userId]);
+
+    const recent: PracticeSubmission[] = [];
+    const solvedIds = new Set<string>();
+    const activeDays = new Set<string>();
+    let acceptedCount = 0;
+
+    while (stmt.step()) {
+      const row = stmt.get();
+      const pid = String(row[1]);
+      const p = findProblem(pid);
+      const accepted = Number(row[5]) === 1;
+      const createdAt = String(row[7]);
+      if (accepted) {
+        solvedIds.add(pid);
+        acceptedCount++;
+      }
+      activeDays.add(createdAt.slice(0, 10));
+      recent.push({
+        id: String(row[0]),
+        problemId: pid,
+        problemTitle: p.title,
+        difficulty: p.difficulty,
+        category: p.category,
+        language: String(row[2]) as Language,
+        passedCount: Number(row[3]),
+        totalCount: Number(row[4]),
+        accepted,
+        durationMs: Number(row[6]),
+        createdAt,
+      });
+    }
+    stmt.free();
+
+    // Compute consecutive-day streak ending today or yesterday
+    let streakDays = 0;
+    const today = new Date();
+    const keyOf = (d: Date) => d.toISOString().slice(0, 10);
+    const cursor = new Date(today);
+    if (!activeDays.has(keyOf(cursor))) {
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+    while (activeDays.has(keyOf(cursor))) {
+      streakDays++;
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+
+    const difficulty: Record<Difficulty, { solved: number; total: number }> = {
+      Easy: { solved: 0, total: 0 },
+      Medium: { solved: 0, total: 0 },
+      Hard: { solved: 0, total: 0 },
+    };
+    const topicMap = new Map<string, { solved: number; total: number }>();
+
+    for (const p of PROBLEM_BANK) {
+      difficulty[p.difficulty].total++;
+      if (solvedIds.has(p.id)) difficulty[p.difficulty].solved++;
+      const topTopic = p.category.split('&')[0].split('/')[0].trim();
+      const cur = topicMap.get(topTopic) ?? { solved: 0, total: 0 };
+      cur.total++;
+      if (solvedIds.has(p.id)) cur.solved++;
+      topicMap.set(topTopic, cur);
+    }
+
+    return {
+      totalSolved: solvedIds.size,
+      totalProblems: PROBLEM_BANK.length,
+      totalAttempts: recent.length,
+      accuracyPct: recent.length > 0 ? Math.round((acceptedCount / recent.length) * 100) : 0,
+      streakDays,
+      bookmarkedIds: this.getBookmarkedIds(userId),
+      difficulty,
+      topics: Array.from(topicMap.entries())
+        .map(([topic, v]) => ({ topic, ...v }))
+        .sort((a, b) => b.total - a.total),
+      recentSubmissions: recent.slice(0, 20),
+    };
   }
 
   updateRoomFields(

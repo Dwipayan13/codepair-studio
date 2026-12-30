@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   Clock,
   Code2,
   FileText,
@@ -24,6 +25,8 @@ interface HomeViewProps {
   theme: ThemeMode;
   onCycleTheme: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
+  onOpenDashboard: () => void;
+  onOpenVisualizer: () => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -49,6 +52,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   theme,
   onCycleTheme,
   onOpenAuth,
+  onOpenDashboard,
+  onOpenVisualizer,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -85,6 +90,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Confirmation modal for deletion
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
+  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -124,8 +130,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d && setExecStatus(d))
       .catch(() => {});
+    if (user) {
+      fetch('/api/bookmarks', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setBookmarkedIds(d.bookmarkedIds ?? []))
+        .catch(() => {});
+    } else {
+      setBookmarkedIds([]);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  const handleToggleBookmark = async (e: React.MouseEvent, pid: string) => {
+    e.stopPropagation();
+    if (!user) {
+      showToast('Sign in to bookmark problems.');
+      onOpenAuth('login');
+      return;
+    }
+    const res = await fetch(`/api/bookmarks/${pid}`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setBookmarkedIds(data.bookmarkedIds ?? []);
+      showToast(data.bookmarked ? 'Added to bookmarks' : 'Removed from bookmarks');
+    }
+  };
 
   // Auto-sync recommended duration when user changes problem
   const handleSelectProblem = (nextId: string) => {
@@ -213,8 +245,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <nav className="home-nav-links" aria-label="Primary navigation">
           <a href="#problems" className="nav-link">Problems</a>
-          <a href="#samples" className="nav-link">Demo Scorecards</a>
-          <a href="#history" className="nav-link">My Sessions</a>
+          <button type="button" className="nav-link-btn" onClick={onOpenDashboard}>Dashboard</button>
+          <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
+          <a href="#samples" className="nav-link">Samples</a>
         </nav>
 
         <div className="nav-actions">
@@ -460,28 +493,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           ) : (
             <div className="problem-grid">
-              {filteredProblems.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="problem-card"
-                  disabled={creating}
-                  onClick={() =>
-                    handleCreateProblemRoom(p.id, p.title, p.timeLimitMin)
-                  }
-                >
-                  <div className="problem-card-top">
-                    <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
-                      {p.difficulty}
-                    </span>
-                    <span className="problem-time">
-                      <Clock size={11} /> {p.timeLimitMin}m
-                    </span>
+              {filteredProblems.map((p) => {
+                const isBm = bookmarkedIds.includes(p.id);
+                return (
+                  <div
+                    key={p.id}
+                    role="button"
+                    tabIndex={0}
+                    className="problem-card"
+                    onClick={() => !creating && handleCreateProblemRoom(p.id, p.title, p.timeLimitMin)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (!creating) handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
+                      }
+                    }}
+                  >
+                    <div className="problem-card-top">
+                      <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
+                        {p.difficulty}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="problem-time">
+                          <Clock size={11} /> {p.timeLimitMin}m
+                        </span>
+                        <button
+                          type="button"
+                          className={`bookmark-btn ${isBm ? 'active' : ''}`}
+                          onClick={(e) => handleToggleBookmark(e, p.id)}
+                          aria-label={isBm ? `Remove bookmark for ${p.title}` : `Bookmark ${p.title}`}
+                          title={isBm ? 'Bookmarked' : 'Bookmark problem'}
+                        >
+                          <Bookmark size={13} fill={isBm ? 'currentColor' : 'none'} />
+                        </button>
+                      </div>
+                    </div>
+                    <h3>{p.title}</h3>
+                    <div className="problem-cat">{p.category}</div>
                   </div>
-                  <h3>{p.title}</h3>
-                  <div className="problem-cat">{p.category}</div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

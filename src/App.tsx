@@ -2,24 +2,32 @@ import React, { useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile } from '../shared/types';
 import { AuthModal } from './components/AuthModal';
+import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
+import { VisualizerView } from './components/VisualizerView';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
-interface ParsedRoute {
-  roomId: string;
-  forceCandidate: boolean;
-}
+type AppRoute =
+  | { page: 'home' }
+  | { page: 'dashboard' }
+  | { page: 'visualizer' }
+  | { page: 'room'; roomId: string; forceCandidate: boolean };
 
-function parseRouteFromHash(hash: string): ParsedRoute | null {
+function parseRouteFromHash(hash: string): AppRoute {
+  if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
+  if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
   const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
-  if (!m) return null;
-  const params = new URLSearchParams(m[2] ?? '');
-  return {
-    roomId: m[1].toUpperCase(),
-    forceCandidate: params.get('as') === 'candidate',
-  };
+  if (m) {
+    const params = new URLSearchParams(m[2] ?? '');
+    return {
+      page: 'room',
+      roomId: m[1].toUpperCase(),
+      forceCandidate: params.get('as') === 'candidate',
+    };
+  }
+  return { page: 'home' };
 }
 
 function getOrCreateCandidateId(roomId: string): string {
@@ -102,11 +110,11 @@ function applyTheme(mode: ThemeMode): void {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<ParsedRoute | null>(() =>
+  const [route, setRoute] = useState<AppRoute>(() =>
     parseRouteFromHash(window.location.hash)
   );
-  const roomId = route?.roomId ?? null;
-  const forceCandidate = route?.forceCandidate ?? false;
+  const roomId = route.page === 'room' ? route.roomId : null;
+  const forceCandidate = route.page === 'room' ? route.forceCandidate : false;
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
@@ -148,13 +156,19 @@ export default function App() {
     const onHash = () => {
       const next = parseRouteFromHash(window.location.hash);
       setRoute(next);
-      if (next && (next.forceCandidate || (!getStoredName() && !getStoredKey(next.roomId)))) {
-        setPendingRoomId(next.forceCandidate ? next.roomId : next.roomId);
+      if (
+        next.page === 'room' &&
+        (next.forceCandidate || (!getStoredName() && !getStoredKey(next.roomId)))
+      ) {
+        setPendingRoomId(next.roomId);
         if (next.forceCandidate) setNameInput('');
       }
     };
     window.addEventListener('hashchange', onHash);
-    if (route && (route.forceCandidate || (!getStoredName() && !getStoredKey(route.roomId)))) {
+    if (
+      route.page === 'room' &&
+      (route.forceCandidate || (!getStoredName() && !getStoredKey(route.roomId)))
+    ) {
       setPendingRoomId(route.roomId);
       if (route.forceCandidate) setNameInput('');
     }
@@ -173,13 +187,23 @@ export default function App() {
 
   const navigateRoom = (id: string) => {
     window.location.hash = `#/room/${id}`;
-    setRoute({ roomId: id, forceCandidate: false });
+    setRoute({ page: 'room', roomId: id, forceCandidate: false });
   };
 
   const navigateHome = () => {
     window.location.hash = '';
-    setRoute(null);
+    setRoute({ page: 'home' });
     setPendingRoomId(null);
+  };
+
+  const navigateDashboard = () => {
+    window.location.hash = '#/dashboard';
+    setRoute({ page: 'dashboard' });
+  };
+
+  const navigateVisualizer = () => {
+    window.location.hash = '#/visualizer';
+    setRoute({ page: 'visualizer' });
   };
 
   const handleCreateRoom = async (payload: {
@@ -306,6 +330,42 @@ export default function App() {
     );
   }
 
+  if (route.page === 'dashboard') {
+    return (
+      <>
+        <DashboardView
+          user={user}
+          onBack={navigateHome}
+          onOpenAuth={openAuth}
+          onPracticeProblem={(pId, title, durationMin) =>
+            handleCreateRoom({
+              title: `${title} Practice`,
+              candidateName: 'Candidate',
+              interviewerName: user?.name || userName || 'Interviewer',
+              problemId: pId,
+              language: 'javascript',
+              durationMin,
+            })
+          }
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={(next) => {
+            setUser(next);
+            if (next) setUserName(next.name);
+          }}
+        />
+      </>
+    );
+  }
+
+  if (route.page === 'visualizer') {
+    return <VisualizerView onBack={navigateHome} />;
+  }
+
   return (
     <>
       <HomeView
@@ -313,6 +373,8 @@ export default function App() {
         theme={theme}
         onCycleTheme={cycleTheme}
         onOpenAuth={openAuth}
+        onOpenDashboard={navigateDashboard}
+        onOpenVisualizer={navigateVisualizer}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}

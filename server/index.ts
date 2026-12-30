@@ -29,6 +29,7 @@ import {
   verifyPassword,
 } from './auth.js';
 import { db } from './db.js';
+import { generateAiCodeReview, getAiStatus } from './ai.js';
 import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
 
@@ -217,6 +218,84 @@ async function start() {
   // --- Remote Code Execution (Judge0 / Piston adapter) ---
   app.get('/api/execute/status', (_req, res) => {
     res.json(getExecutionStatus());
+  });
+
+  // --- AI Code Review Adapter (Gemini / OpenAI — never mocked) ---
+  app.get('/api/ai/status', (_req, res) => {
+    res.json(getAiStatus());
+  });
+
+  app.post('/api/ai/review', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const { problemId, language, code, passedCount, totalCount } = req.body ?? {};
+    if (typeof code !== 'string' || !code.trim()) {
+      res.status(400).json({ error: 'Code is required for review.' });
+      return;
+    }
+    const problem = findProblem(String(problemId ?? 'two-sum'));
+    const result = await generateAiCodeReview({
+      problemTitle: problem.title,
+      language: String(language ?? 'javascript'),
+      code,
+      passedCount: typeof passedCount === 'number' ? passedCount : undefined,
+      totalCount: typeof totalCount === 'number' ? totalCount : undefined,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  // --- Candidate Practice Progress & Bookmarks ---
+  app.get('/api/dashboard', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to view your personal dashboard.' });
+      return;
+    }
+    res.json({ stats: db.getDashboardStats(user.id) });
+  });
+
+  app.post('/api/submissions', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(200).json({ recorded: false });
+      return;
+    }
+    const { problemId, language, passedCount, totalCount, durationMs } = req.body ?? {};
+    if (typeof problemId !== 'string' || typeof totalCount !== 'number') {
+      res.status(400).json({ error: 'Invalid submission payload.' });
+      return;
+    }
+    const sub = db.recordPracticeSubmission({
+      userId: user.id,
+      problemId,
+      language: (language === 'java' || language === 'python' ? language : 'javascript') as Language,
+      passedCount: Number(passedCount ?? 0),
+      totalCount: Number(totalCount ?? 0),
+      durationMs: Number(durationMs ?? 0),
+    });
+    res.status(201).json({ recorded: true, submission: sub });
+  });
+
+  app.get('/api/bookmarks', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.json({ bookmarkedIds: [] });
+      return;
+    }
+    res.json({ bookmarkedIds: db.getBookmarkedIds(user.id) });
+  });
+
+  app.post('/api/bookmarks/:problemId', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to bookmark problems.' });
+      return;
+    }
+    const result = db.toggleBookmark(user.id, req.params.problemId);
+    res.json(result);
   });
 
   app.post('/api/execute', async (req, res) => {

@@ -13,6 +13,32 @@ export interface UserProfile {
   createdAt: string;
 }
 
+export interface PracticeSubmission {
+  id: string;
+  problemId: string;
+  problemTitle: string;
+  difficulty: Difficulty;
+  category: string;
+  language: Language;
+  passedCount: number;
+  totalCount: number;
+  accepted: boolean;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface DashboardStats {
+  totalSolved: number;
+  totalProblems: number;
+  totalAttempts: number;
+  accuracyPct: number;
+  streakDays: number;
+  bookmarkedIds: string[];
+  difficulty: Record<Difficulty, { solved: number; total: number }>;
+  topics: Array<{ topic: string; solved: number; total: number }>;
+  recentSubmissions: PracticeSubmission[];
+}
+
 export interface ProblemExample {
   input: string;
   output: string;

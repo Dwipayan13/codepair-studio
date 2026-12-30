@@ -429,6 +429,21 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       }
       setRoom((prev) => (prev ? { ...prev, lastOutput: output } : prev));
       socketRef.current?.emit('output:share', output);
+      // Record real test-run progress for authenticated users
+      if (typeof output.totalCount === 'number' && output.totalCount > 0) {
+        fetch('/api/submissions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            problemId: room.problemId,
+            language: room.language,
+            passedCount: output.passedCount ?? 0,
+            totalCount: output.totalCount,
+            durationMs: output.durationMs ?? 0,
+          }),
+        }).catch(() => {});
+      }
     } finally {
       setRunningCode(false);
     }
