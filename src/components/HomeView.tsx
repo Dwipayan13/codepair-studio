@@ -93,6 +93,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   // Problem bank search & filter
   const [problemQuery, setProblemQuery] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
+  const [topicFilter, setTopicFilter] = useState<string>('All');
 
   // Confirmation modal for deletion
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
@@ -221,12 +222,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
     showToast(`Deleted room ${id}`);
   };
 
+  const topics = Array.from(
+    new Set(PROBLEM_BANK.map((p) => p.category.split('&')[0].trim()))
+  ).sort();
+
   const filteredProblems = PROBLEM_BANK.filter((p) => {
     const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
+    const matchTopic =
+      topicFilter === 'All' || p.category.toLowerCase().includes(topicFilter.toLowerCase());
     const q = problemQuery.trim().toLowerCase();
     const matchQuery =
       !q || p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
-    return matchDiff && matchQuery;
+    return matchDiff && matchTopic && matchQuery;
   });
 
   const sampleRooms = rooms.filter((r) => r.isSample);
@@ -489,6 +496,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
               value={problemQuery}
               onChange={(e) => setProblemQuery(e.target.value)}
             />
+            <select
+              className="input sm-select"
+              value={topicFilter}
+              onChange={(e) => setTopicFilter(e.target.value)}
+              aria-label="Filter by topic"
+              style={{ maxWidth: 190 }}
+            >
+              <option value="All">All Topics ({PROBLEM_BANK.length})</option>
+              {topics.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
             <div className="filter-chips">
               {(['All', 'Easy', 'Medium', 'Hard'] as const).map((lvl) => (
                 <button
