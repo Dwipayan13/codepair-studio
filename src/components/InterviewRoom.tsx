@@ -48,6 +48,7 @@ import type {
 import { runCodeLocally } from '../utils/sandboxRunner';
 import { isPyodideLoaded, runPythonInBrowser } from '../utils/pythonRunner';
 import { CodeEditor, type RemoteCursorInfo } from './CodeEditor';
+import { MarkdownText } from './MarkdownText';
 import { RubricPanel } from './RubricPanel';
 import { VideoPanel } from './VideoPanel';
 import { Whiteboard } from './Whiteboard';
@@ -259,21 +260,25 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
     socket.on('room:participants', (list: Participant[]) => {
       setParticipants(list);
+      const onlineIds = new Set(list.map((p) => p.socketId));
+      setRemoteCursors((prev) => prev.filter((c) => onlineIds.has(c.socketId)));
     });
 
     socket.on('code:sync', (payload: { code: string; candidateId?: string }) => {
       if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
         return;
       }
-      setRoom((prev) => (prev ? { ...prev, code: payload.code } : prev));
+      // BUG-006: Clear stale test results when code changes remotely
+      setRoom((prev) => (prev ? { ...prev, code: payload.code, lastOutput: null } : prev));
     });
 
     socket.on('language:sync', (payload: { language: Language; code: string; candidateId?: string }) => {
       if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
         return;
       }
+      // BUG-006: Clear stale test results when language changes
       setRoom((prev) =>
-        prev ? { ...prev, language: payload.language, code: payload.code } : prev
+        prev ? { ...prev, language: payload.language, code: payload.code, lastOutput: null } : prev
       );
     });
 
@@ -434,7 +439,10 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   }, [participants]);
 
   const handleCodeChange = useCallback((nextCode: string) => {
-    setRoom((prev) => (prev ? { ...prev, code: nextCode } : prev));
+    // BUG-006: Editing code invalidates prior test results immediately
+    setRoom((prev) =>
+      prev && prev.status !== 'completed' ? { ...prev, code: nextCode, lastOutput: null } : prev
+    );
     const now = Date.now();
     if (now - lastCodeTypingEmitRef.current > 900) {
       lastCodeTypingEmitRef.current = now;
@@ -447,23 +455,22 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   }, []);
 
   const handleLanguageChange = (nextLang: Language) => {
-    const starter = problem.starterCode[nextLang];
-    setRoom((prev) => (prev ? { ...prev, language: nextLang, code: starter } : prev));
-    socketRef.current?.emit('language:change', { language: nextLang, loadStarter: true });
-    flash(`Switched to ${nextLang}`);
+    if (!room || room.status === 'completed') return;
+    // BUG-002: Flush current buffer before switching so server restores saved draft for nextLang
+    if (codeEmitTimerRef.current) {
+      window.clearTimeout(codeEmitTimerRef.current);
+      codeEmitTimerRef.current = null;
+      socketRef.current?.emit('code:update', { code: room.code });
+    }
+    setRoom((prev) => (prev ? { ...prev, lastOutput: null } : prev));
+    socketRef.current?.emit('language:change', { language: nextLang, loadStarter: false });
+    flash(`Switched to ${nextLang === 'python' ? 'Python 3' : nextLang === 'java' ? 'Java' : 'JavaScript'}`);
   };
 
   const handleProblemChange = (nextId: string) => {
-    const nextProb = findProblem(nextId);
+    if (!room || room.status === 'completed') return;
     setRoom((prev) =>
-      prev
-        ? {
-            ...prev,
-            problemId: nextId,
-            customPrompt: null,
-            code: nextProb.starterCode[prev.language],
-          }
-        : prev
+      prev ? { ...prev, problemId: nextId, customPrompt: null, lastOutput: null } : prev
     );
     socketRef.current?.emit('problem:change', { problemId: nextId, resetCode: true });
     setShowHints(false);
@@ -484,8 +491,10 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   }, [leftTab, room?.messages?.length]);
 
   const handleRunCode = async () => {
-    if (!room || runningCode) return;
+    if (!room || runningCode || room.status === 'completed') return;
     setRunningCode(true);
+    // BUG-006 & BUG-008: Clear previous language's stale results before running
+    setRoom((prev) => (prev ? { ...prev, lastOutput: null } : prev));
     try {
       let output: RunOutput;
       if (room.language === 'javascript') {
@@ -937,13 +946,22 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       {showGuide && (
         <div className="guide-strip">
           <span>
-            {isInterviewer ? (
+            {room.status === 'completed' ? (
               <>
-                <strong>Interviewer View:</strong> You control the problem, timer, whiteboard clear, private rubric, and reference solution. Click <em>Preview</em> to open a real Candidate tab in this browser.
+                <strong>Completed Submission (Read-Only):</strong> Final code, language, test results, and scorecard are locked and preserved.
+              </>
+            ) : isInterviewer ? (
+              <>
+                <strong>Interviewer View:</strong> You control the problem, timer, whiteboard clear, private rubric, and reference solution. Click <em>Preview</em> to open a Candidate tab in this browser.
               </>
             ) : (
               <>
-                <strong>Candidate View:</strong> Problem &amp; timer are controlled by your interviewer. Edit code together, draw on the Whiteboard, and press <em>Run Code</em> in JavaScript.
+                <strong>Candidate View:</strong> Problem &amp; timer are controlled by your interviewer.{' '}
+                {room.language === 'javascript'
+                  ? 'Press "Run Tests" to execute JavaScript live with automated grading.'
+                  : room.language === 'python'
+                    ? 'Press "Run Tests" to execute Python 3 live in your browser (Pyodide).'
+                    : 'Use "Check Structure" for a basic Java bracket check (does not compile Java).'}
               </>
             )}
           </span>
@@ -1058,6 +1076,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                   <select
                     className="input sm-select"
                     value={room.problemId}
+                    disabled={room.status === 'completed'}
                     onChange={(e) => handleProblemChange(e.target.value)}
                   >
                     {PROBLEM_BANK.map((p) => (
@@ -1176,7 +1195,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             <Whiteboard
               strokes={room.strokes}
               authorName={userName}
-              canClear={isInterviewer}
+              canClear={isInterviewer && room.status !== 'completed'}
               onAddStroke={handleAddStroke}
               onUndo={() => socketRef.current?.emit('whiteboard:undo')}
               onClear={() => socketRef.current?.emit('whiteboard:clear')}
@@ -1259,11 +1278,12 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               <select
                 className="input sm-select"
                 value={room.language}
+                disabled={room.status === 'completed'}
                 onChange={(e) => handleLanguageChange(e.target.value as Language)}
               >
                 <option value="javascript">JavaScript (Live Run)</option>
                 <option value="python">Python 3 (Live Run)</option>
-                <option value="java">Java (Syntax Check)</option>
+                <option value="java">Java (Basic Structure Check)</option>
               </select>
               <button
                 type="button"
@@ -1304,6 +1324,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               <button
                 type="button"
                 className="icon-pill"
+                disabled={room.status === 'completed'}
                 onClick={() => setConfirmResetOpen(true)}
                 title="Reset starter code"
               >
@@ -1316,7 +1337,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 className="btn sm"
                 onClick={handleAiReview}
                 disabled={reviewingAi}
-                title="Request real AI code review (requires AI_PROVIDER & AI_API_KEY on server)"
+                title="Request advisory AI code review"
               >
                 <Sparkles size={12} />
                 {reviewingAi ? 'Reviewing...' : 'AI Review'}
@@ -1324,16 +1345,18 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               <button
                 className="btn primary sm"
                 onClick={handleRunCode}
-                disabled={runningCode}
+                disabled={runningCode || room.status === 'completed'}
               >
                 <Play size={12} />
-                {runningCode
-                  ? room.language === 'python' && !isPyodideLoaded()
-                    ? 'Loading Python...'
-                    : 'Running...'
-                  : room.language === 'javascript' || room.language === 'python'
-                    ? 'Run Tests'
-                    : 'Check Syntax'}
+                {room.status === 'completed'
+                  ? 'Locked'
+                  : runningCode
+                    ? room.language === 'python' && !isPyodideLoaded()
+                      ? 'Loading Python...'
+                      : 'Running...'
+                    : room.language === 'javascript' || room.language === 'python'
+                      ? 'Run Tests'
+                      : 'Check Structure'}
               </button>
             </div>
           </div>
@@ -1371,11 +1394,17 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             <button
               type="button"
               className="file-tab"
+              disabled={room.status === 'completed'}
               onClick={handleAddExtraFile}
               title="Add local scratchpad file"
             >
               + File
             </button>
+            {room.status === 'completed' && (
+              <span className="cursor-pill" style={{ color: '#86efac', borderColor: 'rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.12)' }}>
+                Read-Only Final Submission
+              </span>
+            )}
             {activeFileId === 'main' &&
               remoteCursors.map((c) => (
                 <span key={c.socketId} className="cursor-pill" title={`${c.author}'s live cursor`}>
@@ -1394,6 +1423,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               language={room.language}
               fontSize={editorFontSize}
               wordWrap={editorWrap}
+              readOnly={room.status === 'completed'}
               remoteCursors={activeFileId === 'main' ? remoteCursors : []}
               onChange={activeFileId === 'main' ? handleCodeChange : handleExtraFileChange}
               onCursorMove={handleCursorMove}
@@ -1435,7 +1465,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                       Dismiss
                     </button>
                   </div>
-                  <pre className="ai-review-body">{aiReviewText}</pre>
+                  <div className="ai-review-body">
+                    <MarkdownText text={aiReviewText} />
+                  </div>
                 </div>
               )}
               {room.lastOutput?.tests && room.lastOutput.tests.length > 0 && (
@@ -1466,11 +1498,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 <pre className={`console-body ${room.lastOutput?.status ?? ''}`}>
                   {room.lastOutput
                     ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
-                    : room.language === 'javascript'
-                      ? 'Press "Run Tests" to execute your JavaScript solution against all automated test cases.'
-                      : room.language === 'python'
-                        ? 'Press "Run Tests" to run real Python 3 (Pyodide WASM) right in your browser against all automated test cases.'
-                        : 'Press "Check Syntax" to run a Java structure check (or connect a remote execution API for live compilation).'}
+                    : room.status === 'completed'
+                      ? 'Interview completed — final snapshot locked.'
+                      : room.language === 'javascript'
+                        ? 'Code modified or not run yet — press "Run Tests" to run JavaScript automated test cases.'
+                        : room.language === 'python'
+                          ? 'Code modified or not run yet — press "Run Tests" to run Python 3 (Pyodide WASM) automated test cases.'
+                          : 'Press "Check Structure" for a basic Java bracket check (does not compile Java).'}
                 </pre>
               )}
             </div>

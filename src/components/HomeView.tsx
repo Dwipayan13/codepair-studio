@@ -80,7 +80,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [title, setTitle] = useState('Technical Interview');
   const [interviewerName, setInterviewerName] = useState(() => {
     try {
-      return localStorage.getItem('codepair:name') || '';
+      return localStorage.getItem('codepair:hostName') || '';
     } catch {
       return '';
     }
@@ -237,13 +237,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
     new Set(PROBLEM_BANK.map((p) => p.category.split('&')[0].trim()))
   ).sort();
 
+  const SEARCH_ALIASES: Record<string, string[]> = {
+    dp: ['dynamic programming'],
+    bfs: ['breadth first search', 'bfs'],
+    dfs: ['depth first search', 'dfs'],
+    bst: ['binary search tree', 'bst'],
+    ll: ['linked list'],
+    dsa: ['arrays', 'strings', 'trees', 'graphs', 'dynamic programming'],
+    oop: ['object oriented'],
+    js: ['javascript'],
+    ts: ['typescript'],
+    dbms: ['database', 'sql'],
+    sw: ['sliding window'],
+    tp: ['two pointers'],
+  };
+
   const filteredProblems = PROBLEM_BANK.filter((p) => {
     const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
     const matchTopic =
       topicFilter === 'All' || p.category.toLowerCase().includes(topicFilter.toLowerCase());
     const q = problemQuery.trim().toLowerCase();
-    const matchQuery =
-      !q || p.title.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+    if (!q) return matchDiff && matchTopic;
+    const haystack = `${p.title} ${p.category} ${p.difficulty}`.toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matchQuery = tokens.every((tok) => {
+      if (haystack.includes(tok)) return true;
+      const expanded = SEARCH_ALIASES[tok];
+      return expanded ? expanded.some((alias) => haystack.includes(alias)) : false;
+    });
     return matchDiff && matchTopic && matchQuery;
   });
 
@@ -452,7 +473,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <option value="javascript">JavaScript (Live Tests)</option>
                   <option value="python">Python 3 (Live Tests)</option>
                   <option value="java">
-                    {execStatus?.configured ? 'Java (Remote Run)' : 'Java (Syntax Check)'}
+                    {execStatus?.configured ? 'Java (Remote Run)' : 'Java (Basic Structure Check)'}
                   </option>
                 </select>
               </label>
@@ -525,13 +546,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
           <div className="problem-filter-row">
-            <input
-              type="text"
-              className="input"
-              placeholder="Search title or pattern (e.g. DP, Binary Search, Stack)..."
-              value={problemQuery}
-              onChange={(e) => setProblemQuery(e.target.value)}
-            />
+            <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
+              <input
+                type="text"
+                className="input"
+                style={{ width: '100%', paddingRight: problemQuery ? 30 : undefined }}
+                placeholder="Search title or pattern (e.g. DP, BFS, Binary Search, Stack)..."
+                value={problemQuery}
+                onChange={(e) => setProblemQuery(e.target.value)}
+              />
+              {problemQuery && (
+                <button
+                  type="button"
+                  onClick={() => setProblemQuery('')}
+                  aria-label="Clear search"
+                  style={{
+                    position: 'absolute',
+                    right: 8,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--muted)',
+                    cursor: 'pointer',
+                    fontSize: 16,
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
             <select
               className="input sm-select"
               value={topicFilter}

@@ -152,7 +152,13 @@ export interface InterviewEvent {
   id: string;
   roomId: string;
   candidateId: string | null;
-  eventType: 'code_snapshot' | 'language_change' | 'problem_change' | 'test_run' | 'chat';
+  eventType:
+    | 'code_snapshot'
+    | 'language_change'
+    | 'problem_change'
+    | 'test_run'
+    | 'chat'
+    | 'final_submission';
   language: Language | null;
   code: string | null;
   summary: string;

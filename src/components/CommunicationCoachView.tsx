@@ -8,6 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { MarkdownText } from './MarkdownText';
 
 interface CommunicationCoachViewProps {
   onBack: () => void;
@@ -374,7 +375,9 @@ export const CommunicationCoachView: React.FC<CommunicationCoachViewProps> = ({ 
               <div className="ai-review-head">
                 <span><Sparkles size={12} /> Coaching Report (Advisory)</span>
               </div>
-              <pre className="ai-review-body">{feedback}</pre>
+              <div className="ai-review-body">
+                <MarkdownText text={feedback} />
+              </div>
             </div>
           )}
         </form>

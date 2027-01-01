@@ -76,7 +76,10 @@ export async function runPythonInBrowser(
   const t0 = performance.now();
 
   try {
+    const hadLoaded = pyodidePromise !== null;
     const pyodide = await getPyodide();
+    const runtimeLoadMs = hadLoaded ? 0 : Math.round(performance.now() - t0);
+    const execStart = performance.now();
     const pyFuncName = problem?.entryFunction ? toSnakeCase(problem.entryFunction) : '';
     const testCasesJson = problem?.testCases?.length ? JSON.stringify(problem.testCases) : '[]';
     const isLru = problem?.entryFunction === 'LRUCache';
@@ -200,7 +203,9 @@ json.dumps({
       totalCount: number;
     };
 
-    const durationMs = Math.round((performance.now() - t0) * 100) / 100;
+    const durationMs = Math.round((performance.now() - execStart) * 100) / 100;
+    const startupNote =
+      runtimeLoadMs > 0 ? `[Python 3 runtime initialized in ${runtimeLoadMs}ms]\n` : '';
     const allOk =
       !parsed.stderr &&
       (!parsed.tests || parsed.passedCount === parsed.totalCount);
@@ -208,8 +213,9 @@ json.dumps({
     return {
       language: 'python',
       stdout:
-        parsed.stdout.trim() ||
-        (parsed.tests ? '' : allOk ? '(no console output)' : ''),
+        startupNote +
+        (parsed.stdout.trim() ||
+          (parsed.tests ? '' : allOk ? '(no console output)' : '')),
       stderr: parsed.stderr || '',
       durationMs,
       ranBy,

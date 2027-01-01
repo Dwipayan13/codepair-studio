@@ -22,6 +22,7 @@ interface CodeEditorProps {
   language: Language;
   fontSize?: number;
   wordWrap?: boolean;
+  readOnly?: boolean;
   remoteCursors?: RemoteCursorInfo[];
   onChange: (nextCode: string) => void;
   onCursorMove?: (pos: { line: number; col: number; offset: number }) => void;
@@ -122,6 +123,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   language,
   fontSize = 13.5,
   wordWrap = false,
+  readOnly = false,
   remoteCursors = [],
   onChange,
   onCursorMove,
@@ -152,6 +154,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         EditorView.theme({
           '&': { fontSize: `${fontSize}px` },
         }),
+        ...(readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
         ...(wordWrap ? [EditorView.lineWrapping] : []),
         keymap.of([
           {
@@ -190,7 +193,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       viewRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, fontSize, wordWrap]);
+  }, [language, fontSize, wordWrap, readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;

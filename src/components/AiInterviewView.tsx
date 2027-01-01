@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { MarkdownText } from './MarkdownText';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -582,8 +583,12 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack, onOpen
                   <div className="chat-meta">
                     <strong>{m.role === 'assistant' ? 'AI Interviewer' : 'You'}</strong>
                   </div>
-                  <div className="chat-text" style={{ whiteSpace: 'pre-wrap' }}>
-                    {m.content}
+                  <div className="chat-text">
+                    {m.role === 'assistant' ? (
+                      <MarkdownText text={m.content} />
+                    ) : (
+                      <span style={{ whiteSpace: 'pre-wrap' }}>{m.content}</span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -601,7 +606,9 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack, onOpen
                       <Sparkles size={12} /> Final Learning Report (Advisory)
                     </span>
                   </div>
-                  <pre className="ai-review-body">{report}</pre>
+                  <div className="ai-review-body">
+                    <MarkdownText text={report} />
+                  </div>
                 </div>
               )}
               {error && <div className="form-error">{error}</div>}

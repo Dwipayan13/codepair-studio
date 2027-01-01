@@ -91,17 +91,49 @@ function setStoredKey(roomId: string, key: string): void {
   }
 }
 
-function getStoredName(): string {
+function getStoredHostName(): string {
   try {
-    return localStorage.getItem('codepair:name') || '';
+    return localStorage.getItem('codepair:hostName') || localStorage.getItem('codepair:name') || '';
   } catch {
     return '';
   }
 }
 
-function setStoredName(name: string): void {
+function setStoredHostName(name: string): void {
   try {
-    localStorage.setItem('codepair:name', name);
+    localStorage.setItem('codepair:hostName', name);
+  } catch {
+    // ignore
+  }
+}
+
+function getRoomHostName(roomId: string): string {
+  try {
+    return localStorage.getItem(`codepair:hname:${roomId.toUpperCase()}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setRoomHostName(roomId: string, name: string): void {
+  try {
+    localStorage.setItem(`codepair:hname:${roomId.toUpperCase()}`, name);
+  } catch {
+    // ignore
+  }
+}
+
+function getTabCandidateName(roomId: string): string {
+  try {
+    return sessionStorage.getItem(`codepair:cname:${roomId.toUpperCase()}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setTabCandidateName(roomId: string, name: string): void {
+  try {
+    sessionStorage.setItem(`codepair:cname:${roomId.toUpperCase()}`, name);
   } catch {
     // ignore
   }
@@ -151,9 +183,9 @@ export default function App() {
   }, []);
 
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
-  const [userName, setUserName] = useState<string>(() => getStoredName());
+  const [userName, setUserName] = useState<string>(() => getStoredHostName());
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
-  const [nameInput, setNameInput] = useState<string>(() => getStoredName());
+  const [nameInput, setNameInput] = useState<string>('');
 
   useEffect(() => {
     applyTheme(theme);
@@ -183,25 +215,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const checkRoomGate = (next: AppRoute) => {
+      if (next.page !== 'room') return;
+      const isHostTab = !next.forceCandidate && Boolean(getStoredKey(next.roomId));
+      if (isHostTab) {
+        const savedHost = getRoomHostName(next.roomId) || getStoredHostName();
+        if (savedHost) setUserName(savedHost);
+        setPendingRoomId(null);
+        return;
+      }
+      // BUG-010: Candidate refresh keeps tab-scoped identity seamlessly without re-asking!
+      const savedCand = getTabCandidateName(next.roomId);
+      if (savedCand) {
+        setNameInput(savedCand);
+        setPendingRoomId(null);
+      } else {
+        setPendingRoomId(next.roomId);
+        setNameInput('');
+      }
+    };
     const onHash = () => {
       const next = parseRouteFromHash(window.location.hash);
       setRoute(next);
-      if (
-        next.page === 'room' &&
-        (next.forceCandidate || (!getStoredName() && !getStoredKey(next.roomId)))
-      ) {
-        setPendingRoomId(next.roomId);
-        if (next.forceCandidate) setNameInput('');
-      }
+      checkRoomGate(next);
     };
     window.addEventListener('hashchange', onHash);
-    if (
-      route.page === 'room' &&
-      (route.forceCandidate || (!getStoredName() && !getStoredKey(route.roomId)))
-    ) {
-      setPendingRoomId(route.roomId);
-      if (route.forceCandidate) setNameInput('');
-    }
+    checkRoomGate(route);
     return () => window.removeEventListener('hashchange', onHash);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -285,23 +324,28 @@ export default function App() {
     const data = await res.json();
     const id = data.room.id as string;
     setStoredKey(id, data.interviewerKey);
-    setStoredName(hostName);
+    setStoredHostName(hostName);
+    setRoomHostName(id, hostName);
     setUserName(hostName);
     setPendingRoomId(null);
     navigateRoom(id);
   };
 
   const handleJoinRoom = (code: string, name: string) => {
-    const cleanName = name.trim() || user?.name || 'Guest';
-    setStoredName(cleanName);
-    setUserName(cleanName);
+    const cleanName = name.trim() || 'Guest';
+    setTabCandidateName(code, cleanName);
+    setNameInput(cleanName);
     setPendingRoomId(null);
     navigateRoom(code);
   };
 
   const handleOpenRoom = (id: string) => {
-    const fallbackName = user?.name || getStoredName() || 'Guest';
-    setUserName(fallbackName);
+    const isHost = Boolean(getStoredKey(id));
+    if (isHost) {
+      const host = getRoomHostName(id) || user?.name || getStoredHostName() || 'Interviewer';
+      setRoomHostName(id, host);
+      setUserName(host);
+    }
     setPendingRoomId(null);
     navigateRoom(id);
   };
@@ -310,8 +354,8 @@ export default function App() {
     e.preventDefault();
     if (!pendingRoomId) return;
     const clean = nameInput.trim() || 'Candidate';
-    setStoredName(clean);
-    setUserName(clean);
+    setTabCandidateName(pendingRoomId, clean);
+    setNameInput(clean);
     setPendingRoomId(null);
   };
 
@@ -362,11 +406,14 @@ export default function App() {
   if (roomId) {
     const effectiveKey = forceCandidate ? null : getStoredKey(roomId);
     const candidateId = effectiveKey ? null : getOrCreateCandidateId(roomId);
+    const effectiveDisplayName = effectiveKey
+      ? (getRoomHostName(roomId) || user?.name || getStoredHostName() || 'Interviewer')
+      : (getTabCandidateName(roomId) || nameInput.trim() || 'Candidate');
     return (
       <>
         <InterviewRoom
           roomId={roomId}
-          userName={forceCandidate ? (nameInput.trim() || 'Candidate') : (user?.name || userName || 'Guest')}
+          userName={effectiveDisplayName}
           interviewerKey={effectiveKey}
           candidateId={candidateId}
           theme={theme}

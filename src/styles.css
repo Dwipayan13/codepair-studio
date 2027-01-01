@@ -3097,3 +3097,53 @@ body,
   color: #c4b5fd;
   white-space: nowrap;
 }
+
+/* Safe Markdown Rendering for AI Responses */
+.md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.55;
+  white-space: normal;
+}
+
+.md-para {
+  margin: 0;
+}
+
+.md-heading {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text);
+  margin-top: 4px;
+}
+
+.md-list {
+  margin: 2px 0 2px 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.md-inline-code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.md-code-block {
+  margin: 4px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #060a11;
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}

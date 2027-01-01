@@ -95,7 +95,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
                 key={t}
                 type="button"
                 className={`filter-chip ${topic === t ? 'active' : ''}`}
-                onClick={() => reset(t)}
+                onClick={() => setTopic(t)}
               >
                 {t}
               </button>

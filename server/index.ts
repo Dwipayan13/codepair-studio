@@ -767,6 +767,7 @@ async function start() {
       running: false,
       updatedAt: Date.now(),
     };
+    db.syncFinalSnapshotFromLatestCandidate(record.publicState.id);
     db.updateRoomFields(record.publicState.id, { status: 'completed', timer: nextTimer });
     db.flush();
     io.to(record.publicState.id).emit('room:status', { status: 'completed', timer: nextTimer });
@@ -1066,20 +1067,38 @@ async function start() {
       emitWorkspaceStateToInterviewer(joinedRoomId, cid);
     });
 
+    const rejectIfCompleted = (roomId: string): boolean => {
+      const rec = db.getRoom(roomId);
+      if (rec && rec.publicState.status === 'completed') {
+        socket.emit('action:denied', {
+          message: 'This interview is completed and read-only.',
+        });
+        return true;
+      }
+      return false;
+    };
+
     socket.on('code:update', (payload: { code: string }) => {
       if (!joinedRoomId || typeof payload?.code !== 'string') return;
+      if (rejectIfCompleted(joinedRoomId)) return;
+      const record = db.getRoom(joinedRoomId);
+      if (!record) return;
       const cid = activeWorkspaceId();
       const snapKey = `${joinedRoomId}:${cid ?? 'room'}`;
       const nowMs = Date.now();
       const shouldSnap = nowMs - (lastSnapshotAt.get(snapKey) ?? 0) > 6000;
       if (cid) {
-        db.updateCandidateWorkspace(joinedRoomId, cid, { code: payload.code });
+        const sess = db.getCandidateSession(joinedRoomId, cid);
+        const lang = sess?.workspace.language ?? record.publicState.language;
+        db.updateCandidateWorkspace(joinedRoomId, cid, { code: payload.code, lastOutput: null });
+        db.saveDraft(joinedRoomId, `${record.publicState.problemId}:${lang}`, payload.code, cid);
         if (shouldSnap) {
           lastSnapshotAt.set(snapKey, nowMs);
           db.recordEvent({
             roomId: joinedRoomId,
             candidateId: cid,
             eventType: 'code_snapshot',
+            language: lang,
             code: payload.code,
             summary: `Code edited by ${displayName}`,
           });
@@ -1096,12 +1115,19 @@ async function start() {
           candidateId: cid,
         });
       } else {
-        db.updateRoomFields(joinedRoomId, { code: payload.code });
+        db.updateRoomFields(joinedRoomId, { code: payload.code, lastOutput: null });
+        db.saveDraft(
+          joinedRoomId,
+          `${record.publicState.problemId}:${record.publicState.language}`,
+          payload.code,
+          null
+        );
         if (shouldSnap) {
           lastSnapshotAt.set(snapKey, nowMs);
           db.recordEvent({
             roomId: joinedRoomId,
             eventType: 'code_snapshot',
+            language: record.publicState.language,
             code: payload.code,
             summary: `Code edited by ${displayName}`,
           });
@@ -1113,64 +1139,97 @@ async function start() {
       }
     });
 
-    socket.on('language:change', (payload: { language: Language; loadStarter?: boolean }) => {
-      if (!joinedRoomId) return;
-      const record = db.getRoom(joinedRoomId);
-      if (!record) return;
-      const lang: Language =
-        payload.language === 'java' ||
-        payload.language === 'python' ||
-        payload.language === 'javascript'
-          ? payload.language
-          : 'javascript';
-      const problem = findProblem(record.publicState.problemId);
-      const cid = activeWorkspaceId();
+    socket.on(
+      'language:change',
+      (payload: { language: Language; loadStarter?: boolean; forceStarter?: boolean }) => {
+        if (!joinedRoomId) return;
+        if (rejectIfCompleted(joinedRoomId)) return;
+        const record = db.getRoom(joinedRoomId);
+        if (!record) return;
+        const lang: Language =
+          payload.language === 'java' ||
+          payload.language === 'python' ||
+          payload.language === 'javascript'
+            ? payload.language
+            : 'javascript';
+        const problem = findProblem(record.publicState.problemId);
+        const cid = activeWorkspaceId();
 
-      if (cid) {
-        const sess = db.getCandidateSession(joinedRoomId, cid);
-        const nextCode = payload.loadStarter
-          ? problem.starterCode[lang]
-          : sess?.workspace.code ?? problem.starterCode[lang];
-        db.updateCandidateWorkspace(joinedRoomId, cid, { language: lang, code: nextCode });
-        io.to(workspaceChannel(joinedRoomId, cid)).emit('language:sync', {
-          language: lang,
-          code: nextCode,
-          candidateId: cid,
-        });
-        io.to(`int:${joinedRoomId}`).emit('language:sync', {
-          language: lang,
-          code: nextCode,
-          candidateId: cid,
-        });
-        emitCandidateList(joinedRoomId);
-      } else {
-        const nextCode = payload.loadStarter ? problem.starterCode[lang] : record.publicState.code;
-        db.updateRoomFields(joinedRoomId, { language: lang, code: nextCode });
-        io.to(`int:${joinedRoomId}`).emit('language:sync', { language: lang, code: nextCode });
+        if (cid) {
+          const sess = db.getCandidateSession(joinedRoomId, cid);
+          const oldLang = sess?.workspace.language ?? record.publicState.language;
+          // BUG-002: Save outgoing buffer before switching language
+          if (sess) {
+            db.saveDraft(joinedRoomId, `${problem.id}:${oldLang}`, sess.workspace.code, cid);
+          }
+          const drafts = db.getDrafts(joinedRoomId, cid);
+          const savedNext = !payload.forceStarter ? drafts[`${problem.id}:${lang}`] : undefined;
+          const nextCode =
+            savedNext !== undefined ? savedNext : problem.starterCode[lang];
+          db.updateCandidateWorkspace(joinedRoomId, cid, {
+            language: lang,
+            code: nextCode,
+            lastOutput: null,
+          });
+          io.to(workspaceChannel(joinedRoomId, cid)).emit('language:sync', {
+            language: lang,
+            code: nextCode,
+            candidateId: cid,
+          });
+          io.to(`int:${joinedRoomId}`).emit('language:sync', {
+            language: lang,
+            code: nextCode,
+            candidateId: cid,
+          });
+          emitCandidateList(joinedRoomId);
+        } else {
+          const oldLang = record.publicState.language;
+          db.saveDraft(joinedRoomId, `${problem.id}:${oldLang}`, record.publicState.code, null);
+          const drafts = db.getDrafts(joinedRoomId, null);
+          const savedNext = !payload.forceStarter ? drafts[`${problem.id}:${lang}`] : undefined;
+          const nextCode =
+            savedNext !== undefined ? savedNext : problem.starterCode[lang];
+          db.updateRoomFields(joinedRoomId, {
+            language: lang,
+            code: nextCode,
+            lastOutput: null,
+          });
+          io.to(`int:${joinedRoomId}`).emit('language:sync', { language: lang, code: nextCode });
+        }
       }
-    });
+    );
 
     socket.on(
       'problem:change',
       (payload: { problemId: string; customPrompt?: string | null; resetCode?: boolean }) => {
         if (!joinedRoomId) return;
+        if (rejectIfCompleted(joinedRoomId)) return;
         if (!isInterviewer) {
           socket.emit('action:denied', { message: 'Only the interviewer can change the problem.' });
           return;
         }
         const record = db.getRoom(joinedRoomId);
         if (!record) return;
+        const oldProbId = record.publicState.problemId;
         const problem = findProblem(payload.problemId);
-        const nextCode = payload.resetCode
-          ? problem.starterCode[record.publicState.language]
-          : record.publicState.code;
+        db.saveDraft(
+          joinedRoomId,
+          `${oldProbId}:${record.publicState.language}`,
+          record.publicState.code,
+          null
+        );
+        const roomDrafts = db.getDrafts(joinedRoomId, null);
+        const nextCode =
+          roomDrafts[`${problem.id}:${record.publicState.language}`] ??
+          problem.starterCode[record.publicState.language];
         db.updateRoomFields(joinedRoomId, {
           problemId: problem.id,
           customPrompt: payload.customPrompt ?? null,
           code: nextCode,
+          lastOutput: null,
         });
         if (payload.resetCode) {
-          db.resetAllCandidateCodeForProblem(joinedRoomId, problem.id);
+          db.resetAllCandidateCodeForProblem(joinedRoomId, problem.id, oldProbId);
         }
         io.to(joinedRoomId).emit('problem:sync', {
           problemId: problem.id,
@@ -1186,6 +1245,7 @@ async function start() {
       'timer:update',
       (payload: { action: 'start' | 'pause' | 'reset'; durationSec?: number }) => {
         if (!joinedRoomId) return;
+        if (rejectIfCompleted(joinedRoomId)) return;
         if (!isInterviewer) {
           socket.emit('action:denied', { message: 'Only the interviewer can control the timer.' });
           return;
@@ -1226,6 +1286,7 @@ async function start() {
 
     socket.on('whiteboard:stroke', (stroke: WhiteboardStroke) => {
       if (!joinedRoomId || !stroke?.id) return;
+      if (rejectIfCompleted(joinedRoomId)) return;
       const cid = activeWorkspaceId();
       if (cid) {
         const sess = db.getCandidateSession(joinedRoomId, cid);
@@ -1251,6 +1312,7 @@ async function start() {
 
     socket.on('whiteboard:undo', () => {
       if (!joinedRoomId) return;
+      if (rejectIfCompleted(joinedRoomId)) return;
       const cid = activeWorkspaceId();
       if (cid) {
         const sess = db.getCandidateSession(joinedRoomId, cid);
@@ -1276,6 +1338,7 @@ async function start() {
 
     socket.on('whiteboard:clear', () => {
       if (!joinedRoomId) return;
+      if (rejectIfCompleted(joinedRoomId)) return;
       if (!isInterviewer) {
         socket.emit('action:denied', { message: 'Only the interviewer can clear the entire board.' });
         return;
@@ -1299,6 +1362,7 @@ async function start() {
 
     socket.on('output:share', (output: RunOutput) => {
       if (!joinedRoomId || !output) return;
+      if (rejectIfCompleted(joinedRoomId)) return;
       const cid = activeWorkspaceId();
       const summary =
         typeof output.totalCount === 'number'
@@ -1398,9 +1462,11 @@ async function start() {
       const cid = focusedCandidateId;
       if (cid) {
         db.updateCandidateWorkspace(joinedRoomId, cid, { evaluation: evalState });
+        db.flush();
         emitCandidateList(joinedRoomId);
       } else {
         db.updateEvaluation(joinedRoomId, evalState);
+        db.flush();
       }
       socket.emit('evaluation:saved', { updatedAt: new Date().toISOString() });
     });

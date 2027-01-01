@@ -215,6 +215,8 @@ class DatabaseService {
       `ALTER TABLE rooms ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0`,
       `ALTER TABLE rooms ADD COLUMN password_hash TEXT`,
       `ALTER TABLE rooms ADD COLUMN expires_at TEXT`,
+      `ALTER TABLE rooms ADD COLUMN drafts_json TEXT NOT NULL DEFAULT '{}'`,
+      `ALTER TABLE candidate_sessions ADD COLUMN drafts_json TEXT NOT NULL DEFAULT '{}'`,
     ];
     for (const sql of migrations) {
       try {
@@ -614,7 +616,51 @@ class DatabaseService {
 
       const problemId = String(row[4]);
       const status = String(row[6]) as RoomStatus;
-      const scores = row[10] ? JSON.parse(String(row[10])) : DEFAULT_EVAL().scores;
+      let effectiveLang = String(row[5]) as Language;
+      let effectiveVerdict = (row[9] ? String(row[9]) : 'pending') as RoomSummary['verdict'];
+      let roomScores = row[10] ? JSON.parse(String(row[10])) : DEFAULT_EVAL().scores;
+      let effectiveAvg = computeAverageScore(roomScores);
+
+      // BUG-004 & BUG-005: Pull authoritative evaluation and final language from
+      // candidate_sessions when candidate workspaces exist (preferring evaluated sessions).
+      const candStmt = this.db.prepare(`
+        SELECT language, scores_json, verdict, updated_at
+        FROM candidate_sessions
+        WHERE room_id = ?
+        ORDER BY updated_at DESC
+      `);
+      candStmt.bind([id]);
+      let pickedCand: {
+        lang: Language;
+        verdict: RoomSummary['verdict'];
+        avg: number | null;
+      } | null = null;
+      while (candStmt.step()) {
+        const cr = candStmt.get();
+        const cLang = String(cr[0]) as Language;
+        const cScores = cr[1] ? JSON.parse(String(cr[1])) : DEFAULT_EVAL().scores;
+        const cVerdict = String(cr[2] || 'pending') as RoomSummary['verdict'];
+        const cAvg = computeAverageScore(cScores);
+        if (!pickedCand) {
+          pickedCand = { lang: cLang, verdict: cVerdict, avg: cAvg };
+        } else if (
+          pickedCand.avg === null &&
+          pickedCand.verdict === 'pending' &&
+          (cAvg !== null || cVerdict !== 'pending')
+        ) {
+          pickedCand = { lang: cLang, verdict: cVerdict, avg: cAvg };
+        }
+      }
+      candStmt.free();
+
+      if (pickedCand) {
+        effectiveLang = pickedCand.lang;
+        if (pickedCand.avg !== null || pickedCand.verdict !== 'pending') {
+          effectiveVerdict = pickedCand.verdict;
+          effectiveAvg = pickedCand.avg;
+        }
+      }
+
       const timer: TimerState = JSON.parse(String(row[14]));
       const actualDurationSec =
         status === 'completed'
@@ -628,10 +674,10 @@ class DatabaseService {
         interviewerName: String(row[3]),
         problemId,
         problemTitle: findProblem(problemId).title,
-        language: String(row[5]) as Language,
+        language: effectiveLang,
         status,
-        verdict: (row[9] ? String(row[9]) : 'pending') as RoomSummary['verdict'],
-        averageScore: computeAverageScore(scores),
+        verdict: effectiveVerdict,
+        averageScore: effectiveAvg,
         isSample,
         isOwner,
         actualDurationSec,
@@ -1346,17 +1392,114 @@ class DatabaseService {
       `UPDATE candidate_sessions SET ${sets.join(', ')} WHERE room_id = ? AND candidate_id = ?`,
       params
     );
+    if (patch.evaluation !== undefined || patch.language !== undefined) {
+      // Keep room updated_at fresh for accurate history sorting
+      this.db.run(`UPDATE rooms SET updated_at = ? WHERE id = ?`, [
+        new Date().toISOString(),
+        roomId.toUpperCase(),
+      ]);
+    }
     this.scheduleSave();
   }
 
-  resetAllCandidateCodeForProblem(roomId: string, problemId: string): void {
+  getDrafts(roomId: string, candidateId?: string | null): Record<string, string> {
+    const rid = roomId.toUpperCase();
+    const stmt = candidateId
+      ? this.db.prepare('SELECT drafts_json FROM candidate_sessions WHERE room_id = ? AND candidate_id = ?')
+      : this.db.prepare('SELECT drafts_json FROM rooms WHERE id = ?');
+    stmt.bind(candidateId ? [rid, candidateId] : [rid]);
+    let raw = '{}';
+    if (stmt.step()) {
+      raw = String(stmt.get()[0] ?? '{}');
+    }
+    stmt.free();
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  saveDraft(roomId: string, key: string, code: string, candidateId?: string | null): void {
+    const rid = roomId.toUpperCase();
+    const drafts = this.getDrafts(rid, candidateId);
+    drafts[key] = code;
+    const json = JSON.stringify(drafts);
+    if (candidateId) {
+      this.db.run(
+        'UPDATE candidate_sessions SET drafts_json = ?, updated_at = ? WHERE room_id = ? AND candidate_id = ?',
+        [json, new Date().toISOString(), rid, candidateId]
+      );
+    } else {
+      this.db.run('UPDATE rooms SET drafts_json = ?, updated_at = ? WHERE id = ?', [
+        json,
+        new Date().toISOString(),
+        rid,
+      ]);
+    }
+    this.scheduleSave();
+  }
+
+  syncFinalSnapshotFromLatestCandidate(roomId: string): void {
+    const rid = roomId.toUpperCase();
+    const stmt = this.db.prepare(`
+      SELECT candidate_id, language, code, last_output_json, scores_json, verdict, summary, notes_json
+      FROM candidate_sessions
+      WHERE room_id = ?
+      ORDER BY updated_at DESC
+      LIMIT 1
+    `);
+    stmt.bind([rid]);
+    if (!stmt.step()) {
+      stmt.free();
+      return;
+    }
+    const r = stmt.get();
+    stmt.free();
+    const now = new Date().toISOString();
+    const lang = String(r[1]) as Language;
+    const code = String(r[2]);
+    const lastOut = r[3] ? String(r[3]) : null;
+    const scoresJson = String(r[4]);
+    const verdict = String(r[5] || 'pending');
+    const summary = String(r[6] || '');
+    const notesJson = String(r[7] || '[]');
+    this.db.run(
+      'UPDATE rooms SET language = ?, code = ?, last_output_json = ?, updated_at = ? WHERE id = ?',
+      [lang, code, lastOut, now, rid]
+    );
+    const hasEvalData = verdict !== 'pending' || summary.length > 0 || computeAverageScore(JSON.parse(scoresJson)) !== null;
+    if (hasEvalData) {
+      this.db.run(
+        `UPDATE evaluations SET scores_json = ?, verdict = ?, summary = ?, notes_json = ?, updated_at = ? WHERE room_id = ?`,
+        [scoresJson, verdict, summary, notesJson, now, rid]
+      );
+    }
+    this.recordEvent({
+      roomId: rid,
+      candidateId: String(r[0]),
+      eventType: 'final_submission',
+      language: lang,
+      code,
+      summary: `Final submission locked (${lang.toUpperCase()})`,
+    });
+  }
+
+  resetAllCandidateCodeForProblem(roomId: string, problemId: string, oldProblemId?: string): void {
     const rid = roomId.toUpperCase();
     const problem = findProblem(problemId);
     const sessions = this.listCandidateSummaries(rid, new Set());
     for (const s of sessions) {
+      const full = this.getCandidateSession(rid, s.candidateId);
+      if (full && oldProblemId) {
+        this.saveDraft(rid, `${oldProblemId}:${full.workspace.language}`, full.workspace.code, s.candidateId);
+      }
+      const drafts = this.getDrafts(rid, s.candidateId);
+      const restored = drafts[`${problem.id}:${s.language}`] ?? problem.starterCode[s.language];
       this.db.run(
         'UPDATE candidate_sessions SET code = ?, last_output_json = NULL, updated_at = ? WHERE room_id = ? AND candidate_id = ?',
-        [problem.starterCode[s.language], new Date().toISOString(), rid, s.candidateId]
+        [restored, new Date().toISOString(), rid, s.candidateId]
       );
     }
     this.scheduleSave();

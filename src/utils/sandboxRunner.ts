@@ -248,14 +248,14 @@ export async function runCodeLocally(
   const loopCount = (code.match(/\b(for|while)\b/g) ?? []).length;
 
   const summary = [
-    `[${language.toUpperCase()} Syntax & Structure Check]`,
+    `[Basic ${language === 'java' ? 'Java' : 'Python'} Structure Check]`,
     `Lines: ${lines}  •  Loops: ${loopCount}  •  HashMap / Queue / Set: ${hasMap ? 'Yes' : 'Not yet'}`,
     issues.length === 0
-      ? 'Brackets & delimiters look balanced.'
-      : `Issues found:\n- ${issues.join('\n- ')}`,
+      ? 'Delimiters ((), {}, []) are balanced.'
+      : `Delimiter issues found:\n- ${issues.join('\n- ')}`,
     '',
-    `Note: ${language === 'java' ? 'Java' : 'Python'} runs as a static check here (no unsafe server eval).`,
-    'Switch to "JavaScript (Live Run)" for live automated test-case grading.',
+    'Note: This is a basic bracket & structure check only — it does NOT compile or validate full Java syntax.',
+    'Switch to "JavaScript (Live Run)" or "Python 3 (Live Run)" for live automated test-case grading.',
   ].join('\n');
 
   return {
