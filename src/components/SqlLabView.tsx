@@ -90,6 +90,22 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
     SQL_PROBLEMS.find((p) => p.id === selectedId) ?? SQL_PROBLEMS[0];
 
   useEffect(() => {
+    fetch('/api/progress', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const remote: unknown = d?.progress?.sql?.solvedIds;
+        if (Array.isArray(remote) && remote.length > 0) {
+          setSolvedSqlIds((prev) => {
+            const merged = Array.from(new Set([...prev, ...remote.map(String)]));
+            try { localStorage.setItem('codepair:sql-solved', JSON.stringify(merged)); } catch { /* ignore */ }
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     let active = true;
     initSqlJs({ locateFile: () => '/sql-wasm.wasm' })
       .then((SQL) => {

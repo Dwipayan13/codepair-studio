@@ -70,6 +70,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [myAssessments, setMyAssessments] = useState<CandidateAssessmentHistory[]>([]);
   const [schedules, setSchedules] = useState<ScheduledInterview[]>([]);
   const [notifications, setNotifications] = useState<Array<{ id: string; kind: string; title: string; detail: string; href: string; createdAt: string }>>([]);
+  const [moduleProgress, setModuleProgress] = useState<{ sqlSolved: number; quizAttempts: number; roadmapDone: number }>({ sqlSolved: 0, quizAttempts: 0, roadmapDone: 0 });
   const [dailyGoal, setDailyGoal] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem('codepair:daily-goal'));
@@ -146,13 +147,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       fetch('/api/notifications', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : { notifications: [] }))
         .catch(() => ({ notifications: [] })),
+      fetch('/api/progress', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : { progress: {} }))
+        .catch(() => ({ progress: {} })),
     ])
-      .then(([d, r, a, s, n]) => {
+      .then(([d, r, a, s, n, prog]) => {
         setStats(d.stats);
         setMyRooms((r.rooms ?? []).filter((room: RoomSummary) => !room.isSample));
         setMyAssessments(a.history ?? []);
         setSchedules(s.schedules ?? []);
         setNotifications(n.notifications ?? []);
+        const p = prog?.progress ?? {};
+        setModuleProgress({
+          sqlSolved: Array.isArray(p.sql?.solvedIds) ? p.sql.solvedIds.length : 0,
+          quizAttempts: Array.isArray(p.quiz?.history) ? p.quiz.history.length : 0,
+          roadmapDone: Array.isArray(p.roadmap?.doneIds) ? p.roadmap.doneIds.length : 0,
+        });
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load dashboard.'))
       .finally(() => setLoading(false));
@@ -297,6 +307,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="kpi-val">{stats.avgDurationMs > 0 ? `${stats.avgDurationMs}ms` : '—'}</div>
                   <div className="kpi-label">Avg Runtime • {stats.bookmarkedIds.length} Saved</div>
                 </div>
+              </div>
+            </div>
+
+            {/* Unified Learning Profile (Cross-Device Synced Across All Modules!) */}
+            <div className="history-card dash-box" style={{ marginTop: 14 }}>
+              <div className="dash-box-title">
+                <Compass size={15} style={{ color: 'var(--accent)' }} /> Unified Learning Profile (Synced Across Devices)
+              </div>
+              <div className="cls-kpi-strip" style={{ marginTop: 8 }}>
+                <div className="cls-kpi ok"><strong>{stats.totalSolved}/{stats.totalProblems}</strong><span>Coding Problems</span></div>
+                <div className="cls-kpi"><strong>{moduleProgress.sqlSolved}/28</strong><span>SQL Lab Solved</span></div>
+                <div className="cls-kpi"><strong>{moduleProgress.quizAttempts}</strong><span>Quiz Attempts</span></div>
+                <div className="cls-kpi"><strong>{moduleProgress.roadmapDone}</strong><span>Roadmap Steps</span></div>
+                <div className="cls-kpi"><strong>{myAssessments.length}</strong><span>Assessments</span></div>
+                <div className="cls-kpi"><strong>{upcomingSchedules.length}</strong><span>Upcoming Interviews</span></div>
               </div>
             </div>
 

@@ -71,6 +71,19 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
         }
       })
       .catch(() => {});
+    fetch('/api/progress', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const remoteDone: unknown = d?.progress?.roadmap?.doneIds;
+        if (Array.isArray(remoteDone) && remoteDone.length > 0) {
+          setManualDone((prev) => {
+            const merged = new Set([...prev, ...remoteDone.map(String)]);
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(merged))); } catch { /* ignore */ }
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
   }, [user]);
 
   const toggleManual = (itemId: string) => {
@@ -78,10 +91,19 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
       const next = new Set(prev);
       if (next.has(itemId)) next.delete(itemId);
       else next.add(itemId);
+      const arr = Array.from(next);
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(next)));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
       } catch {
         // ignore storage quota errors
+      }
+      if (user) {
+        fetch('/api/progress/roadmap', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ payload: { doneIds: arr } }),
+        }).catch(() => {});
       }
       return next;
     });

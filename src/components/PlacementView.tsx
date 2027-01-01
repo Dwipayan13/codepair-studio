@@ -84,6 +84,30 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     () => Object.keys(initialState.answers ?? {}).length > 0 && !initialState.submitted
   );
 
+  // Hydrate Quiz attempt history & bookmarks from server when signed in (safe union merge, never wipes local!)
+  useEffect(() => {
+    fetch('/api/progress', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const remoteHist: unknown = d?.progress?.quiz?.history;
+        if (Array.isArray(remoteHist) && remoteHist.length > 0) {
+          setHistory((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const merged = [...prev, ...(remoteHist as QuizAttempt[]).filter((x) => x && x.id && !seen.has(x.id))]
+              .sort((a, b) => (a.completedAt < b.completedAt ? 1 : -1))
+              .slice(0, 15);
+            try { localStorage.setItem(HIST_KEY, JSON.stringify(merged)); } catch { /* ignore */ }
+            return merged;
+          });
+        }
+        const remoteBm: unknown = d?.progress?.quiz?.bookmarks;
+        if (Array.isArray(remoteBm) && remoteBm.length > 0) {
+          setBookmarks((prev) => Array.from(new Set([...prev, ...remoteBm.map(String)])));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Auto-save quiz progress, immutable snapshot & timer state to localStorage on every change!
   useEffect(() => {
     try {
@@ -186,6 +210,12 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
       } catch {
         // ignore
       }
+      fetch('/api/progress/quiz', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ payload: { history: next, bookmarks } }),
+      }).catch(() => {});
       return next;
     });
   };
