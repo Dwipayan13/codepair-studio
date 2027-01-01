@@ -8,9 +8,11 @@ import {
   Eye,
   Play,
   RotateCcw,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { SQL_PROBLEMS, type SqlProblem } from '../../shared/sqlProblems';
+import { MarkdownText } from './MarkdownText';
 import type { ThemeMode } from '../App';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -70,6 +72,18 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
   const [showSolution, setShowSolution] = useState(false);
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [schemaTables, setSchemaTables] = useState<Array<{ name: string; columns: Array<{ name: string; type: string; pk: boolean }> }>>([]);
+  const [mentorBusy, setMentorBusy] = useState(false);
+  const [mentorReply, setMentorReply] = useState<string | null>(null);
+  const [mentorErr, setMentorErr] = useState<string | null>(null);
+  const [solvedSqlIds, setSolvedSqlIds] = useState<string[]>(() => {
+    try {
+      const r = localStorage.getItem('codepair:sql-solved');
+      return r ? JSON.parse(r) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const sqlRef = useRef<SqlJsStatic | null>(null);
   const problem: SqlProblem =
@@ -100,6 +114,57 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
     setPassed(null);
     setError(null);
     setShowSolution(false);
+    setMentorReply(null);
+    setMentorErr(null);
+  };
+
+  useEffect(() => {
+    if (!engineReady || !sqlRef.current) return;
+    const db = new sqlRef.current.Database();
+    try {
+      db.run(problem.seedSql);
+      const tRes = db.exec(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`);
+      const names = (tRes[0]?.values ?? []).map((r) => String(r[0]));
+      const tables = names.map((tName) => {
+        const info = db.exec(`PRAGMA table_info(${tName})`);
+        const cols = (info[0]?.values ?? []).map((r) => ({
+          name: String(r[1]),
+          type: String(r[2] || 'ANY'),
+          pk: Number(r[5]) === 1,
+        }));
+        return { name: tName, columns: cols };
+      });
+      setSchemaTables(tables);
+    } catch {
+      setSchemaTables([]);
+    } finally {
+      db.close();
+    }
+  }, [engineReady, problem.seedSql]);
+
+  const askSqlMentor = async (mode: 'hint' | 'explain' | 'optimize') => {
+    setMentorBusy(true);
+    setMentorErr(null);
+    try {
+      const res = await fetch('/api/ai/sql-mentor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: problem.prompt,
+          schemaSummary: problem.schemaSummary,
+          query,
+          mode,
+          errorText: error || (passed === false ? 'Query output did not match expected result set.' : undefined),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.message || d.error || 'AI SQL Mentor unavailable.');
+      setMentorReply(d.review || null);
+    } catch (e) {
+      setMentorErr(e instanceof Error ? e.message : 'Unable to reach AI SQL Mentor.');
+    } finally {
+      setMentorBusy(false);
+    }
   };
 
   const runOnFreshDb = (sqlText: string): QueryResult => {
@@ -126,7 +191,22 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
       if (checkSolution) {
         const exp = runOnFreshDb(problem.solutionQuery);
         setExpected(exp);
-        setPassed(sameResults(actual, exp));
+        const ok = sameResults(actual, exp);
+        setPassed(ok);
+        if (ok) {
+          setSolvedSqlIds((prev) => {
+            if (prev.includes(problem.id)) return prev;
+            const next = [...prev, problem.id];
+            try { localStorage.setItem('codepair:sql-solved', JSON.stringify(next)); } catch { /* ignore */ }
+            fetch('/api/progress/sql', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({ payload: { solvedIds: next } }),
+            }).catch(() => {});
+            return next;
+          });
+        }
       } else {
         setExpected(null);
       }
@@ -198,7 +278,19 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
 
             <p className="pv-prompt" style={{ marginBottom: 8 }}>{problem.prompt}</p>
             <div className="example-box" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
-              <strong>Schema:</strong> {problem.schemaSummary}
+              <strong>Schema ({solvedSqlIds.length}/{SQL_PROBLEMS.length} solved):</strong> {problem.schemaSummary}
+              {schemaTables.length > 0 && (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
+                  {schemaTables.map((t) => (
+                    <div key={t.name} style={{ padding: '6px 9px', borderRadius: 8, background: 'var(--surface)', border: '1px solid var(--border)', fontSize: 11 }}>
+                      <strong style={{ color: 'var(--accent)' }}>{t.name}</strong>
+                      <div style={{ color: 'var(--muted)', marginTop: 2 }}>
+                        {t.columns.map((c) => `${c.name}: ${c.type}${c.pk ? ' [PK]' : ''}`).join(' · ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="resume-hint" style={{ marginTop: 6 }}>
               <strong>Hint:</strong> {problem.hint}
@@ -245,7 +337,24 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
               >
                 <RotateCcw size={13} /> Reset
               </button>
+              <button type="button" className="btn sm" disabled={mentorBusy} onClick={() => askSqlMentor('hint')}>
+                <Sparkles size={13} /> AI Hint
+              </button>
+              <button type="button" className="btn sm" disabled={mentorBusy} onClick={() => askSqlMentor('explain')}>
+                Explain
+              </button>
+              <button type="button" className="btn sm" disabled={mentorBusy} onClick={() => askSqlMentor('optimize')}>
+                Optimize
+              </button>
             </div>
+
+            {mentorErr && <div className="form-error" style={{ marginTop: 8 }}>{mentorErr}</div>}
+            {mentorReply && (
+              <div className="ai-review-box" style={{ marginTop: 10 }}>
+                <div className="ai-review-head"><span><Sparkles size={12} /> AI SQL Mentor</span></div>
+                <div className="ai-review-body"><MarkdownText text={mentorReply} /></div>
+              </div>
+            )}
 
             {showSolution && (
               <pre className="solution-box">{problem.solutionQuery}</pre>

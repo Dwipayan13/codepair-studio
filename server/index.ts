@@ -39,6 +39,7 @@ import {
   generateCommunicationFeedback,
   generatePersonalizedCoachPlan,
   generatePracticeMentorReply,
+  generateSqlMentorReply,
   getAiStatus,
   listAvailableAiModels,
   sanitizeResumeProfile,
@@ -458,6 +459,49 @@ async function start() {
       language: typeof language === 'string' && language.trim() ? language.trim() : 'javascript',
     });
     res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/sql-mentor', async (req, res) => {
+    const { prompt, schemaSummary, query, mode, errorText } = req.body ?? {};
+    if (typeof query !== 'string' || !query.trim()) {
+      res.status(400).json({ error: 'Write a SQL query before asking the mentor.' });
+      return;
+    }
+    const safeMode: 'explain' | 'hint' | 'optimize' =
+      mode === 'explain' || mode === 'optimize' ? mode : 'hint';
+    const result = await generateSqlMentorReply({
+      prompt: String(prompt ?? '').slice(0, 600),
+      schemaSummary: String(schemaSummary ?? '').slice(0, 400),
+      query: query.slice(0, 3000),
+      mode: safeMode,
+      errorText: typeof errorText === 'string' ? errorText.slice(0, 400) : undefined,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  // Cross-device progress sync (quiz, sql, roadmap) for authenticated users
+  app.get('/api/progress', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to sync progress across devices.' });
+      return;
+    }
+    res.json({ progress: db.getModuleProgressMap(user.id) });
+  });
+
+  app.put('/api/progress/:module', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to save progress.' });
+      return;
+    }
+    const mod = String(req.params.module ?? '').toLowerCase();
+    if (!['quiz', 'sql', 'roadmap', 'visualizer'].includes(mod)) {
+      res.status(400).json({ error: 'Unsupported progress module.' });
+      return;
+    }
+    db.saveModuleProgress(user.id, mod, req.body?.payload ?? {});
+    res.json({ ok: true, module: mod });
   });
 
   // --- Independent Solo Practice Sessions & Submissions (Zero Room Creation!) ---

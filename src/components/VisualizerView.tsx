@@ -814,6 +814,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speedMs, setSpeedMs] = useState(420);
+  const [codeLang, setCodeLang] = useState<'js' | 'py'>('js');
 
   const isGraph = algo === 'bfs' || algo === 'dfs';
 
@@ -1098,6 +1099,48 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
               </label>
             </div>
           </div>
+        </div>
+
+        {/* Synchronized Variable Inspector & Reference Code */}
+        <div className="history-card" style={{ padding: 18, marginTop: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ margin: 0, fontSize: 16 }}>Reference Implementation &amp; Live State</h3>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className={`btn sm ${codeLang === 'js' ? 'primary' : ''}`} onClick={() => setCodeLang('js')}>JavaScript</button>
+              <button type="button" className={`btn sm ${codeLang === 'py' ? 'primary' : ''}`} onClick={() => setCodeLang('py')}>Python</button>
+            </div>
+          </div>
+          {curArr && (
+            <div className="cls-kpi-strip" style={{ marginBottom: 10 }}>
+              <div className="cls-kpi"><strong>{safeIdx + 1}/{totalSteps}</strong><span>Step</span></div>
+              <div className="cls-kpi"><strong>{curArr.comparisons}</strong><span>Comparisons</span></div>
+              <div className="cls-kpi"><strong>{curArr.swaps}</strong><span>Swaps / Writes</span></div>
+              <div className="cls-kpi"><strong>[{curArr.active.join(', ') || '—'}]</strong><span>Active Indices</span></div>
+            </div>
+          )}
+          <pre className="console-body" style={{ fontSize: 12, maxHeight: 280, overflow: 'auto' }}>
+            {(() => {
+              const snippets: Record<AlgoKey, { js: string; py: string }> = {
+                bubble: { js: 'for (let i = 0; i < n; i++)\n  for (let j = 0; j < n - i - 1; j++)\n    if (arr[j] > arr[j + 1]) swap(j, j + 1);', py: 'for i in range(n):\n    for j in range(n - i - 1):\n        if arr[j] > arr[j + 1]: arr[j], arr[j + 1] = arr[j + 1], arr[j]' },
+                cocktail: { js: 'while (swapped) {\n  for (let i = start; i < end; i++) if (a[i] > a[i+1]) swap(i, i+1);\n  end--;\n  for (let i = end; i > start; i--) if (a[i-1] > a[i]) swap(i-1, i);\n  start++;\n}', py: 'while swapped:\n    for i in range(start, end):\n        if a[i] > a[i+1]: a[i], a[i+1] = a[i+1], a[i]\n    end -= 1\n    for i in range(end, start, -1):\n        if a[i-1] > a[i]: a[i-1], a[i] = a[i], a[i-1]\n    start += 1' },
+                selection: { js: 'for (let i = 0; i < n; i++) {\n  let min = i;\n  for (let j = i + 1; j < n; j++) if (a[j] < a[min]) min = j;\n  swap(i, min);\n}', py: 'for i in range(n):\n    m = min(range(i, n), key=a.__getitem__)\n    a[i], a[m] = a[m], a[i]' },
+                insertion: { js: 'for (let i = 1; i < n; i++) {\n  const key = a[i]; let j = i - 1;\n  while (j >= 0 && a[j] > key) a[j + 1] = a[j--];\n  a[j + 1] = key;\n}', py: 'for i in range(1, n):\n    key, j = a[i], i - 1\n    while j >= 0 and a[j] > key:\n        a[j + 1] = a[j]; j -= 1\n    a[j + 1] = key' },
+                merge: { js: 'function mergeSort(a) {\n  if (a.length <= 1) return a;\n  const mid = a.length >> 1;\n  return merge(mergeSort(a.slice(0, mid)), mergeSort(a.slice(mid)));\n}', py: 'def merge_sort(a):\n    if len(a) <= 1: return a\n    mid = len(a) // 2\n    return merge(merge_sort(a[:mid]), merge_sort(a[mid:]))' },
+                quick: { js: 'function quickSort(a, l, r) {\n  if (l >= r) return;\n  const p = partition(a, l, r);\n  quickSort(a, l, p - 1);\n  quickSort(a, p + 1, r);\n}', py: 'def quick_sort(a, l, r):\n    if l >= r: return\n    p = partition(a, l, r)\n    quick_sort(a, l, p - 1)\n    quick_sort(a, p + 1, r)' },
+                heap: { js: 'for (let i = (n >> 1) - 1; i >= 0; i--) heapify(a, n, i);\nfor (let end = n - 1; end > 0; end--) {\n  swap(0, end);\n  heapify(a, end, 0);\n}', py: 'for i in range(n // 2 - 1, -1, -1): heapify(a, n, i)\nfor end in range(n - 1, 0, -1):\n    a[0], a[end] = a[end], a[0]\n    heapify(a, end, 0)' },
+                linear: { js: 'for (let i = 0; i < n; i++)\n  if (a[i] === target) return i;\nreturn -1;', py: 'for i, x in enumerate(a):\n    if x == target: return i\nreturn -1' },
+                binary: { js: 'let l = 0, r = n - 1;\nwhile (l <= r) {\n  const m = (l + r) >> 1;\n  if (a[m] === target) return m;\n  if (a[m] < target) l = m + 1; else r = m - 1;\n}', py: 'l, r = 0, n - 1\nwhile l <= r:\n    m = (l + r) // 2\n    if a[m] == target: return m\n    if a[m] < target: l = m + 1\n    else: r = m - 1' },
+                kadane: { js: 'let cur = a[0], best = a[0];\nfor (let i = 1; i < n; i++) {\n  cur = Math.max(a[i], cur + a[i]);\n  best = Math.max(best, cur);\n}', py: 'cur = best = a[0]\nfor x in a[1:]:\n    cur = max(x, cur + x)\n    best = max(best, cur)' },
+                sliding: { js: 'let sum = 0, best = -Infinity;\nfor (let r = 0; r < n; r++) {\n  sum += a[r];\n  if (r >= k) sum -= a[r - k];\n  if (r >= k - 1) best = Math.max(best, sum);\n}', py: 's = sum(a[:k]); best = s\nfor r in range(k, n):\n    s += a[r] - a[r - k]\n    best = max(best, s)' },
+                twopointer: { js: 'let l = 0, r = n - 1;\nwhile (l < r) {\n  const s = a[l] + a[r];\n  if (s === target) return [l, r];\n  if (s < target) l++; else r--;\n}', py: 'l, r = 0, n - 1\nwhile l < r:\n    s = a[l] + a[r]\n    if s == target: return [l, r]\n    if s < target: l += 1\n    else: r -= 1' },
+                bfs: { js: 'const q = [start], vis = new Set([start]);\nwhile (q.length) {\n  const u = q.shift();\n  for (const v of adj[u]) if (!vis.has(v)) { vis.add(v); q.push(v); }\n}', py: 'q, vis = deque([start]), {start}\nwhile q:\n    u = q.popleft()\n    for v in adj[u]:\n        if v not in vis:\n            vis.add(v); q.append(v)' },
+                dfs: { js: 'function dfs(u, vis = new Set()) {\n  vis.add(u);\n  for (const v of adj[u]) if (!vis.has(v)) dfs(v, vis);\n}', py: 'def dfs(u, vis=set()):\n    vis.add(u)\n    for v in adj[u]:\n        if v not in vis: dfs(v, vis)' },
+              };
+              const body = codeLang === 'js' ? snippets[algo].js : snippets[algo].py;
+              const prefix = codeLang === 'js' ? '//' : '#';
+              return `${prefix} ${meta.name} | Time: ${meta.time} | Space: ${meta.space}\n${body}\n\n${prefix} Step ${safeIdx + 1}/${totalSteps}: ${curArr?.message || curGraph?.message || ''}`;
+            })()}
+          </pre>
         </div>
 
         {/* Algorithm Comparison Mode (runs all 7 sorting algorithms on the exact same input!) */}

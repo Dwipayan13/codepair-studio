@@ -793,3 +793,47 @@ export async function generateCodingQuestionDraft(input: {
   }
   return callOpenAi(apiKey, status.model, promptText, 0.5);
 }
+
+export async function generateSqlMentorReply(input: {
+  prompt: string;
+  schemaSummary: string;
+  query: string;
+  mode: 'explain' | 'hint' | 'optimize';
+  errorText?: string;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message: 'AI SQL Mentor is not configured on this server. You can continue running queries and viewing hints freely.',
+    };
+  }
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const taskLine =
+    input.mode === 'explain'
+      ? 'Explain clearly what the student’s SQL query does step-by-step (JOINs, filters, grouping, ordering).'
+      : input.mode === 'optimize'
+        ? 'Suggest concrete SQL optimization / indexing improvements and explain any potential performance pitfalls.'
+        : 'Give ONE progressive conceptual hint to help the student fix their query WITHOUT giving away the exact final SQL answer.';
+  const promptText = [
+    'You are an expert DBMS & SQL mentor teaching a student on SQLite.',
+    taskLine,
+    'Keep the response crisp, well-structured in Markdown, and under 220 words.',
+    '',
+    `Challenge: ${input.prompt.slice(0, 600)}`,
+    `Schema: ${input.schemaSummary.slice(0, 400)}`,
+    input.errorText ? `Error / Mismatch:\n${input.errorText.slice(0, 400)}` : '',
+    '',
+    'Student Query:',
+    `\`\`\`sql\n${input.query.slice(0, 3000)}\n\`\`\``,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.35);
+}

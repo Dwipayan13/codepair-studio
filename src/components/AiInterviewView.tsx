@@ -5,11 +5,14 @@ import {
   Code2,
   FileText,
   FileUp,
+  Mic,
+  MicOff,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { MarkdownText } from './MarkdownText';
 import type { ThemeMode } from '../App';
@@ -82,6 +85,72 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
   const [personality, setPersonality] = useState('Professional');
   const [difficulty, setDifficulty] = useState('Intermediate');
   const [targetRole, setTargetRole] = useState('Software Engineer');
+  const [interviewLang, setInterviewLang] = useState<'en-US' | 'hi-IN' | 'bn-IN'>('en-US');
+  const [targetQuestions, setTargetQuestions] = useState<number>(5);
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recogRef = useRef<{ stop: () => void } | null>(null);
+
+  const speakText = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setVoiceNote('Text-to-speech is not supported in this browser.');
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/[#*`_]/g, ''));
+    u.lang = interviewLang;
+    window.speechSynthesis.speak(u);
+  };
+
+  const toggleMic = () => {
+    if (listening) {
+      recogRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Recog = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Recog) {
+      setVoiceNote('Speech-to-text requires Chrome/Edge. Please type your answer below.');
+      return;
+    }
+    setVoiceNote(null);
+    const r = new Recog();
+    r.lang = interviewLang;
+    r.interimResults = false;
+    r.onresult = (ev) => {
+      const idx = ev.results.length - 1;
+      const chunk = ev.results[idx]?.[0]?.transcript ?? '';
+      if (chunk) setInput((prev) => (prev ? `${prev} ${chunk}` : chunk));
+    };
+    r.onerror = () => {
+      setVoiceNote('Microphone access denied or unavailable. Text fallback remains active.');
+      setListening(false);
+    };
+    r.onend = () => setListening(false);
+    recogRef.current = r;
+    setListening(true);
+    r.start();
+  };
 
   // Resume state (kept strictly in browser memory — never persisted to server disk)
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -570,11 +639,29 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
                   <Bot size={14} /> {mode} · {difficulty}
                 </div>
                 <div className="rubric-sub">
-                  {personality} interviewer · {targetRole}
+                  Q{Math.max(1, messages.filter((m) => m.role === 'assistant').length)}/{targetQuestions} · {personality} · {targetRole}
                   {resumeProfile ? ` · Resume (${resumeSummaryCount} items)` : ''}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <select
+                  className="input sm-select"
+                  value={interviewLang}
+                  onChange={(e) => setInterviewLang(e.target.value as 'en-US' | 'hi-IN' | 'bn-IN')}
+                  aria-label="Voice language"
+                >
+                  <option value="en-US">English</option>
+                  <option value="hi-IN">Hindi</option>
+                  <option value="bn-IN">Bengali</option>
+                </select>
+                <select
+                  className="input sm-select"
+                  value={targetQuestions}
+                  onChange={(e) => setTargetQuestions(Number(e.target.value))}
+                  aria-label="Target questions"
+                >
+                  {[3, 5, 8, 10].map((n) => <option key={n} value={n}>{n} Qs</option>)}
+                </select>
                 <button
                   type="button"
                   className="btn sm"
@@ -583,6 +670,11 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
                 >
                   <FileText size={13} /> End &amp; Feedback
                 </button>
+                {report && (
+                  <button type="button" className="btn sm" onClick={() => window.print()}>
+                    PDF Report
+                  </button>
+                )}
                 <button type="button" className="btn sm" onClick={handleReset}>
                   <RotateCcw size={13} /> New
                 </button>
@@ -595,8 +687,19 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
                   key={i}
                   className={`chat-bubble ${m.role === 'assistant' ? 'interviewer' : 'candidate'}`}
                 >
-                  <div className="chat-meta">
+                  <div className="chat-meta" style={{ justifyContent: 'space-between' }}>
                     <strong>{m.role === 'assistant' ? 'AI Interviewer' : 'You'}</strong>
+                    {m.role === 'assistant' && (
+                      <button
+                        type="button"
+                        className="icon-pill"
+                        onClick={() => speakText(m.content)}
+                        title="Read question aloud"
+                        aria-label="Read question aloud"
+                      >
+                        <Volume2 size={12} />
+                      </button>
+                    )}
                   </div>
                   <div className="chat-text">
                     {m.role === 'assistant' ? (
@@ -630,11 +733,21 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
               <div ref={endRef} />
             </div>
 
+            {voiceNote && <div className="form-hint" style={{ margin: '6px 12px 0' }}>{voiceNote}</div>}
             <form onSubmit={handleSend} className="chat-form">
+              <button
+                type="button"
+                className={`btn sm ${listening ? 'primary' : ''}`}
+                onClick={toggleMic}
+                title={listening ? 'Stop microphone' : 'Speak your answer (Speech-to-Text)'}
+                aria-label={listening ? 'Stop microphone' : 'Start microphone'}
+              >
+                {listening ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
               <input
                 type="text"
                 className="input"
-                placeholder="Type your answer, approach, or complexity analysis..."
+                placeholder={listening ? 'Listening... speak your answer' : 'Type or speak your answer...'}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={busy}

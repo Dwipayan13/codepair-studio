@@ -207,6 +207,15 @@ class DatabaseService {
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS user_module_progress (
+        user_id TEXT NOT NULL,
+        module TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, module),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS practice_sessions (
         user_id TEXT NOT NULL,
         problem_id TEXT NOT NULL,
@@ -1149,6 +1158,33 @@ class DatabaseService {
       activityHeatmap,
       recentSubmissions: recent.slice(0, 20),
     };
+  }
+
+  getModuleProgressMap(userId: string): Record<string, unknown> {
+    const stmt = this.db.prepare(`SELECT module, payload_json FROM user_module_progress WHERE user_id = ?`);
+    stmt.bind([userId]);
+    const out: Record<string, unknown> = {};
+    while (stmt.step()) {
+      const r = stmt.get();
+      try {
+        out[String(r[0])] = JSON.parse(String(r[1]));
+      } catch {
+        // ignore corrupt row
+      }
+    }
+    stmt.free();
+    return out;
+  }
+
+  saveModuleProgress(userId: string, moduleName: string, payload: unknown): void {
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO user_module_progress (user_id, module, payload_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, module) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
+      [userId, moduleName, JSON.stringify(payload ?? {}), now]
+    );
+    this.scheduleSave();
   }
 
   // --- Scheduled Interviews & ICS Calendar Export ---

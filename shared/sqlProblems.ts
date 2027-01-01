@@ -40,6 +40,31 @@ INSERT INTO products VALUES (1, 'Keyboard', 'Hardware', 3000), (2, 'Monitor', 'H
 INSERT INTO orders VALUES (1, 1, 1, 2), (2, 1, 2, 1), (3, 2, 3, 3), (4, 1, 3, 1), (5, 3, 1, 1);
 `;
 
+const COLLEGE_SEED = `
+CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT NOT NULL, dept TEXT NOT NULL, year INTEGER NOT NULL);
+CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT NOT NULL, credits INTEGER NOT NULL);
+CREATE TABLE enrollments (student_id INTEGER, course_id INTEGER, score INTEGER NOT NULL);
+INSERT INTO students VALUES (1, 'Riya', 'CSE', 3), (2, 'Arjun', 'CSE', 4), (3, 'Kiran', 'ECE', 3), (4, 'Maya', 'ECE', 2), (5, 'Ishaan', 'ME', 4);
+INSERT INTO courses VALUES (101, 'Algorithms', 4), (102, 'DBMS', 4), (103, 'Networks', 3);
+INSERT INTO enrollments VALUES (1, 101, 92), (1, 102, 88), (2, 101, 76), (2, 103, 84), (3, 102, 95), (4, 103, 67);
+`;
+
+const HOSPITAL_SEED = `
+CREATE TABLE doctors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, specialty TEXT NOT NULL);
+CREATE TABLE patients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER NOT NULL);
+CREATE TABLE appointments (id INTEGER PRIMARY KEY, doctor_id INTEGER, patient_id INTEGER, fee INTEGER NOT NULL, status TEXT NOT NULL);
+INSERT INTO doctors VALUES (1, 'Dr. Sen', 'Cardiology'), (2, 'Dr. Rao', 'Neurology'), (3, 'Dr. Iyer', 'Cardiology');
+INSERT INTO patients VALUES (1, 'Amit', 54), (2, 'Lata', 41), (3, 'Suresh', 67), (4, 'Diya', 29);
+INSERT INTO appointments VALUES (1, 1, 1, 1500, 'completed'), (2, 1, 3, 2000, 'completed'), (3, 2, 2, 1800, 'cancelled'), (4, 3, 4, 1200, 'completed'), (5, 2, 1, 1800, 'completed');
+`;
+
+const BANKING_SEED = `
+CREATE TABLE accounts (id INTEGER PRIMARY KEY, holder TEXT NOT NULL, branch TEXT NOT NULL, balance INTEGER NOT NULL);
+CREATE TABLE transactions (id INTEGER PRIMARY KEY, account_id INTEGER, kind TEXT NOT NULL, amount INTEGER NOT NULL);
+INSERT INTO accounts VALUES (1, 'Nikhil', 'Kolkata', 52000), (2, 'Sonia', 'Mumbai', 18000), (3, 'Farhan', 'Kolkata', 94000), (4, 'Meena', 'Delhi', 12000);
+INSERT INTO transactions VALUES (1, 1, 'deposit', 15000), (2, 1, 'withdraw', 3000), (3, 2, 'deposit', 8000), (4, 3, 'deposit', 25000), (5, 3, 'withdraw', 5000), (6, 4, 'withdraw', 2000);
+`;
+
 export const SQL_PROBLEMS: SqlProblem[] = [
   {
     id: 'high-earners',
@@ -280,5 +305,104 @@ export const SQL_PROBLEMS: SqlProblem[] = [
     starterQuery: 'SELECT m.name AS manager, COUNT(e.id) AS direct_reports\nFROM employees e\nJOIN employees m ON e.manager_id = m.id\nGROUP BY m.id, m.name;',
     solutionQuery: 'SELECT m.name AS manager, COUNT(e.id) AS direct_reports FROM employees e JOIN employees m ON e.manager_id = m.id GROUP BY m.id, m.name HAVING COUNT(e.id) >= 2 ORDER BY direct_reports DESC, manager ASC;',
     hint: 'Filter grouped counts using HAVING COUNT(e.id) >= 2.',
+  },
+  // College Management Dataset
+  {
+    id: 'college-top-students',
+    title: 'Students Scoring Above 85 (College)',
+    difficulty: 'Easy',
+    topic: 'College Dataset',
+    prompt: 'Return student name, course title, and score for all enrollments with score > 85, ordered by score DESC.',
+    schemaSummary: 'students(id, name, dept, year) | courses(id, title, credits) | enrollments(student_id, course_id, score)',
+    seedSql: COLLEGE_SEED,
+    starterQuery: 'SELECT s.name, c.title, e.score\nFROM enrollments e\nJOIN students s ON s.id = e.student_id\nJOIN courses c ON c.id = e.course_id;\n',
+    solutionQuery: 'SELECT s.name, c.title, e.score FROM enrollments e JOIN students s ON s.id = e.student_id JOIN courses c ON c.id = e.course_id WHERE e.score > 85 ORDER BY e.score DESC;',
+    hint: 'Join enrollments with students and courses and filter WHERE e.score > 85.',
+  },
+  {
+    id: 'college-unrolled-students',
+    title: 'Students With Zero Enrollments (College)',
+    difficulty: 'Medium',
+    topic: 'College Dataset',
+    prompt: 'Find the name and dept of every student who is not enrolled in any course.',
+    schemaSummary: 'students | enrollments',
+    seedSql: COLLEGE_SEED,
+    starterQuery: 'SELECT s.name, s.dept FROM students s LEFT JOIN enrollments e ON e.student_id = s.id;',
+    solutionQuery: 'SELECT s.name, s.dept FROM students s LEFT JOIN enrollments e ON e.student_id = s.id WHERE e.student_id IS NULL;',
+    hint: 'Use LEFT JOIN and filter WHERE e.student_id IS NULL.',
+  },
+  {
+    id: 'college-course-avg',
+    title: 'Average Score per Course (College)',
+    difficulty: 'Medium',
+    topic: 'College Dataset',
+    prompt: 'Return course title and rounded average score (avg_score) for every course, ordered highest to lowest.',
+    schemaSummary: 'courses | enrollments',
+    seedSql: COLLEGE_SEED,
+    starterQuery: 'SELECT c.title, ROUND(AVG(e.score), 1) AS avg_score FROM courses c JOIN enrollments e ON e.course_id = c.id GROUP BY c.id, c.title;',
+    solutionQuery: 'SELECT c.title, ROUND(AVG(e.score), 1) AS avg_score FROM courses c JOIN enrollments e ON e.course_id = c.id GROUP BY c.id, c.title ORDER BY avg_score DESC;',
+    hint: 'Group by course id and title, then ORDER BY avg_score DESC.',
+  },
+  // Hospital Management Dataset
+  {
+    id: 'hospital-completed-revenue',
+    title: 'Completed Fees by Specialty (Hospital)',
+    difficulty: 'Easy',
+    topic: 'Hospital Dataset',
+    prompt: 'Calculate total fee revenue (total_fees) from completed appointments per doctor specialty.',
+    schemaSummary: 'doctors(id, name, specialty) | appointments(id, doctor_id, patient_id, fee, status)',
+    seedSql: HOSPITAL_SEED,
+    starterQuery: "SELECT d.specialty, SUM(a.fee) AS total_fees FROM doctors d JOIN appointments a ON a.doctor_id = d.id WHERE a.status = 'completed' GROUP BY d.specialty;",
+    solutionQuery: "SELECT d.specialty, SUM(a.fee) AS total_fees FROM doctors d JOIN appointments a ON a.doctor_id = d.id WHERE a.status = 'completed' GROUP BY d.specialty ORDER BY total_fees DESC;",
+    hint: "Filter WHERE a.status = 'completed' before grouping by d.specialty.",
+  },
+  {
+    id: 'hospital-doctor-workload',
+    title: 'Completed Visits per Doctor (Hospital)',
+    difficulty: 'Medium',
+    topic: 'Hospital Dataset',
+    prompt: 'Return doctor name and completed_visits count for every doctor ordered descending (ties may appear in any order).',
+    schemaSummary: 'doctors | appointments',
+    seedSql: HOSPITAL_SEED,
+    starterQuery: "SELECT d.name, COUNT(a.id) AS completed_visits FROM doctors d LEFT JOIN appointments a ON a.doctor_id = d.id AND a.status = 'completed' GROUP BY d.id, d.name;",
+    solutionQuery: "SELECT d.name, COUNT(a.id) AS completed_visits FROM doctors d LEFT JOIN appointments a ON a.doctor_id = d.id AND a.status = 'completed' GROUP BY d.id, d.name ORDER BY completed_visits DESC;",
+    hint: "Keep status = 'completed' inside the LEFT JOIN ON condition so doctors with 0 visits stay.",
+  },
+  // Banking Simulation Dataset
+  {
+    id: 'banking-branch-balance',
+    title: 'Total Balance per Branch (Banking)',
+    difficulty: 'Easy',
+    topic: 'Banking Dataset',
+    prompt: 'Return each branch and its total balance (total_balance), ordered descending.',
+    schemaSummary: 'accounts(id, holder, branch, balance)',
+    seedSql: BANKING_SEED,
+    starterQuery: 'SELECT branch, SUM(balance) AS total_balance FROM accounts GROUP BY branch;',
+    solutionQuery: 'SELECT branch, SUM(balance) AS total_balance FROM accounts GROUP BY branch ORDER BY total_balance DESC;',
+    hint: 'Group by branch and SUM(balance).',
+  },
+  {
+    id: 'banking-net-flow',
+    title: 'Net Transaction Flow per Holder (Banking)',
+    difficulty: 'Hard',
+    topic: 'Banking Dataset',
+    prompt: 'Compute net_flow per account holder (deposits positive, withdrawals negative) using CASE WHEN.',
+    schemaSummary: 'accounts | transactions(id, account_id, kind, amount)',
+    seedSql: BANKING_SEED,
+    starterQuery: "SELECT a.holder, SUM(CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END) AS net_flow FROM accounts a JOIN transactions t ON t.account_id = a.id GROUP BY a.id, a.holder;",
+    solutionQuery: "SELECT a.holder, SUM(CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END) AS net_flow FROM accounts a JOIN transactions t ON t.account_id = a.id GROUP BY a.id, a.holder ORDER BY net_flow DESC;",
+    hint: "Use SUM(CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END).",
+  },
+  {
+    id: 'banking-high-balance-holders',
+    title: 'Holders Above Branch Average (Banking)',
+    difficulty: 'Hard',
+    topic: 'Banking Dataset',
+    prompt: 'Return holder, branch, and balance for accounts with balance strictly above their own branch average.',
+    schemaSummary: 'accounts(id, holder, branch, balance)',
+    seedSql: BANKING_SEED,
+    starterQuery: 'SELECT a.holder, a.branch, a.balance FROM accounts a WHERE a.balance > (SELECT AVG(b.balance) FROM accounts b WHERE b.branch = a.branch);',
+    solutionQuery: 'SELECT a.holder, a.branch, a.balance FROM accounts a WHERE a.balance > (SELECT AVG(b.balance) FROM accounts b WHERE b.branch = a.branch) ORDER BY a.balance DESC;',
+    hint: 'Correlate the subquery on b.branch = a.branch.',
   },
 ];
