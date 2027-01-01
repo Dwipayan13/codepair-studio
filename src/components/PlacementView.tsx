@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Clock,
   Code2,
   RotateCcw,
   XCircle,
@@ -16,22 +17,42 @@ export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
   const [topic, setTopic] = useState<McqTopic | 'All'>('All');
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [timerModeMin, setTimerModeMin] = useState<number>(0); // 0 = untimed
+  const [secondsLeft, setSecondsLeft] = useState<number>(0);
 
   const questions = useMemo(
     () => (topic === 'All' ? MCQ_BANK : MCQ_BANK.filter((q) => q.topic === topic)),
     [topic]
   );
 
+  useEffect(() => {
+    if (submitted || timerModeMin <= 0) return;
+    if (secondsLeft <= 0) {
+      setSubmitted(true);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setSecondsLeft((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [submitted, timerModeMin, secondsLeft]);
+
   const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
   const correctCount = questions.filter((q) => answers[q.id] === q.correctIndex).length;
   const scorePct =
     questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
 
-  const reset = (nextTopic?: McqTopic | 'All') => {
-    if (nextTopic) setTopic(nextTopic);
+  const reset = (nextTopic?: McqTopic | 'All', nextTimerMin?: number) => {
+    if (nextTopic !== undefined) setTopic(nextTopic);
+    const chosenTimer = nextTimerMin !== undefined ? nextTimerMin : timerModeMin;
+    if (nextTimerMin !== undefined) setTimerModeMin(nextTimerMin);
+    setSecondsLeft(chosenTimer * 60);
     setAnswers({});
     setSubmitted(false);
   };
+
+  const formatTimer = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
     <div className="home-shell">
@@ -47,16 +68,23 @@ export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
             <span className="brand-name">Placement Prep</span>
           </div>
         </div>
-        <span className="nav-pill">
-          {answeredCount}/{questions.length} Answered
-        </span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {timerModeMin > 0 && !submitted && (
+            <span className={`nav-pill ${secondsLeft < 60 ? 'warn' : ''}`}>
+              <Clock size={12} /> {formatTimer(secondsLeft)}
+            </span>
+          )}
+          <span className="nav-pill">
+            {answeredCount}/{questions.length} Answered
+          </span>
+        </div>
       </header>
 
       <main className="home-main">
         <div className="section-head">
-          <h2>CS Fundamentals &amp; Placement Quiz</h2>
+          <h2>Campus Placement &amp; CS Fundamentals Quiz ({MCQ_BANK.length} Questions)</h2>
           <p>
-            Original technical MCQs covering DSA, DBMS/SQL, OS, Computer Networks, OOP, and Java/Python — with detailed explanations.
+            Original practice material covering DSA, DBMS/SQL, OS, Computer Networks, OOP, Java/Python, and Aptitude &amp; Reasoning — with instant explanations.
           </p>
         </div>
 
@@ -73,6 +101,17 @@ export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
               </button>
             ))}
           </div>
+          <select
+            className="input sm-select"
+            value={timerModeMin}
+            aria-label="Quiz timer mode"
+            onChange={(e) => reset(undefined, Number(e.target.value))}
+            style={{ maxWidth: 160 }}
+          >
+            <option value={0}>Untimed Mode</option>
+            <option value={10}>Timed: 10 min</option>
+            <option value={20}>Timed: 20 min</option>
+          </select>
         </div>
 
         {submitted && (
