@@ -11,6 +11,75 @@ export interface AiChatTurn {
   content: string;
 }
 
+export interface ResumeProfile {
+  summary: string;
+  skills: string[];
+  languages: string[];
+  frameworks: string[];
+  projects: string[];
+  experience: string[];
+  education: string[];
+  certifications: string[];
+}
+
+export interface ResumeExtractResult {
+  configured: boolean;
+  provider: string | null;
+  model: string | null;
+  profile?: ResumeProfile;
+  message?: string;
+}
+
+function cleanStringArray(val: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .map((item) => (typeof item === 'string' ? item.trim().slice(0, maxLen) : ''))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+export function sanitizeResumeProfile(raw: unknown): ResumeProfile | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const profile: ResumeProfile = {
+    summary: typeof r.summary === 'string' ? r.summary.trim().slice(0, 600) : '',
+    skills: cleanStringArray(r.skills, 25, 60),
+    languages: cleanStringArray(r.languages, 20, 40),
+    frameworks: cleanStringArray(r.frameworks, 25, 60),
+    projects: cleanStringArray(r.projects, 10, 260),
+    experience: cleanStringArray(r.experience, 10, 260),
+    education: cleanStringArray(r.education, 6, 200),
+    certifications: cleanStringArray(r.certifications, 10, 140),
+  };
+  const hasAny =
+    Boolean(profile.summary) ||
+    profile.skills.length > 0 ||
+    profile.languages.length > 0 ||
+    profile.frameworks.length > 0 ||
+    profile.projects.length > 0 ||
+    profile.experience.length > 0 ||
+    profile.education.length > 0 ||
+    profile.certifications.length > 0;
+  return hasAny ? profile : undefined;
+}
+
+function formatResumeForPrompt(profile: ResumeProfile): string {
+  const lines: string[] = ['Candidate Resume Profile (user-reviewed):'];
+  if (profile.summary) lines.push(`- Summary: ${profile.summary}`);
+  if (profile.languages.length) lines.push(`- Languages: ${profile.languages.join(', ')}`);
+  if (profile.frameworks.length) lines.push(`- Frameworks/Tools: ${profile.frameworks.join(', ')}`);
+  if (profile.skills.length) lines.push(`- Core Skills: ${profile.skills.join(', ')}`);
+  if (profile.experience.length) {
+    lines.push(`- Experience/Internships: ${profile.experience.join(' | ')}`);
+  }
+  if (profile.projects.length) lines.push(`- Projects: ${profile.projects.join(' | ')}`);
+  if (profile.education.length) lines.push(`- Education: ${profile.education.join(' | ')}`);
+  if (profile.certifications.length) {
+    lines.push(`- Certifications: ${profile.certifications.join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
 let cachedGeminiModels: { fetchedAt: number; keyPrefix: string; models: string[] } | null = null;
 let lastWorkingGeminiModel: string | null = null;
 const GEMINI_CACHE_MS = 10 * 60 * 1000;
@@ -329,6 +398,7 @@ export async function generateAiInterviewTurn(input: {
   targetRole: string;
   history: AiChatTurn[];
   codeContext?: string;
+  resumeContext?: ResumeProfile;
   requestSummary?: boolean;
 }): Promise<AiReviewResult> {
   const status = getAiStatus();
@@ -343,6 +413,7 @@ export async function generateAiInterviewTurn(input: {
   }
 
   const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const resumeBlock = input.resumeContext ? `\n${formatResumeForPrompt(input.resumeContext)}\n` : '';
   const systemPrompt = input.requestSummary
     ? [
         `You are wrapping up a ${input.difficulty} ${input.mode} mock interview for a ${input.targetRole || 'Software Engineer'} role.`,
@@ -359,10 +430,17 @@ export async function generateAiInterviewTurn(input: {
         '- Ask ONE clear question or follow-up at a time.',
         '- Encourage the candidate to explain reasoning, trade-offs, edge cases, and Big-O complexity.',
         '- Give gentle progressive hints if stuck; do NOT immediately reveal complete solutions.',
+        input.resumeContext
+          ? '- Ground your questions in the candidate\'s ACTUAL listed projects, experience, and technologies (architecture, tech choice, scalability, limitations, debugging, and individual contribution). Never invent projects or skills not listed.'
+          : '',
         input.history.length === 0
-          ? '- Start by welcoming the candidate warmly and asking your first question.'
+          ? input.resumeContext
+            ? '- Welcome the candidate warmly, reference ONE specific project or role from their resume, and ask your first targeted question.'
+            : '- Start by welcoming the candidate warmly and asking your first question.'
           : '- Respond naturally to their latest answer before moving to the next follow-up.',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
   const transcript = input.history
     .slice(-16)
@@ -371,6 +449,7 @@ export async function generateAiInterviewTurn(input: {
 
   const combinedPrompt = [
     systemPrompt,
+    resumeBlock,
     input.codeContext
       ? `\nCandidate Code Snapshot:\n\`\`\`\n${input.codeContext.slice(0, 3000)}\n\`\`\``
       : '',
@@ -384,4 +463,85 @@ export async function generateAiInterviewTurn(input: {
     return callGeminiWithFallback(apiKey, status.model, combinedPrompt);
   }
   return callOpenAi(apiKey, status.model, combinedPrompt, 0.5);
+}
+
+/**
+ * Extracts structured resume fields using the configured AI provider.
+ * Never fabricates fields when no provider is configured.
+ */
+export async function extractResumeProfile(rawText: string): Promise<ResumeExtractResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message:
+        'Resume AI extraction is not configured on this server. Add AI_PROVIDER and AI_API_KEY environment variables.',
+    };
+  }
+
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const promptText = [
+    'Extract structured facts from the resume text below.',
+    'Return ONLY a valid JSON object (no markdown fences, no commentary) with these exact keys:',
+    '{',
+    '  "summary": "1-2 sentence candidate summary strictly from the text",',
+    '  "languages": ["programming languages"],',
+    '  "frameworks": ["frameworks, libraries, databases, cloud tools"],',
+    '  "skills": ["other technical/domain skills"],',
+    '  "projects": ["Project Name — concise tech & purpose"],',
+    '  "experience": ["Role @ Org — concise work/internship highlight"],',
+    '  "education": ["Degree — Institution (year if stated)"],',
+    '  "certifications": ["certifications listed"]',
+    '}',
+    'Rules: Use ONLY information explicitly present in the resume. Use empty string or [] if missing. Never invent facts.',
+    '',
+    'Resume Text:',
+    rawText.slice(0, 14_000),
+  ].join('\n');
+
+  const res =
+    status.provider === 'gemini'
+      ? await callGeminiWithFallback(apiKey, status.model, promptText)
+      : await callOpenAi(apiKey, status.model, promptText, 0.1);
+
+  if (!res.review) {
+    return {
+      configured: res.configured,
+      provider: res.provider,
+      model: res.model,
+      message: res.message || 'AI failed to extract resume details.',
+    };
+  }
+
+  try {
+    const cleaned = res.review
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+    const jsonStart = cleaned.indexOf('{');
+    const jsonEnd = cleaned.lastIndexOf('}');
+    const slice = jsonStart >= 0 && jsonEnd > jsonStart ? cleaned.slice(jsonStart, jsonEnd + 1) : cleaned;
+    const parsed = JSON.parse(slice) as unknown;
+    const profile = sanitizeResumeProfile(parsed) ?? {
+      summary: '',
+      skills: [],
+      languages: [],
+      frameworks: [],
+      projects: [],
+      experience: [],
+      education: [],
+      certifications: [],
+    };
+    return { configured: true, provider: res.provider, model: res.model, profile };
+  } catch {
+    return {
+      configured: true,
+      provider: res.provider,
+      model: res.model,
+      message: 'AI returned an unreadable format while parsing resume. Please try again or paste shorter text.',
+    };
+  }
 }

@@ -2638,3 +2638,82 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* Resume-based AI Interview */
+.resume-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.resume-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resume-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.resume-privacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.resume-privacy svg {
+  flex-shrink: 0;
+  color: var(--emerald);
+  margin-top: 1px;
+}
+
+.resume-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.resume-upload-zone {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg);
+}
+
+.resume-upload-zone input[type='file'] {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.resume-hint {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.resume-textarea {
+  resize: vertical;
+  line-height: 1.45;
+  font-family: var(--sans);
+}
+
+.resume-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

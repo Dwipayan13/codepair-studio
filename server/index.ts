@@ -32,12 +32,15 @@ import {
 } from './auth.js';
 import { db } from './db.js';
 import {
+  extractResumeProfile,
   generateAiCodeReview,
   generateAiInterviewTurn,
   getAiStatus,
   listAvailableAiModels,
+  sanitizeResumeProfile,
   type AiChatTurn,
 } from './ai.js';
+import { MAX_RESUME_BYTES, isSupportedResumeFile, parseResumeBuffer } from './resume.js';
 import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
 
@@ -80,7 +83,7 @@ async function start() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(cors({ origin: true, credentials: true }));
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   // Simple in-memory rate limit for code execution endpoint (20 req/min per IP)
   const execHits = new Map<string, { count: number; resetAt: number }>();
@@ -259,14 +262,73 @@ async function start() {
     res.status(result.configured ? 200 : 503).json(result);
   });
 
+  app.post('/api/ai/resume/parse', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const { fileName, base64, rawText } = req.body ?? {};
+    if (typeof rawText === 'string' && rawText.trim()) {
+      const cleaned = rawText.trim().slice(0, 16_000);
+      res.json({ text: cleaned, charCount: cleaned.length });
+      return;
+    }
+    if (typeof fileName !== 'string' || typeof base64 !== 'string' || !base64.trim()) {
+      res.status(400).json({ error: 'Provide a PDF, DOCX, TXT, or MD file or paste resume text.' });
+      return;
+    }
+    if (!isSupportedResumeFile(fileName)) {
+      res.status(400).json({ error: 'Unsupported file type. Upload a PDF, DOCX, TXT, or MD resume.' });
+      return;
+    }
+    try {
+      const payload = base64.includes(',') ? base64.split(',').pop() ?? '' : base64;
+      const buf = Buffer.from(payload, 'base64');
+      if (buf.length > MAX_RESUME_BYTES) {
+        res.status(413).json({ error: 'Resume file exceeds the 2 MB size limit.' });
+        return;
+      }
+      const text = await parseResumeBuffer(fileName, buf);
+      res.json({ text, charCount: text.length });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to parse resume file.',
+      });
+    }
+  });
+
+  app.post('/api/ai/resume/extract', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const { text } = req.body ?? {};
+    if (typeof text !== 'string' || text.trim().length < 20) {
+      res.status(400).json({ error: 'Resume text is too short to analyze (min 20 characters).' });
+      return;
+    }
+    const result = await extractResumeProfile(text.slice(0, 16_000));
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
   app.post('/api/ai/interview', async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!allowExecRequest(ip)) {
       res.status(429).json({ error: 'Rate limit exceeded.' });
       return;
     }
-    const { mode, personality, difficulty, targetRole, history, codeContext, requestSummary } =
-      req.body ?? {};
+    const {
+      mode,
+      personality,
+      difficulty,
+      targetRole,
+      history,
+      codeContext,
+      resumeContext,
+      requestSummary,
+    } = req.body ?? {};
     const safeHistory: AiChatTurn[] = Array.isArray(history)
       ? history
           .filter(
@@ -277,6 +339,7 @@ async function start() {
           )
           .slice(-20)
       : [];
+    const safeResume = sanitizeResumeProfile(resumeContext);
     const result = await generateAiInterviewTurn({
       mode: String(mode ?? 'Technical DSA').slice(0, 60),
       personality: String(personality ?? 'Professional').slice(0, 40),
@@ -284,6 +347,7 @@ async function start() {
       targetRole: String(targetRole ?? 'Software Engineer').slice(0, 60),
       history: safeHistory,
       codeContext: typeof codeContext === 'string' ? codeContext.slice(0, 4000) : undefined,
+      resumeContext: safeResume,
       requestSummary: Boolean(requestSummary),
     });
     res.status(result.configured ? 200 : 503).json(result);
