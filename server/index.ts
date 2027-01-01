@@ -1185,6 +1185,23 @@ async function start() {
       io.to(joinedRoomId).emit('chat:message', msg);
     });
 
+    socket.on('typing:code', () => {
+      if (!joinedRoomId) return;
+      const cid = activeWorkspaceId();
+      const payload = { author: displayName, candidateId: cid ?? undefined };
+      if (cid) {
+        socket.to(workspaceChannel(joinedRoomId, cid)).emit('typing:code', payload);
+        socket.to(`int:${joinedRoomId}`).emit('typing:code', payload);
+      } else {
+        socket.to(joinedRoomId).emit('typing:code', payload);
+      }
+    });
+
+    socket.on('typing:chat', () => {
+      if (!joinedRoomId) return;
+      socket.to(joinedRoomId).emit('typing:chat', { author: displayName });
+    });
+
     socket.on('evaluation:update', (evalState: EvaluationState) => {
       if (!joinedRoomId || !isInterviewer || !evalState) return;
       const cid = focusedCandidateId;

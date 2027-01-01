@@ -101,6 +101,13 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
   // UI tabs
   const [leftTab, setLeftTab] = useState<'problem' | 'whiteboard' | 'chat'>('problem');
+  const [mobilePane, setMobilePane] = useState<'left' | 'editor' | 'rubric'>('editor');
+  const [codeTyper, setCodeTyper] = useState<string | null>(null);
+  const [chatTyper, setChatTyper] = useState<string | null>(null);
+  const codeTyperTimerRef = useRef<number | null>(null);
+  const chatTyperTimerRef = useRef<number | null>(null);
+  const lastCodeTypingEmitRef = useRef<number>(0);
+  const lastChatTypingEmitRef = useRef<number>(0);
   const [showHints, setShowHints] = useState<boolean>(false);
   const [showSolution, setShowSolution] = useState<boolean>(false);
   const [editingPrompt, setEditingPrompt] = useState<boolean>(false);
@@ -327,11 +334,28 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       }
     });
 
+    socket.on('typing:code', (payload: { author: string; candidateId?: string }) => {
+      if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
+        return;
+      }
+      setCodeTyper(payload.author);
+      if (codeTyperTimerRef.current) window.clearTimeout(codeTyperTimerRef.current);
+      codeTyperTimerRef.current = window.setTimeout(() => setCodeTyper(null), 1800);
+    });
+
+    socket.on('typing:chat', (payload: { author: string }) => {
+      setChatTyper(payload.author);
+      if (chatTyperTimerRef.current) window.clearTimeout(chatTyperTimerRef.current);
+      chatTyperTimerRef.current = window.setTimeout(() => setChatTyper(null), 1800);
+    });
+
     return () => {
       socket.disconnect();
       if (codeEmitTimerRef.current) window.clearTimeout(codeEmitTimerRef.current);
       if (evalEmitTimerRef.current) window.clearTimeout(evalEmitTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (codeTyperTimerRef.current) window.clearTimeout(codeTyperTimerRef.current);
+      if (chatTyperTimerRef.current) window.clearTimeout(chatTyperTimerRef.current);
     };
   }, [flash, interviewerKey, roomId, userName]);
 
@@ -363,6 +387,11 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
   const handleCodeChange = useCallback((nextCode: string) => {
     setRoom((prev) => (prev ? { ...prev, code: nextCode } : prev));
+    const now = Date.now();
+    if (now - lastCodeTypingEmitRef.current > 900) {
+      lastCodeTypingEmitRef.current = now;
+      socketRef.current?.emit('typing:code');
+    }
     if (codeEmitTimerRef.current) window.clearTimeout(codeEmitTimerRef.current);
     codeEmitTimerRef.current = window.setTimeout(() => {
       socketRef.current?.emit('code:update', { code: nextCode });
@@ -786,8 +815,62 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         </div>
       )}
 
+      {/* Mobile / Tablet Workspace Tab Bar (hidden on desktop) */}
+      <nav className="mobile-workspace-tabs" aria-label="Workspace panels">
+        <button
+          type="button"
+          className={`mobile-ws-tab ${mobilePane === 'left' && leftTab === 'problem' ? 'active' : ''}`}
+          onClick={() => {
+            setLeftTab('problem');
+            setMobilePane('left');
+          }}
+        >
+          <BookOpen size={13} /> Problem
+        </button>
+        <button
+          type="button"
+          className={`mobile-ws-tab ${mobilePane === 'editor' ? 'active' : ''}`}
+          onClick={() => setMobilePane('editor')}
+        >
+          <Code2 size={13} /> Editor
+        </button>
+        <button
+          type="button"
+          className={`mobile-ws-tab ${mobilePane === 'left' && leftTab === 'whiteboard' ? 'active' : ''}`}
+          onClick={() => {
+            setLeftTab('whiteboard');
+            setMobilePane('left');
+          }}
+        >
+          <PenTool size={13} /> Board
+        </button>
+        <button
+          type="button"
+          className={`mobile-ws-tab ${mobilePane === 'left' && leftTab === 'chat' ? 'active' : ''}`}
+          onClick={() => {
+            setLeftTab('chat');
+            setUnreadChat(0);
+            setMobilePane('left');
+          }}
+        >
+          <MessageSquare size={13} /> Chat
+          {unreadChat > 0 && <span className="tab-count unread">{unreadChat}</span>}
+        </button>
+        {(isInterviewer || isDemoShowcase) && evaluation && (
+          <button
+            type="button"
+            className={`mobile-ws-tab ${mobilePane === 'rubric' ? 'active' : ''}`}
+            onClick={() => setMobilePane('rubric')}
+          >
+            <CheckCircle2 size={13} /> Rubric
+          </button>
+        )}
+      </nav>
+
       {/* Main Split IDE Workspace */}
-      <main className={`room-grid ${(isInterviewer || isDemoShowcase) && evaluation ? 'with-rubric' : ''}`}>
+      <main
+        className={`room-grid ${(isInterviewer || isDemoShowcase) && evaluation ? 'with-rubric' : ''} mobile-active-${mobilePane}`}
+      >
         {/* Left Pane: Problem / Whiteboard / Chat */}
         <section className="pane left-pane">
           <div className="pane-tabs">
@@ -971,13 +1054,21 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 )}
                 <div ref={chatEndRef} />
               </div>
+              {chatTyper && <div className="typing-hint">{chatTyper} is typing...</div>}
               <form onSubmit={handleSendChat} className="chat-form">
                 <input
                   type="text"
                   className="input"
                   placeholder="Send message to room..."
                   value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
+                  onChange={(e) => {
+                    setChatInput(e.target.value);
+                    const now = Date.now();
+                    if (now - lastChatTypingEmitRef.current > 900) {
+                      lastChatTypingEmitRef.current = now;
+                      socketRef.current?.emit('typing:chat');
+                    }
+                  }}
                 />
                 <button type="submit" className="btn primary sm" title="Send message">
                   <Send size={13} />
@@ -1059,6 +1150,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               >
                 <Download size={13} />
               </button>
+              {codeTyper && <span className="typing-pill">{codeTyper} typing...</span>}
               <button
                 type="button"
                 className="icon-pill"

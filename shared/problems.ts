@@ -1,3 +1,4 @@
+import { ADVANCED_PROBLEMS } from './advancedProblems.js';
 import { EXTRA_PROBLEMS } from './extraProblems.js';
 import { MORE_PROBLEMS } from './moreProblems.js';
 import type { Problem } from './types';
@@ -675,7 +676,12 @@ def merge_k_arrays(lists: list[list[int]]) -> list[int]:
   },
 ];
 
-export const PROBLEM_BANK: Problem[] = [...CORE_PROBLEMS, ...EXTRA_PROBLEMS, ...MORE_PROBLEMS];
+export const PROBLEM_BANK: Problem[] = [
+  ...CORE_PROBLEMS,
+  ...EXTRA_PROBLEMS,
+  ...MORE_PROBLEMS,
+  ...ADVANCED_PROBLEMS,
+];
 
 export function findProblem(id: string): Problem {
   return PROBLEM_BANK.find((p) => p.id === id) ?? PROBLEM_BANK[0];
