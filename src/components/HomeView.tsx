@@ -46,6 +46,7 @@ interface HomeViewProps {
   onOpenAssessments?: () => void;
   onOpenAssessmentCode?: (code: string) => void;
   onOpenCreateHub?: () => void;
+  onOpenRoadmap?: () => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -88,6 +89,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAssessments,
   onOpenAssessmentCode,
   onOpenCreateHub,
+  onOpenRoadmap,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -727,6 +729,62 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </form>
           )}
         </section>
+
+        {/* Candidate Quick Hub: Assessments & Learning Progress (mirrors Interviewer dual bar without changing navbar!) */}
+        {isCandidateMode && (
+          <section className="home-section interviewer-dual-bar">
+            <div className="dual-hub-card">
+              <div className="create-head">
+                <h3>Assessments &amp; Live Interviews</h3>
+                <span className="activity-pill">Direct Join</span>
+              </div>
+              <p className="solo-launch-desc">
+                View your active and completed timed assessments, join an exam lobby, or check upcoming scheduled interviews.
+              </p>
+              <div className="dual-hub-actions">
+                <button type="button" className="btn sm primary" onClick={() => onOpenAssessments?.()}>
+                  My Assessments
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Room code"]')?.focus()}
+                >
+                  Join Assessment
+                </button>
+                <button type="button" className="btn sm" onClick={() => onOpenClassroom?.()}>
+                  Classroom Exams
+                </button>
+                <button type="button" className="btn sm" onClick={onOpenSchedule}>
+                  Upcoming Interviews
+                </button>
+              </div>
+            </div>
+            <div className="dual-hub-card">
+              <div className="create-head">
+                <h3>Learning Progress &amp; Roadmaps</h3>
+                <span className="chip-green">11 Tracks</span>
+              </div>
+              <p className="solo-launch-desc">
+                Follow structured placement roadmaps, review your activity heatmap &amp; weak topics, and practice independently.
+              </p>
+              <div className="dual-hub-actions">
+                <button type="button" className="btn sm primary" onClick={() => onOpenRoadmap?.()}>
+                  Progress Roadmap
+                </button>
+                <button type="button" className="btn sm" onClick={onOpenDashboard}>
+                  Learning Progress
+                </button>
+                <button type="button" className="btn sm" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
+                  Personal Practice
+                </button>
+                <button type="button" className="btn sm" onClick={onOpenAiInterview}>
+                  AI Interview
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Two-Section Interviewer Quick Access: (A) My Personal Practice | (B) Interview Management */}
         {!isCandidateMode && (

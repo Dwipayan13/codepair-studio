@@ -16,6 +16,7 @@ import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
 import { PlacementView } from './components/PlacementView';
+import { RoadmapView } from './components/RoadmapView';
 import { ScheduleView } from './components/ScheduleView';
 import { SoloPracticeView } from './components/SoloPracticeView';
 import { SqlLabView } from './components/SqlLabView';
@@ -26,6 +27,7 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 type AppRoute =
   | { page: 'home' }
   | { page: 'dashboard' }
+  | { page: 'roadmap' }
   | { page: 'visualizer' }
   | { page: 'practice' }
   | { page: 'solo-practice'; problemId: string }
@@ -44,6 +46,7 @@ type AppRoute =
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
+  if (hash.startsWith('#/roadmap')) return { page: 'roadmap' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
   if (hash.startsWith('#/create')) return { page: 'create-hub' };
   const ah = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)\/host/);
@@ -560,6 +563,13 @@ export default function App() {
           onBack={navigateHome}
           onOpenAuth={openAuth}
           onPracticeProblem={(pId) => navigateSoloPractice(pId)}
+          onOpenRoadmap={() => {
+            window.location.hash = '#/roadmap';
+            setRoute({ page: 'roadmap' });
+          }}
+          onOpenAssessments={navigateAssessmentHub}
+          onOpenAssessmentCode={navigateAssessmentCand}
+          onOpenSchedule={navigateSchedule}
         />
         <AuthModal
           open={authOpen}
@@ -569,6 +579,22 @@ export default function App() {
           onAuthChange={handleAuthChange}
         />
       </>
+    );
+  }
+
+  if (route.page === 'roadmap') {
+    return (
+      <RoadmapView
+        user={user}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onOpenProblem={navigateSoloPractice}
+        onOpenSql={navigateSql}
+        onOpenQuiz={navigatePractice}
+        onOpenVisualizer={navigateVisualizer}
+        onOpenAiInterview={navigateAiInterview}
+      />
     );
   }
 
@@ -773,6 +799,10 @@ export default function App() {
         onOpenCreateHub={() => {
           window.location.hash = '#/create';
           setRoute({ page: 'create-hub' });
+        }}
+        onOpenRoadmap={() => {
+          window.location.hash = '#/roadmap';
+          setRoute({ page: 'roadmap' });
         }}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}

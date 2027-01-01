@@ -918,19 +918,43 @@ class DatabaseService {
     const recent: PracticeSubmission[] = [];
     const solvedIds = new Set<string>();
     const activeDays = new Set<string>();
+    const dayCounts = new Map<string, { count: number; accepted: number }>();
+    const weeklySolvedIds = new Set<string>();
+    const todaySolvedIds = new Set<string>();
+    const failMap = new Map<string, { failCount: number; lastAttemptAt: string }>();
     let acceptedCount = 0;
+    let acceptedDurationSum = 0;
+    const nowDate = new Date();
+    const todayKey = nowDate.toISOString().slice(0, 10);
+    const weekAgoMs = nowDate.getTime() - 7 * 86400_000;
 
     while (stmt.step()) {
       const row = stmt.get();
       const pid = String(row[1]);
       const p = findProblem(pid);
       const accepted = Number(row[5]) === 1;
+      const durationMs = Number(row[6]);
       const createdAt = String(row[7]);
+      const dayKey = createdAt.slice(0, 10);
+      const ts = Date.parse(createdAt);
+
+      const dc = dayCounts.get(dayKey) ?? { count: 0, accepted: 0 };
+      dc.count++;
       if (accepted) {
+        dc.accepted++;
         solvedIds.add(pid);
         acceptedCount++;
+        acceptedDurationSum += Number.isFinite(durationMs) ? durationMs : 0;
+        if (dayKey === todayKey) todaySolvedIds.add(pid);
+        if (Number.isFinite(ts) && ts >= weekAgoMs) weeklySolvedIds.add(pid);
+      } else {
+        const fm = failMap.get(pid) ?? { failCount: 0, lastAttemptAt: createdAt };
+        fm.failCount++;
+        if (createdAt > fm.lastAttemptAt) fm.lastAttemptAt = createdAt;
+        failMap.set(pid, fm);
       }
-      activeDays.add(createdAt.slice(0, 10));
+      dayCounts.set(dayKey, dc);
+      activeDays.add(dayKey);
       recent.push({
         id: String(row[0]),
         problemId: pid,
@@ -941,7 +965,7 @@ class DatabaseService {
         passedCount: Number(row[3]),
         totalCount: Number(row[4]),
         accepted,
-        durationMs: Number(row[6]),
+        durationMs,
         createdAt,
       });
     }
@@ -949,9 +973,8 @@ class DatabaseService {
 
     // Compute consecutive-day streak ending today or yesterday
     let streakDays = 0;
-    const today = new Date();
     const keyOf = (d: Date) => d.toISOString().slice(0, 10);
-    const cursor = new Date(today);
+    const cursor = new Date(nowDate);
     if (!activeDays.has(keyOf(cursor))) {
       cursor.setUTCDate(cursor.getUTCDate() - 1);
     }
@@ -960,22 +983,90 @@ class DatabaseService {
       cursor.setUTCDate(cursor.getUTCDate() - 1);
     }
 
+    // Compute longest streak across all recorded days
+    let longestStreakDays = 0;
+    const sortedDays = Array.from(activeDays).sort();
+    let run = 0;
+    let prevMs = 0;
+    for (const day of sortedDays) {
+      const ms = Date.parse(`${day}T00:00:00Z`);
+      if (prevMs && ms - prevMs === 86400_000) {
+        run++;
+      } else {
+        run = 1;
+      }
+      if (run > longestStreakDays) longestStreakDays = run;
+      prevMs = ms;
+    }
+
+    // 12-week (84-day) daily activity heatmap
+    const activityHeatmap: Array<{ date: string; count: number; accepted: number }> = [];
+    for (let i = 83; i >= 0; i--) {
+      const d = new Date(nowDate);
+      d.setUTCDate(d.getUTCDate() - i);
+      const dk = keyOf(d);
+      const entry = dayCounts.get(dk) ?? { count: 0, accepted: 0 };
+      activityHeatmap.push({ date: dk, count: entry.count, accepted: entry.accepted });
+    }
+
     const difficulty: Record<Difficulty, { solved: number; total: number }> = {
       Easy: { solved: 0, total: 0 },
       Medium: { solved: 0, total: 0 },
       Hard: { solved: 0, total: 0 },
     };
-    const topicMap = new Map<string, { solved: number; total: number }>();
+    const topicMap = new Map<string, { solved: number; total: number; firstUnsolved: string | null }>();
 
     for (const p of PROBLEM_BANK) {
       difficulty[p.difficulty].total++;
-      if (solvedIds.has(p.id)) difficulty[p.difficulty].solved++;
+      const isSolved = solvedIds.has(p.id);
+      if (isSolved) difficulty[p.difficulty].solved++;
       const topTopic = p.category.split('&')[0].split('/')[0].trim();
-      const cur = topicMap.get(topTopic) ?? { solved: 0, total: 0 };
+      const cur = topicMap.get(topTopic) ?? { solved: 0, total: 0, firstUnsolved: null };
       cur.total++;
-      if (solvedIds.has(p.id)) cur.solved++;
+      if (isSolved) {
+        cur.solved++;
+      } else if (!cur.firstUnsolved) {
+        cur.firstUnsolved = p.id;
+      }
       topicMap.set(topTopic, cur);
     }
+
+    const topics = Array.from(topicMap.entries())
+      .map(([topic, v]) => ({ topic, solved: v.solved, total: v.total }))
+      .sort((a, b) => b.total - a.total);
+
+    const weakTopics = Array.from(topicMap.entries())
+      .filter(([, v]) => v.solved < v.total)
+      .map(([topic, v]) => ({
+        topic,
+        solved: v.solved,
+        total: v.total,
+        recommendedProblemId: v.firstUnsolved,
+        pct: v.total > 0 ? v.solved / v.total : 0,
+      }))
+      .sort((a, b) => a.pct - b.pct || b.total - a.total)
+      .slice(0, 5)
+      .map(({ topic, solved, total, recommendedProblemId }) => ({
+        topic,
+        solved,
+        total,
+        recommendedProblemId,
+      }));
+
+    const frequentMistakes = Array.from(failMap.entries())
+      .filter(([pid]) => !solvedIds.has(pid))
+      .map(([pid, info]) => {
+        const p = findProblem(pid);
+        return {
+          problemId: pid,
+          problemTitle: p.title,
+          difficulty: p.difficulty,
+          failCount: info.failCount,
+          lastAttemptAt: info.lastAttemptAt,
+        };
+      })
+      .sort((a, b) => b.failCount - a.failCount || (a.lastAttemptAt < b.lastAttemptAt ? 1 : -1))
+      .slice(0, 6);
 
     return {
       totalSolved: solvedIds.size,
@@ -983,11 +1074,17 @@ class DatabaseService {
       totalAttempts: recent.length,
       accuracyPct: recent.length > 0 ? Math.round((acceptedCount / recent.length) * 100) : 0,
       streakDays,
+      longestStreakDays,
+      weeklySolved: weeklySolvedIds.size,
+      todaySolved: todaySolvedIds.size,
+      avgDurationMs: acceptedCount > 0 ? Math.round((acceptedDurationSum / acceptedCount) * 10) / 10 : 0,
+      solvedIds: Array.from(solvedIds),
       bookmarkedIds: this.getBookmarkedIds(userId),
       difficulty,
-      topics: Array.from(topicMap.entries())
-        .map(([topic, v]) => ({ topic, ...v }))
-        .sort((a, b) => b.total - a.total),
+      topics,
+      weakTopics,
+      frequentMistakes,
+      activityHeatmap,
       recentSubmissions: recent.slice(0, 20),
     };
   }

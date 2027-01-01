@@ -63,9 +63,28 @@ export interface DashboardStats {
   totalAttempts: number;
   accuracyPct: number;
   streakDays: number;
+  longestStreakDays: number;
+  weeklySolved: number;
+  todaySolved: number;
+  avgDurationMs: number;
+  solvedIds: string[];
   bookmarkedIds: string[];
   difficulty: Record<Difficulty, { solved: number; total: number }>;
   topics: Array<{ topic: string; solved: number; total: number }>;
+  weakTopics: Array<{
+    topic: string;
+    solved: number;
+    total: number;
+    recommendedProblemId: string | null;
+  }>;
+  frequentMistakes: Array<{
+    problemId: string;
+    problemTitle: string;
+    difficulty: Difficulty;
+    failCount: number;
+    lastAttemptAt: string;
+  }>;
+  activityHeatmap: Array<{ date: string; count: number; accepted: number }>;
   recentSubmissions: PracticeSubmission[];
 }
 
