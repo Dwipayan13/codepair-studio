@@ -107,7 +107,7 @@ const customTheme = EditorView.theme({
     color: '#93c5fd',
   },
   '.cm-cursor': {
-    borderLeftColor: '#38bdf8',
+    borderLeftColor: '#818cf8',
     borderLeftWidth: '2px',
   },
 });

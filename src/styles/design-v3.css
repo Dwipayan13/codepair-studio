@@ -682,3 +682,266 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+ * Redesign 3.0 Global Button, Pill, Tab & Legacy Sky-Blue Unification Layer
+ * Overrides ALL legacy #38bdf8 / #0284c7 / #0ea5e9 / #7dd3fc hardcodes across
+ * styles.css, classroom.css, assessment.css, and visualizer.css so EVERY
+ * button, pill, active tab, badge, and hover state matches Indigo + Cyan 3.0!
+ * ========================================================================== */
+
+/* Primary & Secondary Buttons (Dark + Light) */
+.btn,
+[data-theme='light'] .btn {
+  border-radius: 10px;
+  font-family: var(--sans);
+  font-weight: 600;
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.btn:hover:not(:disabled),
+[data-theme='light'] .btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.btn.primary,
+[data-theme='light'] .btn.primary {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: #ffffff;
+  background-image: none;
+  box-shadow: none;
+}
+
+.btn.primary:hover:not(:disabled),
+[data-theme='light'] .btn.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  background-image: none;
+  color: #ffffff;
+}
+
+[data-theme='light'] .btn.primary:hover:not(:disabled) {
+  background: #3730a3;
+  border-color: #3730a3;
+}
+
+/* Gradient hero headline — crisp Indigo → Cyan */
+.grad-text {
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Legacy Navigation Pills & Workspace Switcher */
+.nav-highlight,
+.ws-switch-btn.active,
+.icon-pill.active {
+  background: rgba(129, 140, 248, 0.16) !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
+  color: var(--accent) !important;
+}
+
+[data-theme='light'] .nav-highlight,
+[data-theme='light'] .ws-switch-btn.active,
+[data-theme='light'] .icon-pill.active {
+  background: rgba(79, 70, 229, 0.12) !important;
+  border-color: rgba(79, 70, 229, 0.42) !important;
+  color: var(--accent) !important;
+}
+
+/* Badges, Pills & Info Chips */
+.hero-badge,
+.activity-pill,
+.lang-pill,
+.nav-pill,
+.sample-badge,
+.room-code,
+.cand-score,
+.role-badge.host,
+.rubric-title,
+.toast-pill,
+.tab-count:not(.unread) {
+  color: var(--accent);
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.34);
+}
+
+[data-theme='light'] .hero-badge,
+[data-theme='light'] .activity-pill,
+[data-theme='light'] .lang-pill,
+[data-theme='light'] .nav-pill,
+[data-theme='light'] .sample-badge,
+[data-theme='light'] .room-code,
+[data-theme='light'] .cand-score,
+[data-theme='light'] .role-badge.host,
+[data-theme='light'] .rubric-title,
+[data-theme='light'] .toast-pill,
+[data-theme='light'] .tab-count:not(.unread) {
+  color: #3730a3;
+  background: rgba(79, 70, 229, 0.1);
+  border-color: rgba(79, 70, 229, 0.28);
+}
+
+/* Filter Chips, Tabs, Quiz Options, SQL Sidebar Active States */
+.filter-chip {
+  border-radius: 999px;
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.filter-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.filter-chip.active,
+.cand-pill.active,
+.pane-tab.active,
+.sql-prob-btn.active,
+.mcq-opt.selected,
+.cls-q-item.current {
+  background: rgba(129, 140, 248, 0.16) !important;
+  border-color: var(--accent) !important;
+  color: var(--text) !important;
+}
+
+[data-theme='light'] .filter-chip.active,
+[data-theme='light'] .cand-pill.active,
+[data-theme='light'] .pane-tab.active,
+[data-theme='light'] .sql-prob-btn.active,
+[data-theme='light'] .mcq-opt.selected,
+[data-theme='light'] .cls-q-item.current {
+  background: rgba(79, 70, 229, 0.12) !important;
+  border-color: var(--accent) !important;
+  color: #312e81 !important;
+}
+
+/* Problem Card Action Pills */
+.card-practice-pill {
+  background: rgba(129, 140, 248, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  color: var(--accent);
+  border-radius: 8px;
+}
+
+.card-practice-pill:hover {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: #fff;
+}
+
+/* Progress Bars, Heatmaps & Active Guide Strips */
+.bar-fill {
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent-2));
+}
+
+.heatmap-cell.lvl-1 { background: rgba(129, 140, 248, 0.28); }
+.heatmap-cell.lvl-2 { background: rgba(129, 140, 248, 0.56); }
+.heatmap-cell.lvl-3 { background: rgba(129, 140, 248, 0.85); }
+
+[data-theme='light'] .heatmap-cell.lvl-1 { background: rgba(79, 70, 229, 0.22); }
+[data-theme='light'] .heatmap-cell.lvl-2 { background: rgba(79, 70, 229, 0.5); }
+[data-theme='light'] .heatmap-cell.lvl-3 { background: rgba(79, 70, 229, 0.82); }
+
+.guide-strip,
+[data-theme='light'] .guide-strip {
+  background: rgba(129, 140, 248, 0.1);
+  border-bottom-color: rgba(129, 140, 248, 0.28);
+  color: var(--text);
+}
+
+.guide-close,
+[data-theme='light'] .guide-close {
+  border-color: var(--border);
+  color: var(--accent);
+  background: var(--surface);
+}
+
+/* Classroom & Assessment Active Cards */
+.cls-q-item.current {
+  border-left: 4px solid var(--accent);
+}
+
+.asm-live-badge {
+  color: var(--accent);
+}
+
+/* Clean Topbar Consistency Across Sub-Pages (Quiz, SQL Lab, AI Interview, Dashboard, Schedule) */
+.home-nav,
+.cls-topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  min-height: 58px;
+}
+
+.dual-hub-card,
+.create-card,
+.join-card,
+.history-card,
+.problem-card,
+.mcq-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.problem-card:hover {
+  border-color: var(--accent);
+}
+
+/* Inputs & Selects consistent focus border */
+.input,
+select.input,
+textarea.input {
+  border-radius: 10px;
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.input:focus,
+select.input:focus,
+textarea.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.18);
+}
+
+/* Responsive Visualizer Topbar — smooth horizontal scroll on narrow screens */
+.vz2-topbar .vz2-mode-pills {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.vz2-topbar .vz2-mode-pills button {
+  white-space: nowrap;
+}
+
+/* Better readability for secondary buttons inside headers on mobile */
+@media (max-width: 640px) {
+  .home-nav,
+  .cls-topbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .btn.lg {
+    min-height: 44px;
+  }
+  .dual-hub-actions .btn,
+  .hero-cta-row .btn {
+    min-height: 40px;
+  }
+}

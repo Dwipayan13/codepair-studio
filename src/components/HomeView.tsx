@@ -575,7 +575,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="btn sm"
                   onClick={() => document.querySelector<HTMLInputElement>('input[aria-label="Room code"]')?.focus()}
                 >
-                  Join Assessment
+                  Join with Code
                 </button>
                 <button type="button" className="btn sm" onClick={() => onOpenClassroom?.()}>
                   Classroom Exams
@@ -595,13 +595,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </p>
               <div className="dual-hub-actions">
                 <button type="button" className="btn sm primary" onClick={() => onOpenRoadmap?.()}>
-                  Progress Roadmap
+                  Learning Roadmaps
                 </button>
                 <button type="button" className="btn sm" onClick={onOpenDashboard}>
-                  Learning Progress
+                  Dashboard
                 </button>
                 <button type="button" className="btn sm" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
-                  Personal Practice
+                  Practice
                 </button>
                 <button type="button" className="btn sm" onClick={onOpenAiInterview}>
                   AI Interview
@@ -624,7 +624,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </p>
               <div className="dual-hub-actions">
                 <button type="button" className="btn sm primary" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
-                  {lastSoloProblem ? `Continue: ${lastSoloProblem.title}` : 'Start Solo Practice'}
+                  {lastSoloProblem ? `Resume: ${lastSoloProblem.title}` : 'Practice'}
                 </button>
                 <button type="button" className="btn sm" onClick={onOpenAiInterview}>AI Mock Interview</button>
                 <button type="button" className="btn sm" onClick={onOpenSql}>SQL Lab</button>

@@ -384,7 +384,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
           return;
         }
-        const color = payload.role === 'interviewer' ? '#38bdf8' : '#a78bfa';
+        const color = payload.role === 'interviewer' ? '#818cf8' : '#22d3ee';
         setRemoteCursors((prev) => {
           const rest = prev.filter((c) => c.socketId !== payload.socketId);
           return [
