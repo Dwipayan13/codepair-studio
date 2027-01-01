@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LogOut, User, X } from 'lucide-react';
+import { Eye, EyeOff, LogOut, User, X } from 'lucide-react';
 import type { AuthRole, UserProfile } from '../../shared/types';
 
 interface AuthModalProps {
@@ -20,6 +20,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState(user?.name ?? '');
   const [role, setRole] = useState<AuthRole>(user?.role ?? 'candidate');
   const [rememberMe, setRememberMe] = useState(true);
@@ -246,15 +247,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <label className="field">
               <span>Password</span>
-              <input
-                type="password"
-                className="input"
-                placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                minLength={mode === 'register' ? 8 : 1}
-                required
-              />
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  className="input"
+                  style={{ flex: 1 }}
+                  placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={mode === 'register' ? 8 : 1}
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  style={{ height: 38, padding: '0 10px', flexShrink: 0 }}
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  <span style={{ fontSize: 12 }}>{showPassword ? 'Hide' : 'Show'}</span>
+                </button>
+              </div>
             </label>
 
             {mode === 'login' && (
