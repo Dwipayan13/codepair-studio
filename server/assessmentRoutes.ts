@@ -654,15 +654,20 @@ export function registerAssessmentModule(
       }
     );
 
-    // Candidate marks Ready / Fullscreen state in lobby
+    // Candidate marks Ready / Unready / Fullscreen state in lobby
     socket.on('asmt:cand_ready', (payload: { ready: boolean; fullscreen?: boolean }) => {
       if (!joinedId || role !== 'candidate' || !partId) return;
+      const a = getAssessmentByCode(joinedId);
       const p = getParticipantById(joinedId, partId);
-      if (!p) return;
+      if (!a || !p) return;
       p.ready = Boolean(payload.ready);
       if (payload.fullscreen !== undefined) p.fullscreen = Boolean(payload.fullscreen);
       saveParticipant(p);
-      emitLobbyAndHost(joinedId);
+      io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+        assessment: toPublicAssessment(a, a.status !== 'lobby'),
+        participant: toParticipantPublic(a, p, getOnlineIds(a.id), a.status !== 'lobby'),
+      });
+      emitLobbyAndHost(a.id);
     });
 
     // Host updates questions / timers / marks while in lobby

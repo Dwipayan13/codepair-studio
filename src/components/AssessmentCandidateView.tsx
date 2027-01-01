@@ -414,6 +414,7 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   // Waiting Lobby (ZERO questions leaked before Start Round!)
   if (asmt.status === 'lobby') {
     const readyCount = lobby.filter((x) => x.ready).length;
+    const isMeReady = lobby.find((x) => x.id === participant.id)?.ready ?? participant.ready;
     return (
       <div className="cls-shell">
         <header className="cls-topbar">
@@ -451,16 +452,21 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               <h3 style={{ margin: 0 }}>Host: {asmt.instructorName}</h3>
               <div className="cls-kpi-strip">
                 <div className="cls-kpi"><strong>{asmt.questionCount}</strong><span>Questions</span></div>
-                <div className="cls-kpi"><strong>{asmt.totalMaxDurationMin}m</strong><span>Max Time</span></div>
-                <div className="cls-kpi"><strong>{asmt.totalMarks}</strong><span>Total Marks</span></div>
+                <div className="cls-kpi"><strong>{asmt.totalMaxDurationMin} min</strong><span>Max Time</span></div>
+                <div className="cls-kpi"><strong>{asmt.totalMarks} marks</strong><span>Total Marks</span></div>
               </div>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>{asmt.instructions}</p>
               <button
                 type="button"
-                className={`btn lg ${participant.ready ? '' : 'primary'}`}
-                onClick={() => sockRef.current?.emit('asmt:cand_ready', { ready: !participant.ready })}
+                className={`btn lg ${isMeReady ? '' : 'primary'}`}
+                onClick={() => {
+                  const next = !isMeReady;
+                  setParticipant((prev) => (prev ? { ...prev, ready: next } : prev));
+                  setLobby((prev) => prev.map((e) => (e.id === participant.id ? { ...e, ready: next } : e)));
+                  sockRef.current?.emit('asmt:cand_ready', { ready: next });
+                }}
               >
-                {participant.ready ? '✓ You are Ready (Click to Undo)' : 'Mark Myself Ready'}
+                {isMeReady ? '✓ You are Ready — Click to Unready' : 'Mark Myself Ready'}
               </button>
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Waiting for the interviewer to start the assessment. Questions stay hidden until Start Round.
