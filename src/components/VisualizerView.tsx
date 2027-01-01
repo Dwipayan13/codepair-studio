@@ -504,8 +504,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         </div>
         <div className="vz2-top-right">
           <div className="vz2-mode-pills" role="group" aria-label="Visualizer section">
-            <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => { setViewMode('core'); }}>Core (14)</button>
-            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (8)</button>
+            <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => { setViewMode('core'); }}>Core (30)</button>
+            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (12)</button>
             <button type="button" className={viewMode === 'code' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('code'); }}>My Code</button>
           </div>
           {viewMode === 'core' && (
@@ -699,7 +699,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
             {!inputError && inputWarning && (
               <div className="vz2-mycode-alert warn" role="status">
                 <span>{inputWarning}</span>
-                {(algo === 'binary' || algo === 'twopointer') && (
+                {meta.needsSortedNote || algo === 'twopointer' ? (
                   <button
                     type="button"
                     className="btn sm"
@@ -708,7 +708,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                   >
                     Sort Array
                   </button>
-                )}
+                ) : null}
               </div>
             )}
 

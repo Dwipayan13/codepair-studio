@@ -179,17 +179,36 @@ export function validateArrayForAlgo(
     }
   }
 
-  if ((algo === 'linear' || algo === 'binary' || algo === 'twopointer') && opts.target !== undefined) {
+  const SORTED_SEARCH_ALGOS: AlgoKey[] = [
+    'binary',
+    'jump',
+    'interpolation',
+    'exponential',
+    'ternary',
+    'fibonacci',
+    'firstlast',
+    'bounds',
+  ];
+
+  if ((SORTED_SEARCH_ALGOS.includes(algo) || algo === 'linear' || algo === 'rotated' || algo === 'twopointer') && opts.target !== undefined) {
     if (!Number.isFinite(opts.target)) {
       return { ok: false, error: 'Target must be a valid finite number.' };
     }
   }
 
-  if (algo === 'binary' && !isSortedAsc(values)) {
+  if (SORTED_SEARCH_ALGOS.includes(algo) && !isSortedAsc(values)) {
     return {
       ok: true,
       warning:
-        'Binary Search requires a sorted ascending array to guarantee correct results. Click "Sort Array" to fix it, or inspect how unsorted data breaks the search.',
+        'This search algorithm requires a sorted ascending array to guarantee correct results. Click "Sort Array" to fix it, or inspect how unsorted data breaks the search.',
+    };
+  }
+
+  if ((algo === 'counting' || algo === 'radix') && values.some((v) => !Number.isInteger(v))) {
+    return {
+      ok: true,
+      warning:
+        'Classic Counting / Radix Sort operates on integers. Decimal inputs will be displayed sorted without bucket/digit animation.',
     };
   }
 

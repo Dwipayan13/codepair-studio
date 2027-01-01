@@ -1,4 +1,5 @@
 import type { AlgoKey, AlgoMeta, GraphPreset } from './types';
+import { PHASE2_CATALOG } from './phase2Catalog';
 
 export const GRAPH_PRESETS: GraphPreset[] = [
   {
@@ -64,6 +65,7 @@ export const GRAPH_PRESETS: GraphPreset[] = [
 ];
 
 export const ALGO_CATALOG: Record<AlgoKey, AlgoMeta> = {
+  ...PHASE2_CATALOG,
   bubble: {
     key: 'bubble',
     name: 'Bubble Sort',

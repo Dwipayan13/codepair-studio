@@ -1,4 +1,22 @@
 import type { AlgoKey, ArrayItem, GraphPreset, MarkerKind, VariableChange, VizStep } from './types';
+import {
+  buildBucket,
+  buildComb,
+  buildCounting,
+  buildCycle,
+  buildExponentialSearch,
+  buildFibonacciSearch,
+  buildFirstLastOccurrence,
+  buildGnome,
+  buildInterpolationSearch,
+  buildJumpSearch,
+  buildLowerUpperBound,
+  buildRadix,
+  buildRotatedSearch,
+  buildShell,
+  buildTernarySearch,
+  buildTimSort,
+} from './phase2Engine';
 
 function makeItems(nums: number[]): ArrayItem[] {
   return nums.map((value, id) => ({ id, value }));
@@ -790,8 +808,24 @@ export function buildTrace(
   if (algo === 'merge') return buildMerge(safeNums);
   if (algo === 'quick') return buildQuick(safeNums);
   if (algo === 'heap') return buildHeap(safeNums);
+  if (algo === 'counting') return buildCounting(safeNums);
+  if (algo === 'radix') return buildRadix(safeNums);
+  if (algo === 'bucket') return buildBucket(safeNums);
+  if (algo === 'shell') return buildShell(safeNums);
+  if (algo === 'comb') return buildComb(safeNums);
+  if (algo === 'gnome') return buildGnome(safeNums);
+  if (algo === 'cycle') return buildCycle(safeNums);
+  if (algo === 'timsort') return buildTimSort(safeNums);
   if (algo === 'linear') return buildLinear(safeNums, options.target ?? safeNums[0]);
   if (algo === 'binary') return buildBinary(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'jump') return buildJumpSearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'interpolation') return buildInterpolationSearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'exponential') return buildExponentialSearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'ternary') return buildTernarySearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'fibonacci') return buildFibonacciSearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'rotated') return buildRotatedSearch(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'firstlast') return buildFirstLastOccurrence(safeNums, options.target ?? safeNums[0]);
+  if (algo === 'bounds') return buildLowerUpperBound(safeNums, options.target ?? safeNums[0]);
   if (algo === 'kadane') return buildKadane(safeNums);
   if (algo === 'sliding') return buildSliding(safeNums, options.windowK ?? 3);
   if (algo === 'twopointer') return buildTwoPointer(safeNums, options.target ?? 0);

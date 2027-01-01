@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { VisualizerPhase2Labs, type Phase2LabKey } from './VisualizerPhase2Labs';
 
-type LabKey = 'stack' | 'queue' | 'linked-list' | 'bst' | 'dp-coin' | 'dp-lcs' | 'recursion-fib' | 'dijkstra';
+type LabKey = 'stack' | 'queue' | 'linked-list' | 'bst' | 'dp-coin' | 'dp-lcs' | 'recursion-fib' | 'dijkstra' | Phase2LabKey;
 
 interface BstNode {
   val: number;
@@ -194,6 +195,10 @@ export const VisualizerStructures: React.FC = () => {
     { id: 'queue', label: 'Queue (FIFO)', group: 'DS' },
     { id: 'linked-list', label: 'Linked List', group: 'DS' },
     { id: 'bst', label: 'BST Tree', group: 'Tree' },
+    { id: 'avl-tree', label: 'AVL Tree (Rotations)', group: 'Tree' },
+    { id: 'trie', label: 'Trie (Prefix Tree)', group: 'Tree' },
+    { id: 'hash-table', label: 'Hash Table (4 Modes)', group: 'Hash' },
+    { id: 'lru-cache', label: 'LRU Cache', group: 'Hash' },
     { id: 'dp-coin', label: 'Coin Change (1D DP)', group: 'DP' },
     { id: 'dp-lcs', label: 'LCS (2D DP Table)', group: 'DP' },
     { id: 'recursion-fib', label: 'Recursion Tree (Fib)', group: 'Rec' },
@@ -439,6 +444,10 @@ export const VisualizerStructures: React.FC = () => {
             ))}
           </div>
         </div>
+      )}
+
+      {(lab === 'hash-table' || lab === 'lru-cache' || lab === 'avl-tree' || lab === 'trie') && (
+        <VisualizerPhase2Labs lab={lab} />
       )}
     </div>
   );
