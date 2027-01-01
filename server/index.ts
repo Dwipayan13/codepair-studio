@@ -45,6 +45,7 @@ import {
 import { MAX_RESUME_BYTES, isSupportedResumeFile, parseResumeBuffer } from './resume.js';
 import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
+import { registerClassroomModule } from './classroomRoutes.js';
 
 function getSessionUserFromReq(req: Request): UserProfile | null {
   const cookies = parseCookies(req.headers.cookie);
@@ -105,6 +106,9 @@ async function start() {
   const io = new Server(server, {
     cors: { origin: '*', methods: ['GET', 'POST', 'PATCH', 'DELETE'] },
   });
+
+  // Mount CodePair Classroom (multi-candidate assessments & proctored exams)
+  registerClassroomModule(app, io, getSessionUserFromReq);
 
   // Live room presence tracked in memory
   const presence = new Map<string, Map<string, Participant>>();

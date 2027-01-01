@@ -1901,6 +1901,15 @@ class DatabaseService {
     stmt.free();
     return list;
   }
+  /** Exposes underlying sql.js Database instance for modular feature tables (e.g. Classroom). */
+  getRawDb(): Database {
+    return this.db;
+  }
+
+  /** Executes a single SQL statement without returning rows (helper for modular DB modules). */
+  runRaw(sql: string, params: (string | number | null)[] = []): void {
+    this.db.run(sql, params);
+  }
 }
 
 export const db = new DatabaseService();

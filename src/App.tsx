@@ -3,6 +3,9 @@ import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
 import { AiInterviewView } from './components/AiInterviewView';
 import { AuthModal } from './components/AuthModal';
+import { ClassroomCandidateView } from './components/ClassroomCandidateView';
+import { ClassroomHostView } from './components/ClassroomHostView';
+import { ClassroomHubView } from './components/ClassroomHubView';
 import { CommandPalette } from './components/CommandPalette';
 import { CommunicationCoachView } from './components/CommunicationCoachView';
 import { DashboardView } from './components/DashboardView';
@@ -26,11 +29,19 @@ type AppRoute =
   | { page: 'sql' }
   | { page: 'coach' }
   | { page: 'ai-interview' }
+  | { page: 'classroom-hub' }
+  | { page: 'classroom-host'; code: string }
+  | { page: 'classroom-cand'; code: string }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  const ch = hash.match(/^#\/classroom\/([A-Za-z0-9_-]+)\/host/);
+  if (ch) return { page: 'classroom-host', code: ch[1].toUpperCase() };
+  const cc = hash.match(/^#\/classroom\/([A-Za-z0-9_-]+)/);
+  if (cc) return { page: 'classroom-cand', code: cc[1].toUpperCase() };
+  if (hash.startsWith('#/classroom')) return { page: 'classroom-hub' };
   const pm = hash.match(/^#\/practice\/([A-Za-z0-9_-]+)/);
   if (pm) return { page: 'solo-practice', problemId: decodeURIComponent(pm[1]) };
   if (hash.startsWith('#/practice')) return { page: 'practice' };
@@ -359,6 +370,23 @@ export default function App() {
     setRoute({ page: 'ai-interview' });
   };
 
+  const navigateClassroomHub = () => {
+    window.location.hash = '#/classroom';
+    setRoute({ page: 'classroom-hub' });
+  };
+
+  const navigateClassroomHost = (code: string) => {
+    const clean = code.toUpperCase();
+    window.location.hash = `#/classroom/${clean}/host`;
+    setRoute({ page: 'classroom-host', code: clean });
+  };
+
+  const navigateClassroomCand = (code: string) => {
+    const clean = code.toUpperCase();
+    window.location.hash = `#/classroom/${clean}`;
+    setRoute({ page: 'classroom-cand', code: clean });
+  };
+
   const handleCreateRoom = async (payload: {
     title: string;
     candidateName: string;
@@ -589,6 +617,41 @@ export default function App() {
     return <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
+  if (route.page === 'classroom-hub') {
+    return (
+      <ClassroomHubView
+        user={user}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onOpenHost={navigateClassroomHost}
+        onOpenCandidate={navigateClassroomCand}
+      />
+    );
+  }
+
+  if (route.page === 'classroom-host') {
+    return (
+      <ClassroomHostView
+        code={route.code}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateClassroomHub}
+      />
+    );
+  }
+
+  if (route.page === 'classroom-cand') {
+    return (
+      <ClassroomCandidateView
+        code={route.code}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onExit={navigateHome}
+      />
+    );
+  }
+
   if (route.page === 'ai-interview') {
     return (
       <AiInterviewView
@@ -616,6 +679,8 @@ export default function App() {
         onOpenSchedule={navigateSchedule}
         onOpenSql={navigateSql}
         onOpenAiInterview={navigateAiInterview}
+        onOpenClassroom={navigateClassroomHub}
+        onOpenClassroomCode={navigateClassroomCand}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}
