@@ -17,12 +17,18 @@ import {
   PanelRightOpen,
   Pause,
   Play,
+  Plus,
+  Redo2,
   RotateCcw,
   Search,
+  Share2,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Star,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { ALGO_CATALOG, ALGO_CATEGORIES, ALGO_KEYS, GRAPH_PRESETS } from '../visualizer/catalog';
 import { MARKER_META, buildTrace } from '../visualizer/engine';
@@ -33,6 +39,17 @@ import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 import { VisualizerStructures } from './VisualizerStructures';
 import { VisualizerCodeLab } from './VisualizerCodeLab';
+import { CustomInputEditor } from './CustomInputEditor';
+import {
+  ARRAY_PRESETS,
+  MAX_ARRAY_LEN,
+  arrangeGraphCircle,
+  decodeShareState,
+  encodeShareState,
+  parseArrayInput,
+  validateArrayForAlgo,
+  validateGraph,
+} from '../visualizer/inputUtils';
 
 interface VisualizerViewProps {
   theme: ThemeMode;
@@ -104,10 +121,22 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
     nodes: GRAPH_PRESETS[0].nodes.map((n) => ({ ...n })),
     edges: GRAPH_PRESETS[0].edges.map((e) => [e[0], e[1]] as [string, string]),
   }));
-  const [graphTool, setGraphTool] = useState<'start' | 'connect' | 'remove'>('start');
+  const [graphTool, setGraphTool] = useState<'start' | 'connect' | 'remove' | 'delete-node'>('start');
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [dragNodeId, setDragNodeId] = useState<string | null>(null);
   const [startNode, setStartNode] = useState('A');
+
+  // Universal Custom Input Modal, Undo/Redo, Direct Bar Editing & Share feedback
+  const [showInputModal, setShowInputModal] = useState(false);
+  const [lastValidNums, setLastValidNums] = useState<number[]>([38, 27, 43, 3, 9, 82, 10, 54]);
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+  const [editingBarIdx, setEditingBarIdx] = useState<number | null>(null);
+  const [editingBarVal, setEditingBarVal] = useState<string>('');
+  const [dragBarIdx, setDragBarIdx] = useState<number | null>(null);
+  const [dragOverBarIdx, setDragOverBarIdx] = useState<number | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [inputWarning, setInputWarning] = useState<string | null>(null);
 
   // Predict the Next Step state (real accuracy tracking!)
   const [predictMode, setPredictMode] = useState(false);
@@ -171,29 +200,109 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
     }).catch(() => {});
   };
 
-  const numbers = useMemo(() => {
-    const tokens = rawInput
-      .split(/[,\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (tokens.length === 0) return [38, 27, 43, 3, 9, 82, 10];
-    const parsed = tokens.map(Number);
-    if (parsed.some((n) => !Number.isFinite(n))) return [38, 27, 43, 3, 9, 82, 10];
-    return parsed.slice(0, 18);
-  }, [rawInput]);
+  // Hydrate shareable link state (#/visualizer?share=...) on mount
+  useEffect(() => {
+    const hash = window.location.hash;
+    const qIdx = hash.indexOf('?share=');
+    if (qIdx === -1) return;
+    const encoded = hash.slice(qIdx + 7).split('&')[0];
+    const payload = decodeShareState(encoded);
+    if (!payload) return;
+    if (ALGO_CATALOG[payload.algo]) setAlgo(payload.algo);
+    if (payload.values && payload.values.length > 0) {
+      setRawInput(payload.values.join(', '));
+      setLastValidNums(payload.values);
+    }
+    if (typeof payload.target === 'number') setTarget(payload.target);
+    if (typeof payload.windowK === 'number') setWindowK(payload.windowK);
+    if (payload.graph) {
+      setCustomGraph(payload.graph);
+      if (payload.startNode) setStartNode(payload.startNode);
+    }
+    if (typeof payload.stepIdx === 'number' && payload.stepIdx > 0) {
+      window.setTimeout(() => setStepIdx(payload.stepIdx!), 80);
+    }
+  }, []);
+
+  const parsedInput = useMemo(() => parseArrayInput(rawInput, { allowDecimals: true }), [rawInput]);
+  const numbers = parsedInput.ok ? parsedInput.values : lastValidNums;
 
   useEffect(() => {
-    const tokens = rawInput.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-    if (tokens.length === 0) {
-      setInputError('Enter at least 1 number (comma-separated).');
-    } else if (tokens.some((t) => !Number.isFinite(Number(t)))) {
-      setInputError('All entries must be valid numbers.');
-    } else if (tokens.length > 18) {
-      setInputError('Showing first 18 values for clear visual layout.');
-    } else {
-      setInputError(null);
+    if (parsedInput.ok) {
+      setLastValidNums(parsedInput.values);
     }
-  }, [rawInput]);
+  }, [parsedInput]);
+
+  useEffect(() => {
+    if (meta.isGraph) {
+      const gv = validateGraph(customGraph, startNode);
+      setInputError(gv.ok ? null : gv.error ?? null);
+      setInputWarning(gv.warning ?? null);
+      return;
+    }
+    if (!parsedInput.ok) {
+      setInputError(parsedInput.error ?? 'Invalid array input.');
+      setInputWarning(null);
+      return;
+    }
+    const v = validateArrayForAlgo(algo, parsedInput.values, {
+      target: meta.needsTarget ? target : undefined,
+      windowK: meta.needsWindow ? windowK : undefined,
+    });
+    setInputError(v.ok ? null : v.error ?? null);
+    setInputWarning(v.warning ?? null);
+  }, [algo, meta.isGraph, meta.needsTarget, meta.needsWindow, parsedInput, target, windowK, customGraph, startNode]);
+
+  const commitArrayText = (nextRaw: string) => {
+    setUndoStack((s) => [...s.slice(-24), rawInput]);
+    setRedoStack([]);
+    setRawInput(nextRaw);
+    setPlaying(false);
+    setStepIdx(0);
+  };
+
+  const handleUndoInput = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, rawInput]);
+    setRawInput(prev);
+    setPlaying(false);
+    setStepIdx(0);
+  };
+
+  const handleRedoInput = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, rawInput]);
+    setRawInput(next);
+    setPlaying(false);
+    setStepIdx(0);
+  };
+
+  const handleQuickShare = async () => {
+    const encoded = encodeShareState({
+      v: 1,
+      algo,
+      stepIdx: safeIdx,
+      ...(meta.isGraph
+        ? { graph: customGraph, startNode }
+        : {
+            values: numbers,
+            target: meta.needsTarget ? target : undefined,
+            windowK: meta.needsWindow ? windowK : undefined,
+          }),
+    });
+    const url = `${window.location.origin}${window.location.pathname}#/visualizer?share=${encoded}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+    } catch {
+      window.prompt('Copy shareable visualization link:', url);
+    }
+  };
 
   const trace = useMemo(
     () => buildTrace(algo, numbers, { target, windowK, graphPreset, startNode }),
@@ -301,16 +410,15 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   };
 
   const applyPreset = (kind: string) => {
-    if (kind === 'default') setRawInput('38, 27, 43, 3, 9, 82, 10, 54');
-    else if (kind === 'sorted') setRawInput('3, 9, 14, 27, 38, 43, 54, 82');
-    else if (kind === 'reverse') setRawInput('90, 75, 62, 48, 31, 19, 8, 2');
-    else if (kind === 'dups') setRawInput('12, 5, 12, 8, 5, 19, 8, 12');
-    else if (kind === 'neg') setRawInput('-14, 22, -5, 0, 17, -23, 9, 4');
-    else if (kind === 'equal') setRawInput('7, 7, 7, 7, 7, 7');
-    else if (kind === 'single') setRawInput('42');
-    else if (kind === 'random') {
-      const arr = Array.from({ length: 8 }, () => Math.floor(Math.random() * 90) - 10);
-      setRawInput(arr.join(', '));
+    if (kind === 'default') {
+      commitArrayText('38, 27, 43, 3, 9, 82, 10, 54');
+      return;
+    }
+    const found = ARRAY_PRESETS.find((p) => p.id === kind);
+    if (found) {
+      const vals = found.build(algo);
+      commitArrayText(vals.join(', '));
+      if (meta.needsWindow && windowK > vals.length) setWindowK(Math.max(1, vals.length));
     }
   };
 
@@ -532,12 +640,77 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                 </div>
                 <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--muted)' }}>{meta.desc}</p>
               </div>
-              {meta.relatedProblemIds[0] && onOpenProblem && (
-                <button type="button" className="btn primary sm" onClick={() => onOpenProblem(meta.relatedProblemIds[0].id)}>
-                  Practice This Algorithm <ArrowRight size={13} />
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button type="button" className="btn primary sm" onClick={() => setShowInputModal(true)}>
+                  <SlidersHorizontal size={13} /> Edit Input
                 </button>
-              )}
+                {!meta.isGraph && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={undoStack.length === 0}
+                      onClick={handleUndoInput}
+                      title="Undo input change"
+                      aria-label="Undo input change"
+                    >
+                      <Undo2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={redoStack.length === 0}
+                      onClick={handleRedoInput}
+                      title="Redo input change"
+                      aria-label="Redo input change"
+                    >
+                      <Redo2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={numbers.length >= MAX_ARRAY_LEN}
+                      onClick={() => commitArrayText([...numbers, Math.floor(Math.random() * 80) + 5].join(', '))}
+                      title="Add a bar"
+                    >
+                      <Plus size={13} /> Bar
+                    </button>
+                  </>
+                )}
+                <button type="button" className="btn sm" onClick={() => void handleQuickShare()} title="Copy shareable link with exact input & step">
+                  {shareCopied ? <Check size={13} /> : <Share2 size={13} />} {shareCopied ? 'Copied!' : 'Share'}
+                </button>
+                {meta.relatedProblemIds[0] && onOpenProblem && (
+                  <button type="button" className="btn sm" onClick={() => onOpenProblem(meta.relatedProblemIds[0].id)}>
+                    Practice <ArrowRight size={13} />
+                  </button>
+                )}
+              </div>
             </div>
+
+            {inputError && (
+              <div className="vz2-mycode-alert error" role="alert">
+                <span><strong>Invalid input:</strong> {inputError} (Showing last valid trace until fixed.)</span>
+                <button type="button" className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => setShowInputModal(true)}>
+                  Fix Input
+                </button>
+              </div>
+            )}
+            {!inputError && inputWarning && (
+              <div className="vz2-mycode-alert warn" role="status">
+                <span>{inputWarning}</span>
+                {(algo === 'binary' || algo === 'twopointer') && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ marginLeft: 'auto', flexShrink: 0 }}
+                    onClick={() => commitArrayText([...numbers].sort((a, b) => a - b).join(', '))}
+                  >
+                    Sort Array
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Accessible Color Legend */}
             <div className="vz2-legend">
@@ -556,18 +729,28 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                   <button type="button" className={`btn sm ${graphTool === 'start' ? 'primary' : ''}`} onClick={() => { setGraphTool('start'); setConnectFrom(null); }}>Select Start</button>
                   <button type="button" className={`btn sm ${graphTool === 'connect' ? 'primary' : ''}`} onClick={() => { setGraphTool('connect'); setConnectFrom(null); }}>Connect Edge</button>
                   <button type="button" className={`btn sm ${graphTool === 'remove' ? 'primary' : ''}`} onClick={() => { setGraphTool('remove'); setConnectFrom(null); }}>Remove Edge</button>
+                  <button type="button" className={`btn sm ${graphTool === 'delete-node' ? 'primary' : ''}`} onClick={() => { setGraphTool('delete-node'); setConnectFrom(null); }}>Delete Node</button>
                   <button
                     type="button"
                     className="btn sm"
                     onClick={() => {
-                      const nextId = String.fromCharCode(65 + (customGraph.nodes.length % 26));
-                      if (customGraph.nodes.some((n) => n.id === nextId) || customGraph.nodes.length >= 12) return;
+                      const nextId = Array.from({ length: 14 }, (_, i) => String.fromCharCode(65 + i)).find(
+                        (ch) => !customGraph.nodes.some((n) => n.id === ch)
+                      );
+                      if (!nextId) return;
                       const x = 70 + ((customGraph.nodes.length * 87) % 380);
                       const y = 55 + ((customGraph.nodes.length * 63) % 170);
                       setCustomGraph((g) => ({ ...g, nodes: [...g.nodes, { id: nextId, x, y }] }));
                     }}
                   >
                     + Add Node
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setCustomGraph((g) => ({ ...g, nodes: arrangeGraphCircle(g.nodes) }))}
+                  >
+                    Auto Layout
                   </button>
                   <button
                     type="button"
@@ -582,6 +765,17 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                   className="viz-graph-svg"
                   role="img"
                   aria-label={`${meta.name} interactive graph visualization`}
+                  onClick={(e) => {
+                    if (e.target !== e.currentTarget || graphTool !== 'start') return;
+                    const nextId = Array.from({ length: 14 }, (_, i) => String.fromCharCode(65 + i)).find(
+                      (ch) => !customGraph.nodes.some((n) => n.id === ch)
+                    );
+                    if (!nextId) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = Math.round(Math.max(28, Math.min(492, ((e.clientX - rect.left) / rect.width) * 520)));
+                    const y = Math.round(Math.max(28, Math.min(232, ((e.clientY - rect.top) / rect.height) * 260)));
+                    setCustomGraph((g) => ({ ...g, nodes: [...g.nodes, { id: nextId, x, y }] }));
+                  }}
                   onPointerMove={(e) => {
                     if (!dragNodeId) return;
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -634,9 +828,19 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                         key={node.id}
                         style={{ cursor: 'grab' }}
                         onPointerDown={(e) => { e.stopPropagation(); setDragNodeId(node.id); }}
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           if (graphTool === 'start') {
                             setStartNode(node.id);
+                          } else if (graphTool === 'delete-node') {
+                            if (customGraph.nodes.length <= 1) return;
+                            const nextNodes = customGraph.nodes.filter((x) => x.id !== node.id);
+                            setCustomGraph((g) => ({
+                              ...g,
+                              nodes: nextNodes,
+                              edges: g.edges.filter(([a, b]) => a !== node.id && b !== node.id),
+                            }));
+                            if (startNode === node.id) setStartNode(nextNodes[0].id);
                           } else if (graphTool === 'connect') {
                             if (!connectFrom) setConnectFrom(node.id);
                             else if (connectFrom !== node.id) {
@@ -664,7 +868,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                       ? connectFrom ? `Click target node to connect from ${connectFrom}` : 'Click first node to start edge'
                       : graphTool === 'remove'
                         ? 'Click any red edge to remove it'
-                        : `Start node: ${startNode} • Drag any node to reposition`}
+                        : graphTool === 'delete-node'
+                          ? 'Click any vertex to delete it and its edges'
+                          : `Start: ${startNode} • Click empty space to add vertex • Drag to move`}
                   </span>
                 </div>
                 <div style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--muted)', marginTop: 4 }}>
@@ -678,7 +884,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="vz2-bars-wrap" role="img" aria-label={`${meta.name} bar visualization`}>
+              <>
+              <div className="vz2-bars-wrap" role="img" aria-label={`${meta.name} interactive bar visualization — double-click a bar to edit, drag to reorder`}>
                 {(cur?.items ?? []).map((item, idx) => {
                   const isSorted = cur?.sorted?.includes(idx);
                   const isFound = cur?.found === idx;
@@ -688,15 +895,113 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                   const outRange = cur?.range && (idx < cur.range[0] || idx > cur.range[1]);
                   const barCls = isFound || isSorted ? 'sorted' : isSwap ? 'swapped' : isPivot ? 'pivot' : isActive ? 'active' : item.value < 0 ? 'negative' : '';
                   const hPx = Math.max(14, Math.round((Math.abs(item.value) / maxAbsVal) * 165));
+                  const canDirectEdit = safeIdx === 0;
                   return (
-                    <div key={item.id} className={`vz2-bar-col ${outRange ? 'inactive' : ''}`}>
-                      <span className="vz2-bar-val">{item.value}</span>
-                      <div className={`vz2-bar ${barCls}`} style={{ height: `${hPx}px` }} title={`index ${idx}: ${item.value}`} />
+                    <div
+                      key={item.id}
+                      className={`vz2-bar-col ${outRange ? 'inactive' : ''} ${dragOverBarIdx === idx ? 'drag-over' : ''}`}
+                      draggable={canDirectEdit}
+                      tabIndex={canDirectEdit ? 0 : undefined}
+                      aria-label={`Index ${idx}, value ${item.value}${canDirectEdit ? '. Double-click or press Enter to edit.' : ''}`}
+                      onDragStart={() => { if (canDirectEdit) setDragBarIdx(idx); }}
+                      onDragOver={(e) => {
+                        if (dragBarIdx === null) return;
+                        e.preventDefault();
+                        setDragOverBarIdx(idx);
+                      }}
+                      onDragLeave={() => setDragOverBarIdx((curOver) => (curOver === idx ? null : curOver))}
+                      onDrop={() => {
+                        if (dragBarIdx === null || dragBarIdx === idx) {
+                          setDragBarIdx(null);
+                          setDragOverBarIdx(null);
+                          return;
+                        }
+                        const copy = [...numbers];
+                        const [moved] = copy.splice(dragBarIdx, 1);
+                        copy.splice(idx, 0, moved);
+                        commitArrayText(copy.join(', '));
+                        setDragBarIdx(null);
+                        setDragOverBarIdx(null);
+                      }}
+                      onDragEnd={() => { setDragBarIdx(null); setDragOverBarIdx(null); }}
+                      onDoubleClick={() => {
+                        setPlaying(false);
+                        setStepIdx(0);
+                        setEditingBarIdx(idx);
+                        setEditingBarVal(String(numbers[idx] ?? item.value));
+                      }}
+                      onKeyDown={(e) => {
+                        if (canDirectEdit && e.key === 'Enter') {
+                          e.preventDefault();
+                          setEditingBarIdx(idx);
+                          setEditingBarVal(String(numbers[idx] ?? item.value));
+                        }
+                      }}
+                    >
+                      {canDirectEdit && numbers.length > 1 && (
+                        <button
+                          type="button"
+                          className="vz2-bar-del"
+                          title={`Delete index ${idx}`}
+                          aria-label={`Delete index ${idx}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            commitArrayText(numbers.filter((_, i) => i !== idx).join(', '));
+                          }}
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                      {editingBarIdx === idx ? (
+                        <input
+                          type="number"
+                          className="vz2-bar-edit-input mono"
+                          autoFocus
+                          value={editingBarVal}
+                          onChange={(e) => setEditingBarVal(e.target.value)}
+                          onBlur={() => {
+                            const n = Number(editingBarVal);
+                            if (Number.isFinite(n) && idx < numbers.length) {
+                              const copy = [...numbers];
+                              copy[idx] = n;
+                              commitArrayText(copy.join(', '));
+                            }
+                            setEditingBarIdx(null);
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              const n = Number(editingBarVal);
+                              if (Number.isFinite(n) && idx < numbers.length) {
+                                const copy = [...numbers];
+                                copy[idx] = n;
+                                commitArrayText(copy.join(', '));
+                              }
+                              setEditingBarIdx(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingBarIdx(null);
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="vz2-bar-val">{item.value}</span>
+                      )}
+                      <div
+                        className={`vz2-bar ${barCls}`}
+                        style={{ height: `${hPx}px`, cursor: canDirectEdit ? 'grab' : 'pointer' }}
+                        title={`index ${idx}: ${item.value} (double-click to edit${canDirectEdit ? ', drag to reorder' : ''})`}
+                      />
                       <span className="vz2-bar-idx">[{idx}]</span>
                     </div>
                   );
                 })}
               </div>
+              {safeIdx === 0 && !meta.isGraph && (
+                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: -4 }}>
+                  Direct edit: double-click any bar to change its value, drag bars to reorder, or hover to delete.
+                </div>
+              )}
+              </>
             )}
 
             {/* Current Step Explanation */}
@@ -884,18 +1189,18 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                     {meta.needsWindow && (
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
                         <span>Window k:</span>
-                        <input type="number" min={1} max={10} className="input mono" style={{ width: 64 }} value={windowK} onChange={(e) => setWindowK(Number(e.target.value))} />
+                        <input type="number" min={1} max={Math.max(1, numbers.length)} className="input mono" style={{ width: 64 }} value={windowK} onChange={(e) => setWindowK(Number(e.target.value))} />
                       </label>
                     )}
                   </div>
                   {inputError && <div className="form-error">{inputError}</div>}
                   {meta.needsSortedNote && (
                     <div className="form-hint" style={{ fontSize: 11.5 }}>
-                      {meta.name} requires sorted input — input is auto-sorted inside the trace without silently overwriting your box.
+                      {meta.name} requires sorted input for guaranteed results. Use the Sort Array button in the warning banner or open Edit Input.
                     </div>
                   )}
                   <div className="vz2-preset-row">
-                    {([['random', 'Random'], ['sorted', 'Sorted'], ['reverse', 'Reverse'], ['dups', 'Duplicates'], ['neg', 'Negatives'], ['equal', 'All Equal'], ['single', 'Single'], ['default', 'Reset']] as const).map(([id, lbl]) => (
+                    {([['random', 'Random'], ['sorted', 'Sorted'], ['reverse', 'Reverse'], ['nearly', 'Nearly Sorted'], ['duplicates', 'Duplicates'], ['negatives', 'Negatives'], ['all-equal', 'All Equal'], ['single', 'Single'], ['best-case', 'Best Case'], ['worst-case', 'Worst Case'], ['default', 'Reset']] as const).map(([id, lbl]) => (
                       <button key={id} type="button" className="filter-chip" style={{ fontSize: 11 }} onClick={() => applyPreset(id)}>{lbl}</button>
                     ))}
                   </div>
@@ -1118,6 +1423,39 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           </aside>
         )}
       </div>
+      )}
+      {showInputModal && (
+        <CustomInputEditor
+          algo={algo}
+          meta={meta}
+          currentValues={numbers}
+          currentTarget={target}
+          currentWindowK={windowK}
+          currentGraph={customGraph}
+          currentStartNode={startNode}
+          currentStepIdx={safeIdx}
+          onClose={() => setShowInputModal(false)}
+          onApplyArray={(vals, t, k) => {
+            commitArrayText(vals.join(', '));
+            setTarget(t);
+            setWindowK(k);
+          }}
+          onApplyGraph={(g, st) => {
+            setCustomGraph(g);
+            setStartNode(st);
+            setPlaying(false);
+            setStepIdx(0);
+          }}
+          onLoadExample={(ex) => {
+            if (ALGO_CATALOG[ex.algo]) setAlgo(ex.algo);
+            if (ex.values) commitArrayText(ex.values.join(', '));
+            if (ex.target !== undefined) setTarget(ex.target);
+            if (ex.windowK !== undefined) setWindowK(ex.windowK);
+            if (ex.graph) setCustomGraph(ex.graph);
+            if (ex.startNode) setStartNode(ex.startNode);
+            if (typeof ex.stepIdx === 'number') window.setTimeout(() => setStepIdx(ex.stepIdx!), 50);
+          }}
+        />
       )}
     </div>
   );
