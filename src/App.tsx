@@ -877,7 +877,15 @@ export default function App() {
           else if (page === 'dashboard') navigateDashboard();
           else if (page === 'visualizer') navigateVisualizer();
           else if (page === 'practice') navigatePractice();
-          else navigateSchedule();
+          else if (page === 'roadmap') {
+            window.location.hash = '#/roadmap';
+            setRoute({ page: 'roadmap' });
+          } else if (page === 'assessments') navigateAssessmentHub();
+          else if (page === 'classroom') navigateClassroomHub();
+          else if (page === 'create-hub') {
+            window.location.hash = '#/create';
+            setRoute({ page: 'create-hub' });
+          } else navigateSchedule();
         }}
         onCycleTheme={cycleTheme}
         onLaunchProblem={(pId) => {

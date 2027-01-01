@@ -5,6 +5,7 @@ import './styles.css';
 import './styles/classroom.css';
 import './styles/assessment.css';
 import './styles/visualizer.css';
+import './styles/design-v3.css';
 
 interface ErrorBoundaryState {
   error: Error | null;

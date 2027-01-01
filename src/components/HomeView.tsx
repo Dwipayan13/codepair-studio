@@ -1,20 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Bookmark,
+  BookOpen,
+  Bot,
+  Calendar,
+  CheckCircle2,
   Clock,
   Code2,
+  Database,
   FileText,
-  Monitor,
-  Moon,
+  LayoutDashboard,
+  LayoutGrid,
+  List,
   Plus,
   ShieldCheck,
   Sparkles,
-  Sun,
   Trash2,
-  User,
   Users,
 } from 'lucide-react';
+import { AppShell } from './AppShell';
+import { HeroPreview } from './HeroPreview';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import {
   Language,
@@ -129,6 +136,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [topicFilter, setTopicFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Solved' | 'Attempted' | 'Unsolved' | 'Bookmarked'>('All');
   const [sortBy, setSortBy] = useState<'default' | 'easy_first' | 'hard_first' | 'shortest' | 'longest'>('default');
+  const [problemView, setProblemView] = useState<'list' | 'grid'>('list');
+  const [onboardDismissed, setOnboardDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('codepair:v3-onboard-done') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [solvedIds, setSolvedIds] = useState<string[]>([]);
   const [attemptedIds, setAttemptedIds] = useState<string[]>([]);
 
@@ -348,195 +363,104 @@ export const HomeView: React.FC<HomeViewProps> = ({
   })();
   const lastSoloProblem = lastSoloProblemId ? findProblem(lastSoloProblemId) : null;
 
-  const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
+  const dismissOnboarding = (cb?: () => void) => {
+    setOnboardDismissed(true);
+    try {
+      localStorage.setItem('codepair:v3-onboard-done', '1');
+    } catch {
+      // ignore
+    }
+    cb?.();
+  };
 
   return (
-    <div className="home-shell">
-      {/* Header */}
-      <header className="home-nav">
-        <div className="brand">
-          <div className="brand-icon">
-            <Code2 size={18} />
-          </div>
-          <div>
-            <span className="brand-name">CodePair</span>
-            <span className="brand-tag">Studio</span>
-          </div>
-        </div>
-
-        <nav className="home-nav-links" aria-label="Primary navigation">
-          <button
-            type="button"
-            className="nav-link-btn nav-highlight"
-            onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
-          >
-            Personal Practice
-          </button>
-          <a href="#problems" className="nav-link">Problems</a>
-          <button type="button" className="nav-link-btn" onClick={onOpenAiInterview}>AI Interview</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenSql}>SQL Lab</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenPractice}>Quiz</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenDashboard}>Dashboard</button>
-        </nav>
-
-        <div className="nav-actions">
-          <div className="workspace-switcher" role="group" aria-label="Active workspace">
-            <button
-              type="button"
-              className={`ws-switch-btn ${isCandidateMode ? 'active' : ''}`}
-              onClick={() => onSwitchWorkspace('candidate')}
-              title="Practice coding privately without creating interview rooms"
-            >
-              Candidate
-            </button>
-            <button
-              type="button"
-              className={`ws-switch-btn ${!isCandidateMode ? 'active' : ''}`}
-              onClick={() => onSwitchWorkspace('interviewer')}
-              title="Create live interview rooms and manage evaluations"
-            >
-              Interviewer
-            </button>
-          </div>
-          <button
-            type="button"
-            className="icon-pill"
-            onClick={onCycleTheme}
-            title={`Theme: ${theme} (click to switch)`}
-            aria-label={`Switch theme (current: ${theme})`}
-          >
-            <ThemeIcon size={16} />
-          </button>
-          {user ? (
-            <button type="button" className="btn sm" onClick={() => onOpenAuth('login')}>
-              <User size={13} />
-              {user.name}
-            </button>
-          ) : (
-            <>
-              <button type="button" className="btn sm" onClick={() => onOpenAuth('login')}>
-                Login
-              </button>
-              <button type="button" className="btn primary sm" onClick={() => onOpenAuth('register')}>
-                Get Started
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-
-      <main className="home-main">
-        {/* Hero + Workspace Card */}
-        <section className="hero-grid">
+    <AppShell
+      activePage="home"
+      user={user}
+      theme={theme}
+      workspaceMode={workspaceMode}
+      onSwitchWorkspace={onSwitchWorkspace}
+      onCycleTheme={onCycleTheme}
+      onOpenAuth={onOpenAuth}
+      onNavigate={{
+        home: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+        dashboard: onOpenDashboard,
+        problems: () => document.getElementById('problems')?.scrollIntoView({ behavior: 'smooth' }),
+        visualizer: onOpenVisualizer,
+        sql: onOpenSql,
+        quiz: onOpenPractice,
+        roadmap: () => (onOpenRoadmap ? onOpenRoadmap() : onOpenDashboard()),
+        aiInterview: onOpenAiInterview,
+        coach: onOpenAiInterview,
+        assessments: () => (onOpenAssessments ? onOpenAssessments() : onOpenSchedule()),
+        classroom: () => (onOpenClassroom ? onOpenClassroom() : onOpenSchedule()),
+        createHub: () => (onOpenCreateHub ? onOpenCreateHub() : document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })),
+        schedule: onOpenSchedule,
+        joinRoom: () => document.getElementById('join-room-code')?.focus(),
+      }}
+    >
+      <div className="home-main" style={{ padding: 0, maxWidth: 'none' }}>
+        {/* 3.0 Hero + Live Interactive Product Preview */}
+        <section className="v3-hero">
           <div className="hero-copy">
             <div className="hero-badge">
               <Sparkles size={13} />
-              {isCandidateMode
-                ? 'Candidate Workspace — Private Solo Practice'
-                : 'Interviewer Workspace — Live Technical Rooms'}
+              {user
+                ? `${isCandidateMode ? 'Candidate' : 'Interviewer'} Workspace`
+                : 'CodePair Studio · Learn, Practice & Interview'}
             </div>
-            <h1>
-              {isCandidateMode ? (
+            <h1 className="v3-hero-h1">
+              {user ? (
                 <>
-                  Practice coding.
+                  Welcome back, {user.name.split(' ')[0]}.
                   <br />
-                  Improve your skills.
-                  <br />
-                  <span className="grad-text">Get interview-ready.</span>
+                  <span className="grad-text">Ready to continue?</span>
                 </>
               ) : (
                 <>
-                  Practice smarter.
+                  Learn. Practice.
                   <br />
-                  Interview better.
-                  <br />
-                  <span className="grad-text">Get hired.</span>
+                  <span className="grad-text">Interview.</span>
                 </>
               )}
             </h1>
-            <p className="hero-sub">
-              {isCandidateMode
-                ? 'Solve coding problems privately, run automated tests in JavaScript & Python, get guided hints from an AI mentor, and track your real progress — no interview room required.'
-                : 'Run real-time coding interviews with isolated candidate workspaces, collaborative whiteboards, room chat, automated JavaScript & Python test grading, and private interview scorecards.'}
+            <p className="v3-hero-sub">
+              Build your coding skills, visualize 70+ DSA and CS algorithms, prepare with AI, and
+              run real technical interviews in one connected workspace.
             </p>
 
             <div className="hero-cta-row">
-              {isCandidateMode ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn primary lg"
-                    onClick={() => onOpenSoloPractice(PROBLEM_BANK[0].id)}
-                  >
-                    <Code2 size={15} /> Solo Practice
-                  </button>
-                  {lastSoloProblem && (
-                    <button
-                      type="button"
-                      className="btn lg"
-                      title={`Continue ${lastSoloProblem.title}`}
-                      onClick={() => onOpenSoloPractice(lastSoloProblem.id)}
-                    >
-                      <ArrowRight size={15} /> Continue
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn lg"
-                    onClick={onOpenAiInterview}
-                  >
-                    <Sparkles size={15} /> AI Interview
-                  </button>
-                  <button
-                    type="button"
-                    className="btn lg"
-                    onClick={() => document.getElementById('join-room-code')?.focus()}
-                  >
-                    <Users size={15} /> Join Room
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="btn primary lg"
-                    onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
-                  >
-                    <Code2 size={15} /> Personal Practice
-                  </button>
-                  <button
-                    type="button"
-                    className="btn lg"
-                    onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
-                  >
-                    <Plus size={15} /> Create Interview
-                  </button>
-                  <button
-                    type="button"
-                    className="btn lg"
-                    onClick={onOpenSchedule}
-                  >
-                    Schedule
-                  </button>
-                  {sampleRooms[0] && (
-                    <button
-                      type="button"
-                      className="btn lg"
-                      onClick={() => onOpenRoom(sampleRooms[0].id)}
-                    >
-                      Try Live Demo
-                    </button>
-                  )}
-                </>
-              )}
+              <button
+                type="button"
+                className="btn primary lg"
+                onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
+              >
+                <Code2 size={15} /> {lastSoloProblem ? 'Resume Practice' : 'Start Practicing'}
+              </button>
+              <button
+                type="button"
+                className="btn lg"
+                onClick={() => {
+                  onSwitchWorkspace('interviewer');
+                  if (onOpenCreateHub) onOpenCreateHub();
+                  else window.setTimeout(() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' }), 80);
+                }}
+              >
+                <Plus size={15} /> Host Interview
+              </button>
+              <button
+                type="button"
+                className="btn lg"
+                onClick={() => document.getElementById('join-room-code')?.focus()}
+              >
+                <Users size={15} /> Join with a Code
+              </button>
             </div>
 
-            {/* Join Existing Room */}
-            <form onSubmit={handleJoin} className="join-card">
+            {/* Compact Join Existing Room */}
+            <form onSubmit={handleJoin} className="join-card" style={{ marginTop: 14 }}>
               <div className="join-title">
-                <Users size={14} /> Have a room code?
+                <Users size={14} /> Have an interview or exam code?
               </div>
               <div className="join-row">
                 <input
@@ -564,67 +488,81 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </form>
           </div>
 
-          {/* Right Column: Candidate Solo Practice Hub OR Interviewer Room Creator */}
-          {isCandidateMode ? (
-            <div className="create-card solo-launch-card">
-              <div className="create-head">
-                <h2>{user ? `Welcome, ${user.name.split(' ')[0]}` : 'Solo Practice Workspace'}</h2>
-                <span className="chip-green">Private &amp; Room-Free</span>
-              </div>
-              <p className="solo-launch-desc">
-                Jump directly into any of our <strong>{PROBLEM_BANK.length}</strong> coding challenges.
-                No room codes, no second participant, and no hiring verdicts — just focused learning.
-              </p>
+          {/* Right Column: Live Interactive Preview */}
+          <HeroPreview
+            onStartPractice={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
+            onOpenVisualizer={onOpenVisualizer}
+            onOpenAi={onOpenAiInterview}
+          />
+        </section>
 
-              <div className="solo-quick-grid">
-                <button
-                  type="button"
-                  className="solo-quick-btn"
-                  onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
-                >
-                  <strong>{lastSoloProblem ? 'Continue Practice' : 'Start First Problem'}</strong>
-                  <span>{lastSoloProblem ? lastSoloProblem.title : PROBLEM_BANK[0].title}</span>
-                </button>
-                <button
-                  type="button"
-                  className="solo-quick-btn"
-                  onClick={() => onOpenSoloPractice(PROBLEM_BANK[Math.floor(Math.random() * PROBLEM_BANK.length)].id)}
-                >
-                  <strong>Random Challenge</strong>
-                  <span>Pick a surprise DSA problem</span>
-                </button>
-                <button type="button" className="solo-quick-btn" onClick={onOpenSql}>
-                  <strong>SQL Practice Lab</strong>
-                  <span>In-browser SQLite challenges</span>
-                </button>
-                <button type="button" className="solo-quick-btn" onClick={onOpenPractice}>
-                  <strong>Placement Quiz</strong>
-                  <span>80 timed CS &amp; aptitude MCQs</span>
-                </button>
-                <button type="button" className="solo-quick-btn" onClick={onOpenVisualizer}>
-                  <strong>Algorithm Visualizer</strong>
-                  <span>70+ DSA, CS Systems &amp; My Code labs</span>
-                </button>
-                <button type="button" className="solo-quick-btn" onClick={onOpenDashboard}>
-                  <strong>Progress Dashboard</strong>
-                  <span>Real streaks, submissions &amp; notes</span>
-                </button>
+        {/* Optional First-Time Onboarding Goal Selector */}
+        {!onboardDismissed && (
+          <section className="v3-onboard-card" aria-label="Quick start goal picker">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div>
+                <strong style={{ fontSize: 15 }}>What brings you to CodePair Studio?</strong>
+                <span className="muted" style={{ marginLeft: 8, fontSize: 12.5 }}>Pick a starting path (you can switch anytime).</span>
               </div>
-
-              <div className="create-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <ShieldCheck size={13} /> Need to conduct a live interview?
-                </span>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => onSwitchWorkspace('interviewer')}
-                >
-                  Switch to Interviewer
-                </button>
-              </div>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding()}>Dismiss</button>
             </div>
-          ) : (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding(() => onOpenSoloPractice(PROBLEM_BANK[0].id))}>Practice Coding</button>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding(onOpenVisualizer)}>Visualize Algorithms</button>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding(onOpenAiInterview)}>AI Mock Interview</button>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding(onOpenSql)}>Learn SQL</button>
+              <button type="button" className="btn sm" onClick={() => dismissOnboarding(() => { onSwitchWorkspace('interviewer'); onOpenCreateHub?.(); })}>Host Interviews / Exams</button>
+            </div>
+          </section>
+        )}
+
+        {/* Feature Accent Quick Launch Cards */}
+        <section className="v3-quick-grid" aria-label="Explore platform features" style={{ margin: '18px 0 8px' }}>
+          <button type="button" className="v3-feat-card" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(59,130,246,0.14)', color: 'var(--feat-practice)' }}><Code2 size={17} /></div>
+            <strong>Coding Practice</strong>
+            <span>{PROBLEM_BANK.length} DSA problems with JS &amp; Python tests.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenVisualizer}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(16,185,129,0.14)', color: 'var(--feat-viz)' }}><Activity size={17} /></div>
+            <strong>Algorithm Visualizer</strong>
+            <span>70+ DSA, Pathfinding, OS/DBMS/Net &amp; My Code labs.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenAiInterview}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(139,92,246,0.14)', color: 'var(--feat-ai)' }}><Bot size={17} /></div>
+            <strong>AI Mock Interview</strong>
+            <span>8 interview modes, voice input &amp; STAR Coach.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenSql}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(6,182,212,0.14)', color: 'var(--feat-sql)' }}><Database size={17} /></div>
+            <strong>SQL Lab</strong>
+            <span>28 challenges across 5 in-browser SQLite datasets.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenPractice}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(249,115,22,0.14)', color: 'var(--feat-quiz)' }}><BookOpen size={17} /></div>
+            <strong>Quiz</strong>
+            <span>80 CS, DBMS, OS &amp; aptitude MCQs with review.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenDashboard}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(245,158,11,0.14)', color: 'var(--feat-dash)' }}><LayoutDashboard size={17} /></div>
+            <strong>Progress Dashboard</strong>
+            <span>Real streaks, activity heatmap &amp; AI study plans.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={onOpenSchedule}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(244,63,94,0.14)', color: 'var(--feat-schedule)' }}><Calendar size={17} /></div>
+            <strong>Schedule &amp; Calendar</strong>
+            <span>Plan interviews &amp; auto-start assessments.</span>
+          </button>
+          <button type="button" className="v3-feat-card" onClick={() => (onOpenAssessments ? onOpenAssessments() : onOpenSchedule())}>
+            <div className="v3-feat-icon" style={{ background: 'rgba(99,102,241,0.14)', color: 'var(--feat-interview)' }}><Users size={17} /></div>
+            <strong>Assessments &amp; Rooms</strong>
+            <span>Multi-question exams &amp; isolated classrooms.</span>
+          </button>
+        </section>
+
+        {/* Interviewer Room Creator (shown only in Interviewer Workspace, never cluttering Candidate Home) */}
+        {!isCandidateMode && (
+          <section style={{ marginTop: 18 }}>
             <form id="create-room-form" onSubmit={handleCreate} className="create-card">
             <div className="create-head">
               <h2>Create Interview Room</h2>
@@ -756,8 +694,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               Every candidate gets an isolated workspace. Only you can change problems, control the timer, or view private scorecards.
             </div>
           </form>
-          )}
         </section>
+        )}
 
         {/* Candidate Quick Hub: Assessments & Learning Progress (mirrors Interviewer dual bar without changing navbar!) */}
         {isCandidateMode && (
@@ -971,23 +909,97 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
               ))}
             </div>
-            <select
-              className="input sm-select"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              aria-label="Sort problems"
-              style={{ maxWidth: 165 }}
-            >
-              <option value="default">Sort: Default</option>
-              <option value="easy_first">Easy → Hard</option>
-              <option value="hard_first">Hard → Easy</option>
-              <option value="shortest">Shortest Time</option>
-              <option value="longest">Longest Time</option>
-            </select>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <select
+                className="input sm-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                aria-label="Sort problems"
+                style={{ maxWidth: 165 }}
+              >
+                <option value="default">Sort: Default</option>
+                <option value="easy_first">Easy → Hard</option>
+                <option value="hard_first">Hard → Easy</option>
+                <option value="shortest">Shortest Time</option>
+                <option value="longest">Longest Time</option>
+              </select>
+              <div className="vz2-mode-pills" role="group" aria-label="Problem display mode">
+                <button type="button" className={problemView === 'list' ? 'active' : ''} onClick={() => setProblemView('list')} title="Compact List View" aria-label="Compact List View">
+                  <List size={14} />
+                </button>
+                <button type="button" className={problemView === 'grid' ? 'active' : ''} onClick={() => setProblemView('grid')} title="Grid View" aria-label="Grid View">
+                  <LayoutGrid size={14} />
+                </button>
+              </div>
+            </div>
           </div>
           {filteredProblems.length === 0 ? (
             <div className="history-card">
               <div className="history-empty">No problems match your search filter.</div>
+            </div>
+          ) : problemView === 'list' ? (
+            <div className="v3-prob-table-wrap">
+              <table className="v3-prob-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 44 }}>Status</th>
+                    <th>Problem</th>
+                    <th>Difficulty</th>
+                    <th>Topic</th>
+                    <th>Time</th>
+                    <th style={{ width: 44 }}>Save</th>
+                    <th style={{ width: 120, textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredProblems.map((p) => {
+                    const isBm = bookmarkedIds.includes(p.id);
+                    const isSolved = solvedIds.includes(p.id);
+                    const isTried = !isSolved && attemptedIds.includes(p.id);
+                    return (
+                      <tr key={p.id} onClick={() => onOpenSoloPractice(p.id)}>
+                        <td style={{ textAlign: 'center' }}>
+                          {isSolved ? (
+                            <CheckCircle2 size={16} color="#10b981" aria-label="Solved" />
+                          ) : isTried ? (
+                            <Clock size={15} color="#f59e0b" aria-label="Attempted" />
+                          ) : (
+                            <span style={{ color: 'var(--dim)' }}>—</span>
+                          )}
+                        </td>
+                        <td><strong>{p.title}</strong></td>
+                        <td>
+                          <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>{p.difficulty}</span>
+                        </td>
+                        <td className="muted">{p.category}</td>
+                        <td className="mono muted">{p.timeLimitMin}m</td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`bookmark-btn ${isBm ? 'active' : ''}`}
+                            onClick={(e) => handleToggleBookmark(e, p.id)}
+                            aria-label={isBm ? `Remove bookmark for ${p.title}` : `Bookmark ${p.title}`}
+                          >
+                            <Bookmark size={14} fill={isBm ? 'currentColor' : 'none'} />
+                          </button>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="btn sm primary"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSoloPractice(p.id);
+                            }}
+                          >
+                            Practice
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="problem-grid">
@@ -1216,9 +1228,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <footer className="home-footer">
           <FileText size={13} />
-          <span>CodePair Studio — Code Together. Practice Smarter. Interview Better.</span>
+          <span>CodePair Studio — Learn. Practice. Interview.</span>
         </footer>
-      </main>
+      </div>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
@@ -1301,7 +1313,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {toast && <div className="toast-pill">{toast}</div>}
-    </div>
+    </AppShell>
   );
 
   async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number, pLang: Language = language) {
