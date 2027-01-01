@@ -1,0 +1,102 @@
+/* ===== Timed Multi-Question Assessment & Waiting Lobby Styles ===== */
+.asmt-lobby-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+  gap: 16px;
+}
+
+@media (max-width: 920px) {
+  .asmt-lobby-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.asmt-roster-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.asmt-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.asmt-countdown-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(7, 13, 24, 0.92);
+  color: #f8fafc;
+  gap: 10px;
+}
+
+.asmt-countdown-num {
+  font-family: var(--mono);
+  font-size: 96px;
+  font-weight: 800;
+  color: #38bdf8;
+  line-height: 1;
+}
+
+.asmt-timer-warn {
+  border-color: rgba(251, 191, 36, 0.6) !important;
+  color: #fbbf24 !important;
+}
+
+.asmt-timer-danger {
+  border-color: rgba(239, 68, 68, 0.7) !important;
+  color: #f87171 !important;
+}
+
+[data-theme='light'] .asmt-timer-warn {
+  color: #b45309 !important;
+}
+
+[data-theme='light'] .asmt-timer-danger {
+  color: #b91c1c !important;
+}
+
+.asmt-lb-row.me {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.asmt-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 12px;
+  background: var(--surface-2);
+}
+
+.asmt-rank-badge.r1 { background: rgba(250, 204, 21, 0.22); color: #facc15; }
+.asmt-rank-badge.r2 { background: rgba(148, 163, 184, 0.22); color: #cbd5e1; }
+.asmt-rank-badge.r3 { background: rgba(217, 119, 6, 0.22); color: #fb923c; }
+
+[data-theme='light'] .asmt-rank-badge.r1 { color: #a16207; }
+[data-theme='light'] .asmt-rank-badge.r2 { color: #475569; }
+[data-theme='light'] .asmt-rank-badge.r3 { color: #c2410c; }

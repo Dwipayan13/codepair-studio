@@ -1,0 +1,492 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  Lock,
+  Play,
+  Send,
+  Sparkles,
+  Square,
+  Trophy,
+  Unlock,
+} from 'lucide-react';
+import type {
+  AssessmentParticipantPublic,
+  AssessmentPrivateMessage,
+  AssessmentPublicInfo,
+  LeaderboardEntry,
+} from '../../shared/assessmentTypes';
+import type { ThemeMode } from '../App';
+import { getAsmtHostKey } from './AssessmentHubView';
+import { CodeEditor } from './CodeEditor';
+import { ConfirmDialog } from './ConfirmDialog';
+import { MarkdownText } from './MarkdownText';
+import { ThemeToggle } from './ThemeToggle';
+
+function fmt(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+interface AssessmentHostViewProps {
+  code: string;
+  theme: ThemeMode;
+  onCycleTheme: () => void;
+  onBack: () => void;
+}
+
+export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
+  code,
+  theme,
+  onCycleTheme,
+  onBack,
+}) => {
+  const sockRef = useRef<Socket | null>(null);
+  const clockOffsetRef = useRef(0);
+  const [asmt, setAsmt] = useState<AssessmentPublicInfo | null>(null);
+  const [participants, setParticipants] = useState<AssessmentParticipantPublic[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [tab, setTab] = useState<'lobby' | 'monitor' | 'leaderboard'>('lobby');
+  const [nowMs, setNowMs] = useState(Date.now());
+  const [copied, setCopied] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'active' | 'completed' | 'locked'>('all');
+
+  // Focused candidate review
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [focusQIdx, setFocusQIdx] = useState(0);
+  const [chat, setChat] = useState<AssessmentPrivateMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState<string | null>(null);
+  const [overrideMarks, setOverrideMarks] = useState('');
+  const [overrideNote, setOverrideNote] = useState('');
+
+  const hostKey = getAsmtHostKey(code) ?? '';
+
+  useEffect(() => {
+    const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, []);
+
+  useEffect(() => {
+    const socket = io({ transports: ['websocket', 'polling'], withCredentials: true });
+    sockRef.current = socket;
+
+    const join = () => {
+      socket.emit(
+        'asmt:join_host',
+        { code, hostKey },
+        (res: {
+          ok: boolean;
+          error?: string;
+          assessment?: AssessmentPublicInfo;
+          participants?: AssessmentParticipantPublic[];
+          leaderboard?: LeaderboardEntry[];
+        }) => {
+          if (!res?.ok || !res.assessment) {
+            setErr(res?.error || 'Unauthorized host access.');
+            return;
+          }
+          clockOffsetRef.current = res.assessment.serverNow - Date.now();
+          setAsmt(res.assessment);
+          setParticipants(res.participants ?? []);
+          setLeaderboard(res.leaderboard ?? []);
+          if (res.assessment.status === 'active') setTab('monitor');
+          if (res.assessment.status === 'ended') setTab('leaderboard');
+        }
+      );
+    };
+
+    socket.on('connect', join);
+    socket.on('asmt:host_state', (d: { assessment: AssessmentPublicInfo; participants: AssessmentParticipantPublic[]; leaderboard: LeaderboardEntry[] }) => {
+      clockOffsetRef.current = d.assessment.serverNow - Date.now();
+      setAsmt(d.assessment);
+      setParticipants(d.participants);
+      setLeaderboard(d.leaderboard);
+    });
+    socket.on('asmt:host_part_update', (p: AssessmentParticipantPublic) => {
+      setParticipants((prev) => prev.map((x) => (x.id === p.id ? p : x)));
+    });
+    socket.on('asmt:countdown', (d: { assessment: AssessmentPublicInfo }) => {
+      clockOffsetRef.current = d.assessment.serverNow - Date.now();
+      setAsmt(d.assessment);
+    });
+    socket.on('asmt:assessment_ended', (d: { assessment: AssessmentPublicInfo }) => {
+      setAsmt(d.assessment);
+      setTab('leaderboard');
+    });
+    socket.on('asmt:private_msg', (m: AssessmentPrivateMessage) => {
+      setChat((prev) => (prev.length > 0 && prev[0].participantId !== m.participantId ? prev : [...prev, m]));
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [code, hostKey]);
+
+  const focused = useMemo(() => participants.find((p) => p.id === focusId) ?? null, [participants, focusId]);
+  const focusedAttempt = focused?.attempts?.[focusQIdx] ?? focused?.attempts?.[0] ?? null;
+
+  const openFocus = (p: AssessmentParticipantPublic) => {
+    setFocusId(p.id);
+    setFocusQIdx(Math.min(p.currentQuestionIndex, Math.max(0, (p.attempts?.length ?? 1) - 1)));
+    setAiErr(null);
+    setChat([]);
+    sockRef.current?.emit('asmt:host_chat_fetch', { participantId: p.id }, (r: { ok?: boolean; messages?: AssessmentPrivateMessage[] }) => {
+      if (r?.ok && r.messages) setChat(r.messages);
+    });
+  };
+
+  const runAiEval = async () => {
+    if (!focused || !focusedAttempt) return;
+    setAiBusy(true);
+    setAiErr(null);
+    try {
+      const res = await fetch(`/api/assessments/${code}/participants/${focused.id}/ai-eval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+        credentials: 'include',
+        body: JSON.stringify({ questionId: focusedAttempt.questionId }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'AI evaluation unavailable.');
+    } catch (e) {
+      setAiErr(e instanceof Error ? e.message : 'AI evaluation failed.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const downloadCsv = async () => {
+    const res = await fetch(`/api/assessments/${code}/export/csv`, {
+      credentials: 'include',
+      headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `assessment-${code}-results.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (err) {
+    return (
+      <div className="cls-shell">
+        <header className="cls-topbar"><button type="button" className="btn sm" onClick={onBack}><ArrowLeft size={14} /> Assessments</button></header>
+        <div className="cls-gate-wrap"><div className="cls-gate-card"><h2>Access Denied</h2><p>{err}</p></div></div>
+      </div>
+    );
+  }
+
+  const inviteUrl = `${window.location.origin}/#/assessments/${code}`;
+  const readyCount = participants.filter((p) => p.ready).length;
+  const filteredParts = participants.filter((p) => (filter === 'all' ? true : p.status === filter));
+
+  return (
+    <div className="cls-shell">
+      <header className="cls-topbar">
+        <div className="cls-topbar-left">
+          <button type="button" className="btn sm" onClick={onBack}><ArrowLeft size={13} /> Assessments</button>
+          <strong>{asmt?.title ?? 'Loading...'}</strong>
+          <span className="cls-code-badge">{code}</span>
+          <span className={`cls-status-pill ${asmt?.status === 'active' ? 'active' : asmt?.status === 'ended' ? 'ended' : ''}`}>{asmt?.status ?? 'lobby'}</span>
+        </div>
+        <div className="cls-topbar-right">
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              navigator.clipboard?.writeText(inviteUrl);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1800);
+            }}
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Invite Link'}
+          </button>
+          {asmt?.status === 'lobby' && (
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => sockRef.current?.emit('asmt:host_start', {})}
+            >
+              <Play size={12} /> Start Round (3-2-1)
+            </button>
+          )}
+          {asmt?.status === 'active' && (
+            <button type="button" className="btn sm danger-outline" onClick={() => setConfirmEnd(true)}>
+              <Square size={12} /> End Assessment
+            </button>
+          )}
+          <button type="button" className="btn sm" onClick={downloadCsv}><Download size={13} /> CSV</button>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+        </div>
+      </header>
+
+      <main className="cls-main" style={{ paddingTop: 18 }}>
+        {focused ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="cls-topbar" style={{ borderRadius: 12, border: '1px solid var(--border)' }}>
+              <div className="cls-topbar-left">
+                <button type="button" className="btn sm" onClick={() => setFocusId(null)}><ArrowLeft size={13} /> All Candidates</button>
+                <strong>{focused.displayName}</strong>
+                <span className="lang-pill">{focused.status}</span>
+                <span className="mono">{focused.totalScore}/{focused.maxScore} marks</span>
+              </div>
+              <div className="cls-topbar-right">
+                {focused.status === 'locked' ? (
+                  <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'unlock', participantId: focused.id })}><Unlock size={13} /> Unlock</button>
+                ) : focused.status === 'active' ? (
+                  <button type="button" className="btn sm danger-outline" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'lock', participantId: focused.id })}><Lock size={13} /> Lock</button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="cls-focus-grid" style={{ minHeight: 540 }}>
+              <div className="cls-panel">
+                <h4 style={{ margin: 0 }}>Questions</h4>
+                <div className="cls-q-strip">
+                  {(focused.attempts ?? []).map((at, idx) => (
+                    <button key={at.questionId} type="button" className={`cls-q-item ${focusQIdx === idx ? 'current' : at.status === 'submitted' ? 'submitted' : ''}`} onClick={() => setFocusQIdx(idx)}>
+                      <div>
+                        <strong>Q{idx + 1}: {at.title}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{at.status} • {at.manualOverrideMarks ?? at.marksAwarded}/{at.marks}m</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                {focusedAttempt && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                    <h4 style={{ margin: 0 }}>Score Override &amp; Feedback</h4>
+                    <input type="number" className="input mono" placeholder={`Marks (max ${focusedAttempt.marks})`} value={overrideMarks} onChange={(e) => setOverrideMarks(e.target.value)} />
+                    <textarea className="input" rows={2} placeholder="Feedback for candidate..." value={overrideNote} onChange={(e) => setOverrideNote(e.target.value)} />
+                    <button
+                      type="button"
+                      className="btn primary sm"
+                      onClick={() => {
+                        sockRef.current?.emit('asmt:host_action', {
+                          action: 'override_marks',
+                          participantId: focused.id,
+                          questionId: focusedAttempt.questionId,
+                          marks: overrideMarks === '' ? undefined : Number(overrideMarks),
+                          feedback: overrideNote,
+                        });
+                      }}
+                    >
+                      Save Score / Feedback
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="cls-panel" style={{ padding: 0, overflow: 'hidden' }}>
+                <div className="editor-toolbar">
+                  <div className="editor-toolbar-left">
+                    <span className="lang-pill">Read-Only Code</span>
+                    <span style={{ fontSize: 12 }}>{focusedAttempt?.title} ({focusedAttempt?.language})</span>
+                  </div>
+                  <span className="mono" style={{ fontSize: 11 }}>
+                    Tests: {focusedAttempt?.passedCount ?? 0}/{focusedAttempt?.totalCount ?? 0} • Runs: {focusedAttempt?.runCount ?? 0}
+                  </span>
+                </div>
+                <div style={{ flex: 1, minHeight: 320 }}>
+                  <CodeEditor value={focusedAttempt?.code || '// No code submitted'} language={focusedAttempt?.language ?? 'javascript'} readOnly onChange={() => {}} />
+                </div>
+                <div style={{ padding: 12, borderTop: '1px solid var(--border)', maxHeight: 220, overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <strong>AI Code Evaluation</strong>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className="btn sm primary" disabled={aiBusy} onClick={runAiEval}>
+                        <Sparkles size={12} /> {aiBusy ? 'Analyzing...' : 'Run AI Review'}
+                      </button>
+                      {focusedAttempt?.aiFeedback && !focusedAttempt.aiApproved && (
+                        <button type="button" className="btn sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'approve_ai', participantId: focused.id, questionId: focusedAttempt.questionId })}>
+                          Approve for Candidate
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {aiErr && <div className="form-error">{aiErr}</div>}
+                  {focusedAttempt?.aiFeedback ? (
+                    <MarkdownText text={focusedAttempt.aiFeedback} />
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>Click Run AI Review to evaluate this frozen submission independently.</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="cls-panel">
+                <h4 style={{ margin: 0 }}>Private Chat (1-to-1)</h4>
+                <div style={{ flex: 1, minHeight: 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {chat.length === 0 ? (
+                    <div className="notes-empty">No messages with {focused.displayName} yet.</div>
+                  ) : (
+                    chat.map((m) => (
+                      <div key={m.id} className={`chat-bubble ${m.senderRole === 'host' ? 'interviewer' : 'candidate'}`}>
+                        <div className="chat-meta"><strong>{m.senderName}</strong><span>{new Date(m.createdAt).toLocaleTimeString()}</span></div>
+                        <div className="chat-text">{m.text}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form className="chat-form" onSubmit={(e) => { e.preventDefault(); if (!chatInput.trim()) return; sockRef.current?.emit('asmt:private_msg', { participantId: focused.id, text: chatInput }); setChatInput(''); }}>
+                  <input className="input" placeholder="Private message..." value={chatInput} onChange={(e) => setChatInput(e.target.value)} />
+                  <button type="submit" className="btn primary sm"><Send size={13} /></button>
+                </form>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="cls-kpi-strip">
+              <div className="cls-kpi"><strong>{participants.length}/{asmt?.settings.maxCandidates ?? 0}</strong><span>Joined</span></div>
+              <div className="cls-kpi ok"><strong>{readyCount}/{participants.length}</strong><span>Ready</span></div>
+              <div className="cls-kpi"><strong>{asmt?.questionCount ?? 0}</strong><span>Questions</span></div>
+              <div className="cls-kpi"><strong>{asmt?.totalMaxDurationMin ?? 0}m</strong><span>Max Duration</span></div>
+              <div className="cls-kpi"><strong>{asmt?.totalMarks ?? 0}</strong><span>Total Marks</span></div>
+              <div className="cls-kpi ok"><strong>{participants.filter((p) => p.status === 'completed').length}</strong><span>Completed</span></div>
+            </div>
+
+            <div className="cls-tabs">
+              <button type="button" className={`cls-tab ${tab === 'lobby' ? 'active' : ''}`} onClick={() => setTab('lobby')}>Waiting Lobby ({participants.length})</button>
+              <button type="button" className={`cls-tab ${tab === 'monitor' ? 'active' : ''}`} onClick={() => setTab('monitor')}>Live Monitor</button>
+              <button type="button" className={`cls-tab ${tab === 'leaderboard' ? 'active' : ''}`} onClick={() => setTab('leaderboard')}><Trophy size={13} /> Leaderboard</button>
+            </div>
+
+            {tab === 'lobby' && (
+              <div className="asmt-lobby-grid">
+                <div className="history-card" style={{ padding: 16 }}>
+                  <h3 style={{ margin: '0 0 10px' }}>Joined Candidates ({participants.length})</h3>
+                  {participants.length === 0 ? (
+                    <div className="history-empty">Share invite link or code <strong>{code}</strong> to gather candidates here before starting.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {participants.map((p, i) => (
+                        <div key={p.id} className="asmt-roster-row">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="asmt-avatar">{p.displayName.slice(0, 2).toUpperCase()}</span>
+                            <div>
+                              <strong>{String(i + 1).padStart(2, '0')}. {p.displayName}</strong>
+                              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{p.online ? 'Connected' : 'Disconnected'} • {p.fullscreen ? 'Fullscreen ON' : 'FS OFF'}</div>
+                            </div>
+                          </div>
+                          <span className={`cls-status-pill ${p.ready ? 'active' : ''}`}>{p.ready ? 'Ready' : 'Waiting'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="history-card" style={{ padding: 16 }}>
+                  <h3 style={{ margin: '0 0 10px' }}>Assessment Questions ({asmt?.questionCount ?? 0})</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {(asmt?.questions ?? []).map((q, idx) => (
+                      <div key={q.id} className="asmt-roster-row">
+                        <div><strong>Q{idx + 1}. {q.title}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{q.difficulty}</div></div>
+                        <span className="mono">{q.timeLimitMin}m • {q.marks}m</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'monitor' && (
+              <>
+                <div className="cls-tabs" style={{ borderBottom: 'none', paddingBottom: 0 }}>
+                  {(['all', 'active', 'completed', 'locked'] as const).map((f) => (
+                    <button key={f} type="button" className={`cls-tab ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)} style={{ textTransform: 'capitalize' }}>{f}</button>
+                  ))}
+                </div>
+                <div className="history-card">
+                  <div className="history-table-wrap">
+                    <table className="history-table">
+                      <thead><tr><th>Candidate</th><th>Question</th><th>Remaining</th><th>Done / Skip / T.O.</th><th>Alerts</th><th>Score</th><th>Status</th></tr></thead>
+                      <tbody>
+                        {filteredParts.map((p) => {
+                          const rem = p.currentQuestionDeadlineAt
+                            ? Math.max(0, Math.round((p.currentQuestionDeadlineAt - (nowMs + clockOffsetRef.current)) / 1000))
+                            : 0;
+                          return (
+                            <tr key={p.id} onClick={() => openFocus(p)}>
+                              <td><div className="cell-title">{p.displayName} {p.online ? '🟢' : '⚪'} {p.unreadFromCandidate > 0 && <span className="cls-badge-count">{p.unreadFromCandidate}</span>}</div></td>
+                              <td>{p.status === 'completed' ? 'Finished' : `Q${p.currentQuestionIndex + 1}/${asmt?.questionCount ?? 0}: ${p.currentQuestionTitle}`}</td>
+                              <td className="mono">{p.status === 'active' ? fmt(rem) : '—'}</td>
+                              <td className="mono">{p.completedCount} / {p.skippedCount} / {p.timedOutCount}</td>
+                              <td className="mono">{p.alertCount}</td>
+                              <td className="mono">{p.totalScore}/{p.maxScore}</td>
+                              <td><span className={`cls-status-pill ${p.status === 'active' ? 'active' : p.status === 'locked' ? 'ended' : ''}`}>{p.status}</span></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {tab === 'leaderboard' && (
+              <div className="history-card" style={{ padding: 16 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                  <strong>Results Leaderboard ({asmt?.settings.resultsReleased ? 'Published to Candidates' : 'Hidden from Candidates'})</strong>
+                  {!asmt?.settings.resultsReleased && (
+                    <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'release_results' })}>
+                      Release Results to Candidates
+                    </button>
+                  )}
+                </div>
+                <div className="history-table-wrap">
+                  <table className="history-table">
+                    <thead>
+                      <tr>
+                        <th>Rank</th>
+                        <th>Candidate</th>
+                        {(asmt?.questions ?? []).map((q, i) => <th key={q.id}>Q{i + 1} (/{q.marks})</th>)}
+                        <th>Total</th>
+                        <th>%</th>
+                        <th>Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {leaderboard.map((e) => (
+                        <tr key={e.participantId} onClick={() => { const p = participants.find((x) => x.id === e.participantId); if (p) openFocus(p); }}>
+                          <td><span className={`asmt-rank-badge r${e.rank}`}>{e.rank}</span></td>
+                          <td><strong>{e.displayName}</strong></td>
+                          {e.questionMarks.map((m, i) => <td key={i} className="mono">{m}</td>)}
+                          <td className="mono"><strong>{e.totalScore}/{e.maxScore}</strong></td>
+                          <td className="mono">{e.percentage}%</td>
+                          <td className="mono">{fmt(e.totalTimeSpentSec)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      <ConfirmDialog
+        open={confirmEnd}
+        title="End Assessment & Publish Leaderboard?"
+        message="All active candidates will have their current answers finalized immediately and the final leaderboard will be released."
+        confirmLabel="End & Release Results"
+        danger
+        onConfirm={() => {
+          setConfirmEnd(false);
+          sockRef.current?.emit('asmt:host_action', { action: 'end_all' });
+        }}
+        onCancel={() => setConfirmEnd(false)}
+      />
+    </div>
+  );
+};

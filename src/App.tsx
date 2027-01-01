@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
 import { AiInterviewView } from './components/AiInterviewView';
+import { AssessmentCandidateView } from './components/AssessmentCandidateView';
+import { AssessmentHostView } from './components/AssessmentHostView';
+import { AssessmentHubView } from './components/AssessmentHubView';
 import { AuthModal } from './components/AuthModal';
 import { ClassroomCandidateView } from './components/ClassroomCandidateView';
 import { ClassroomHostView } from './components/ClassroomHostView';
@@ -32,11 +35,19 @@ type AppRoute =
   | { page: 'classroom-hub' }
   | { page: 'classroom-host'; code: string }
   | { page: 'classroom-cand'; code: string }
+  | { page: 'assessment-hub' }
+  | { page: 'assessment-host'; code: string }
+  | { page: 'assessment-cand'; code: string }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  const ah = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)\/host/);
+  if (ah) return { page: 'assessment-host', code: ah[1].toUpperCase() };
+  const ac = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)/);
+  if (ac) return { page: 'assessment-cand', code: ac[1].toUpperCase() };
+  if (hash.startsWith('#/assessments')) return { page: 'assessment-hub' };
   const ch = hash.match(/^#\/classroom\/([A-Za-z0-9_-]+)\/host/);
   if (ch) return { page: 'classroom-host', code: ch[1].toUpperCase() };
   const cc = hash.match(/^#\/classroom\/([A-Za-z0-9_-]+)/);
@@ -387,6 +398,23 @@ export default function App() {
     setRoute({ page: 'classroom-cand', code: clean });
   };
 
+  const navigateAssessmentHub = () => {
+    window.location.hash = '#/assessments';
+    setRoute({ page: 'assessment-hub' });
+  };
+
+  const navigateAssessmentHost = (code: string) => {
+    const clean = code.toUpperCase();
+    window.location.hash = `#/assessments/${clean}/host`;
+    setRoute({ page: 'assessment-host', code: clean });
+  };
+
+  const navigateAssessmentCand = (code: string) => {
+    const clean = code.toUpperCase();
+    window.location.hash = `#/assessments/${clean}`;
+    setRoute({ page: 'assessment-cand', code: clean });
+  };
+
   const handleCreateRoom = async (payload: {
     title: string;
     candidateName: string;
@@ -617,6 +645,43 @@ export default function App() {
     return <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
+  if (route.page === 'assessment-hub') {
+    return (
+      <AssessmentHubView
+        user={user}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onOpenHost={navigateAssessmentHost}
+        onOpenCandidate={navigateAssessmentCand}
+      />
+    );
+  }
+
+  if (route.page === 'assessment-host') {
+    return (
+      <AssessmentHostView
+        key={route.code}
+        code={route.code}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateAssessmentHub}
+      />
+    );
+  }
+
+  if (route.page === 'assessment-cand') {
+    return (
+      <AssessmentCandidateView
+        key={route.code}
+        code={route.code}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onExit={navigateHome}
+      />
+    );
+  }
+
   if (route.page === 'classroom-hub') {
     return (
       <ClassroomHubView
@@ -683,6 +748,8 @@ export default function App() {
         onOpenAiInterview={navigateAiInterview}
         onOpenClassroom={navigateClassroomHub}
         onOpenClassroomCode={navigateClassroomCand}
+        onOpenAssessments={navigateAssessmentHub}
+        onOpenAssessmentCode={navigateAssessmentCand}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}

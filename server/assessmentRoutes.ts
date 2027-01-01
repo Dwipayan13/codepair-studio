@@ -1,0 +1,924 @@
+import crypto from 'node:crypto';
+import type { Express, Request } from 'express';
+import type { Server, Socket } from 'socket.io';
+import type { Language, UserProfile } from '../shared/types.js';
+import type { AssessmentSettings, QuestionAttemptRecord } from '../shared/assessmentTypes.js';
+import { verifyPassword } from './auth.js';
+import { generateAiCodeReview } from './ai.js';
+import {
+  addAssessmentMessage,
+  addAuditLog,
+  advanceExpiredQuestions,
+  buildLeaderboard,
+  buildLobbyEntries,
+  createAssessment,
+  deleteAssessment,
+  getAssessmentByCode,
+  getParticipantById,
+  getParticipantByToken,
+  getUnreadCountMap,
+  initAssessmentSchema,
+  initializeAttemptsForParticipant,
+  listAssessmentMessages,
+  listAssessmentsForCandidate,
+  listAssessmentsForOwner,
+  listParticipantRows,
+  listTemplates,
+  normalizeQuestions,
+  registerOrRestoreParticipant,
+  saveParticipant,
+  saveTemplate,
+  toParticipantPublic,
+  toPublicAssessment,
+  updateAssessment,
+} from './assessmentDb.js';
+
+function verifyHost(
+  codeOrId: string,
+  user: UserProfile | null,
+  hostKey: string | null | undefined
+): boolean {
+  const a = getAssessmentByCode(codeOrId);
+  if (!a) return false;
+  if (user && a.ownerUserId && a.ownerUserId === user.id) return true;
+  if (hostKey) {
+    const h = crypto.createHash('sha256').update(hostKey).digest('hex');
+    if (h === a.hostKeyHash) return true;
+  }
+  return false;
+}
+
+function parseKeysHeader(req: Request): Record<string, string> {
+  const raw = req.headers['x-assessment-host-keys'];
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'string' && v) out[k.toUpperCase()] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function registerAssessmentModule(
+  app: Express,
+  io: Server,
+  getSessionUser: (req: Request) => UserProfile | null
+): void {
+  initAssessmentSchema();
+
+  // Online socket presence: assessmentId -> Map<participantId, Set<socketId>>
+  const onlinePresence = new Map<string, Map<string, Set<string>>>();
+
+  const getOnlineIds = (assessmentId: string): Set<string> => {
+    const m = onlinePresence.get(assessmentId);
+    if (!m) return new Set();
+    const out = new Set<string>();
+    for (const [pid, socks] of m.entries()) {
+      if (socks.size > 0) out.add(pid);
+    }
+    return out;
+  };
+
+  const hostRoom = (id: string) => `asmt-host:${id}`;
+  const partRoom = (id: string, pid: string) => `asmt-part:${id}:${pid}`;
+  const allRoom = (id: string) => `asmt-all:${id}`;
+
+  const sweepAssessment = (assessmentId: string) => {
+    const a = getAssessmentByCode(assessmentId);
+    if (!a || a.status !== 'active') return;
+    const now = Date.now();
+    const rows = listParticipantRows(a.id);
+    for (const p of rows) {
+      const changed = advanceExpiredQuestions(a, p, now);
+      if (changed) {
+        const pub = toParticipantPublic(a, p, getOnlineIds(a.id), true);
+        io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+          assessment: toPublicAssessment(a, true),
+          participant: pub,
+          completedCountAll: listParticipantRows(a.id).filter((x) => x.status === 'completed').length,
+          totalCountAll: rows.length,
+        });
+      }
+    }
+  };
+
+  const emitLobbyAndHost = (assessmentId: string) => {
+    const a = getAssessmentByCode(assessmentId);
+    if (!a) return;
+    const onlineIds = getOnlineIds(a.id);
+    const unread = getUnreadCountMap(a.id);
+    const rows = listParticipantRows(a.id);
+    const lobbyEntries = buildLobbyEntries(a.id, onlineIds);
+    const hostParticipants = rows.map((p) => toParticipantPublic(a, p, onlineIds, true, unread));
+    const completedAll = rows.filter((p) => p.status === 'completed').length;
+
+    io.to(allRoom(a.id)).emit('asmt:lobby_update', {
+      assessment: toPublicAssessment(a, false),
+      lobby: lobbyEntries,
+      completedCountAll: completedAll,
+      totalCountAll: rows.length,
+    });
+    io.to(hostRoom(a.id)).emit('asmt:host_state', {
+      assessment: toPublicAssessment(a, true),
+      participants: hostParticipants,
+      leaderboard: buildLeaderboard(a, null, true),
+    });
+  };
+
+  const checkAutoEnd = (assessmentId: string) => {
+    const a = getAssessmentByCode(assessmentId);
+    if (!a || a.status !== 'active') return;
+    const rows = listParticipantRows(a.id);
+    if (rows.length > 0 && rows.every((p) => p.status === 'completed')) {
+      const updated = updateAssessment(a.id, { status: 'ended', endedAt: Date.now() });
+      if (updated) {
+        io.to(allRoom(a.id)).emit('asmt:assessment_ended', {
+          assessment: toPublicAssessment(updated, true),
+        });
+        emitLobbyAndHost(a.id);
+      }
+    }
+  };
+
+  // --- Periodic server-authoritative deadline sweep (every 2s for active assessments) ---
+  setInterval(() => {
+    for (const asmtId of onlinePresence.keys()) {
+      sweepAssessment(asmtId);
+      checkAutoEnd(asmtId);
+    }
+  }, 2000);
+
+  // --- REST API ---
+
+  // List assessments owned by user / host keys
+  app.get('/api/assessments', (req, res) => {
+    const user = getSessionUser(req);
+    const keys = parseKeysHeader(req);
+    const assessments = listAssessmentsForOwner(user?.id ?? null, keys);
+    res.json({ assessments });
+  });
+
+  // Candidate "My Assessments" history (authenticated)
+  app.get('/api/assessments/my-history', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to view your assessment history.' });
+      return;
+    }
+    res.json({ items: listAssessmentsForCandidate(user.id) });
+  });
+
+  // Templates CRUD (authenticated)
+  app.get('/api/assessments/templates', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to view templates.' });
+      return;
+    }
+    res.json({ templates: listTemplates(user.id) });
+  });
+
+  app.post('/api/assessments/templates', (req, res) => {
+    const user = getSessionUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to save assessment templates.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const tpl = saveTemplate({
+      ownerUserId: user.id,
+      name: String(body.name ?? body.title ?? 'Assessment Template'),
+      companyName: String(body.companyName ?? ''),
+      roundName: String(body.roundName ?? ''),
+      description: String(body.description ?? ''),
+      instructions: String(body.instructions ?? ''),
+      questions: body.questions,
+      settings: body.settings,
+    });
+    res.status(201).json({ template: tpl });
+  });
+
+  // Create Assessment Room
+  app.post('/api/assessments', (req, res) => {
+    const user = getSessionUser(req);
+    const body = req.body ?? {};
+    const { assessment, hostKey } = createAssessment({
+      ownerUserId: user?.id ?? null,
+      title: String(body.title ?? 'Timed Coding Assessment'),
+      companyName: typeof body.companyName === 'string' ? body.companyName : '',
+      roundName: typeof body.roundName === 'string' ? body.roundName : '',
+      description: typeof body.description === 'string' ? body.description : '',
+      instructorName: user?.name || String(body.instructorName ?? 'Interviewer'),
+      instructions: typeof body.instructions === 'string' ? body.instructions : '',
+      questions: body.questions,
+      settings: body.settings && typeof body.settings === 'object' ? (body.settings as Partial<AssessmentSettings>) : undefined,
+      password: typeof body.password === 'string' ? body.password : undefined,
+      scheduledStartAt: typeof body.scheduledStartAt === 'string' ? body.scheduledStartAt : null,
+    });
+    addAuditLog(assessment.id, null, 'room_created', `Assessment created (${assessment.questions.length} questions)`);
+    res.status(201).json({ assessment: toPublicAssessment(assessment, true), hostKey });
+  });
+
+  // Public info for lobby gate (NEVER leaks questions while in lobby!)
+  app.get('/api/assessments/:code', (req, res) => {
+    const a = getAssessmentByCode(req.params.code);
+    if (!a) {
+      res.status(404).json({ error: 'Assessment room not found.' });
+      return;
+    }
+    res.json({
+      assessment: toPublicAssessment(a, false),
+      lobby: buildLobbyEntries(a.id, getOnlineIds(a.id)),
+    });
+  });
+
+  // Delete Assessment (owner or host key only)
+  app.delete('/api/assessments/:code', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a) {
+      res.status(404).json({ error: 'Assessment not found.' });
+      return;
+    }
+    if (!verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    deleteAssessment(a.id);
+    res.json({ ok: true });
+  });
+
+  // Join waiting lobby (or restore session)
+  app.post('/api/assessments/:code/join', (req, res) => {
+    const a = getAssessmentByCode(req.params.code);
+    if (!a) {
+      res.status(404).json({ error: 'Assessment not found.' });
+      return;
+    }
+    if (a.expiresAt && new Date(a.expiresAt).getTime() < Date.now()) {
+      res.status(410).json({ error: 'This invitation link has expired.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const existingToken = typeof body.candidateToken === 'string' ? body.candidateToken : null;
+    const isRestore = Boolean(existingToken && getParticipantByToken(a.id, existingToken));
+
+    if (!isRestore && a.status === 'active' && !a.settings.allowLateJoin) {
+      res.status(403).json({ error: 'This assessment has already started and late joining is disabled.' });
+      return;
+    }
+    if (!isRestore && a.status === 'ended') {
+      res.status(403).json({ error: 'This assessment has already ended.' });
+      return;
+    }
+    if (!isRestore && a.passwordHash) {
+      const pw = typeof body.password === 'string' ? body.password : '';
+      if (!pw) {
+        res.status(401).json({ error: 'Room password required.', passwordRequired: true });
+        return;
+      }
+      if (!verifyPassword(pw, a.passwordHash)) {
+        res.status(401).json({ error: 'Incorrect room password.', passwordRequired: true });
+        return;
+      }
+    }
+
+    const user = getSessionUser(req);
+    const displayName = user?.name || String(body.displayName ?? '').trim();
+    if (!isRestore && !displayName) {
+      res.status(400).json({ error: 'Please enter your display name.' });
+      return;
+    }
+    if (!isRestore && listParticipantRows(a.id).length >= a.settings.maxCandidates) {
+      res.status(403).json({ error: 'Assessment room is at maximum capacity.' });
+      return;
+    }
+
+    const { participant, token, restored } = registerOrRestoreParticipant({
+      assessment: a,
+      existingToken,
+      userId: user?.id ?? null,
+      displayName: displayName || 'Candidate',
+      email: user?.email || (typeof body.email === 'string' ? body.email : ''),
+    });
+
+    // If late join while active, initialize attempts immediately from NOW
+    if (!restored && a.status === 'active' && a.settings.allowLateJoin && participant.attempts.length === 0) {
+      participant.attempts = initializeAttemptsForParticipant(a, Date.now());
+      participant.status = 'active';
+      saveParticipant(participant);
+    }
+    // Catch up any offline expired deadlines on restore!
+    if (restored && a.status === 'active') {
+      advanceExpiredQuestions(a, participant, Date.now());
+    }
+
+    emitLobbyAndHost(a.id);
+    const includeQuestions = a.status !== 'lobby';
+    res.status(restored ? 200 : 201).json({
+      assessment: toPublicAssessment(a, includeQuestions),
+      participant: toParticipantPublic(a, participant, getOnlineIds(a.id), includeQuestions),
+      candidateToken: token,
+      restored,
+      lobby: buildLobbyEntries(a.id, getOnlineIds(a.id)),
+    });
+  });
+
+  // Host dashboard snapshot
+  app.get('/api/assessments/:code/host', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a) {
+      res.status(404).json({ error: 'Assessment not found.' });
+      return;
+    }
+    if (!verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    sweepAssessment(a.id);
+    const onlineIds = getOnlineIds(a.id);
+    const unread = getUnreadCountMap(a.id);
+    res.json({
+      assessment: toPublicAssessment(a, true),
+      participants: listParticipantRows(a.id).map((p) => toParticipantPublic(a, p, onlineIds, true, unread)),
+      leaderboard: buildLeaderboard(a, null, true),
+    });
+  });
+
+  // Real Gemini AI post-submission evaluation (host only, honest 503 if unconfigured!)
+  app.post('/api/assessments/:code/participants/:pid/ai-eval', async (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const p = getParticipantById(a.id, req.params.pid);
+    if (!p) {
+      res.status(404).json({ error: 'Candidate not found.' });
+      return;
+    }
+    const qId = typeof req.body?.questionId === 'string' ? req.body.questionId : null;
+    const targetAtt = p.attempts.find((x) => (qId ? x.questionId === qId : x.status !== 'pending'));
+    if (!targetAtt) {
+      res.status(400).json({ error: 'No submitted attempt found for AI review.' });
+      return;
+    }
+    const aiRes = await generateAiCodeReview({
+      problemTitle: targetAtt.title,
+      language: targetAtt.language,
+      code: targetAtt.code || '// (empty submission)',
+      passedCount: targetAtt.passedCount,
+      totalCount: targetAtt.totalCount,
+    });
+    if (!aiRes.configured || !aiRes.review) {
+      res.status(503).json({
+        error: aiRes.message || 'AI evaluation service is not configured on this server. Your submissions are safely preserved for manual review.',
+      });
+      return;
+    }
+    targetAtt.aiFeedback = aiRes.review;
+    saveParticipant(p);
+    emitLobbyAndHost(a.id);
+    res.json({ ok: true, questionId: targetAtt.questionId, feedback: aiRes.review, model: aiRes.model });
+  });
+
+  // Secure CSV Export (header or HttpOnly cookie ONLY — rejects ?hostKey=!)
+  app.get('/api/assessments/:code/export/csv', (req, res) => {
+    if (typeof req.query.hostKey === 'string') {
+      res.status(400).json({ error: 'Credentials in URL query parameters are forbidden. Use x-host-key header.' });
+      return;
+    }
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a) {
+      res.status(404).json({ error: 'Assessment not found.' });
+      return;
+    }
+    if (!verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const lb = buildLeaderboard(a, null, true);
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Rank',
+      'Candidate',
+      ...a.questions.map((q, i) => `Q${i + 1}: ${q.title} (/${q.marks})`),
+      'Total',
+      'Max',
+      'Percentage',
+      'Solved',
+      'Time Spent (s)',
+      'Status',
+    ];
+    const rows = lb.map((e) => [
+      e.rank,
+      e.displayName,
+      ...e.questionMarks,
+      e.totalScore,
+      e.maxScore,
+      `${e.percentage}%`,
+      e.solvedCount,
+      e.totalTimeSpentSec,
+      e.status,
+    ]);
+    const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="assessment-${a.code}-results.csv"`);
+    res.send(csv);
+  });
+
+  // Candidate own state + leaderboard (when allowed!)
+  app.get('/api/assessments/:code/me', (req, res) => {
+    const token = typeof req.headers['x-candidate-token'] === 'string' ? req.headers['x-candidate-token'] : '';
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !token) {
+      res.status(401).json({ error: 'Valid candidate token required.' });
+      return;
+    }
+    const p = getParticipantByToken(a.id, token);
+    if (!p) {
+      res.status(401).json({ error: 'Session expired.' });
+      return;
+    }
+    advanceExpiredQuestions(a, p, Date.now());
+    const rows = listParticipantRows(a.id);
+    const canShowResults =
+      a.settings.resultsVisibility !== 'hidden' &&
+      (a.settings.resultsReleased || a.status === 'ended');
+    res.json({
+      assessment: toPublicAssessment(a, a.status !== 'lobby'),
+      participant: toParticipantPublic(a, p, getOnlineIds(a.id), a.status !== 'lobby'),
+      completedCountAll: rows.filter((x) => x.status === 'completed').length,
+      totalCountAll: rows.length,
+      leaderboard: canShowResults ? buildLeaderboard(a, p.id, false) : null,
+    });
+  });
+
+  // --- SOCKET.IO (`asmt:*`) ---
+  io.on('connection', (socket: Socket) => {
+    let joinedId: string | null = null;
+    let role: 'host' | 'candidate' | null = null;
+    let partId: string | null = null;
+
+    socket.on(
+      'asmt:join_host',
+      (payload: { code: string; hostKey?: string }, ack?: (res: unknown) => void) => {
+        const a = getAssessmentByCode(String(payload?.code ?? ''));
+        if (!a) {
+          ack?.({ ok: false, error: 'Assessment not found.' });
+          return;
+        }
+        const hostKey = typeof payload?.hostKey === 'string' ? payload.hostKey : null;
+        const fakeReq = { headers: { cookie: socket.handshake.headers.cookie ?? '' } } as Request;
+        const user = getSessionUser(fakeReq);
+        if (!verifyHost(a.id, user, hostKey)) {
+          ack?.({ ok: false, error: 'Unauthorized host credentials.' });
+          return;
+        }
+        joinedId = a.id;
+        role = 'host';
+        partId = null;
+        socket.join(hostRoom(a.id));
+        socket.join(allRoom(a.id));
+        sweepAssessment(a.id);
+        const onlineIds = getOnlineIds(a.id);
+        const unread = getUnreadCountMap(a.id);
+        ack?.({
+          ok: true,
+          assessment: toPublicAssessment(a, true),
+          participants: listParticipantRows(a.id).map((p) => toParticipantPublic(a, p, onlineIds, true, unread)),
+          leaderboard: buildLeaderboard(a, null, true),
+        });
+      }
+    );
+
+    socket.on(
+      'asmt:join_candidate',
+      (payload: { code: string; candidateToken: string }, ack?: (res: unknown) => void) => {
+        const a = getAssessmentByCode(String(payload?.code ?? ''));
+        if (!a || !payload?.candidateToken) {
+          ack?.({ ok: false, error: 'Invalid room or token.' });
+          return;
+        }
+        const p = getParticipantByToken(a.id, payload.candidateToken);
+        if (!p) {
+          ack?.({ ok: false, error: 'Session expired.' });
+          return;
+        }
+        joinedId = a.id;
+        role = 'candidate';
+        partId = p.id;
+        let m = onlinePresence.get(a.id);
+        if (!m) {
+          m = new Map();
+          onlinePresence.set(a.id, m);
+        }
+        let s = m.get(p.id);
+        if (!s) {
+          s = new Set();
+          m.set(p.id, s);
+        }
+        s.add(socket.id);
+        socket.join(partRoom(a.id, p.id));
+        socket.join(allRoom(a.id));
+
+        advanceExpiredQuestions(a, p, Date.now());
+        emitLobbyAndHost(a.id);
+
+        const rows = listParticipantRows(a.id);
+        const canShowResults =
+          a.settings.resultsVisibility !== 'hidden' && (a.settings.resultsReleased || a.status === 'ended');
+        ack?.({
+          ok: true,
+          assessment: toPublicAssessment(a, a.status !== 'lobby'),
+          participant: toParticipantPublic(a, p, getOnlineIds(a.id), a.status !== 'lobby'),
+          lobby: buildLobbyEntries(a.id, getOnlineIds(a.id)),
+          messages: listAssessmentMessages(a.id, p.id, false),
+          completedCountAll: rows.filter((x) => x.status === 'completed').length,
+          totalCountAll: rows.length,
+          leaderboard: canShowResults ? buildLeaderboard(a, p.id, false) : null,
+        });
+      }
+    );
+
+    // Candidate marks Ready / Fullscreen state in lobby
+    socket.on('asmt:cand_ready', (payload: { ready: boolean; fullscreen?: boolean }) => {
+      if (!joinedId || role !== 'candidate' || !partId) return;
+      const p = getParticipantById(joinedId, partId);
+      if (!p) return;
+      p.ready = Boolean(payload.ready);
+      if (payload.fullscreen !== undefined) p.fullscreen = Boolean(payload.fullscreen);
+      saveParticipant(p);
+      emitLobbyAndHost(joinedId);
+    });
+
+    // Host updates questions / timers / marks while in lobby
+    socket.on(
+      'asmt:host_update_config',
+      (payload: { questions?: unknown; settings?: Partial<AssessmentSettings> }, ack?: (res: unknown) => void) => {
+        if (!joinedId || role !== 'host') return;
+        const a = getAssessmentByCode(joinedId);
+        if (!a) return;
+        if (a.status !== 'lobby') {
+          ack?.({ ok: false, error: 'Questions are locked once the assessment starts.' });
+          return;
+        }
+        const updated = updateAssessment(a.id, {
+          questions: payload.questions ? normalizeQuestions(payload.questions) : a.questions,
+          settings: payload.settings ? { ...a.settings, ...payload.settings } : a.settings,
+        });
+        emitLobbyAndHost(a.id);
+        ack?.({ ok: true, assessment: updated ? toPublicAssessment(updated, true) : null });
+      }
+    );
+
+    // Host starts the round with synchronized 3-2-1 countdown & authoritative server timestamp!
+    socket.on('asmt:host_start', (_p: unknown, ack?: (res: unknown) => void) => {
+      if (!joinedId || role !== 'host') return;
+      const a = getAssessmentByCode(joinedId);
+      if (!a) return;
+      if (a.status !== 'lobby') {
+        ack?.({ ok: false, error: 'Assessment has already started.' });
+        return;
+      }
+      const countdownMs = 3000;
+      const startAt = Date.now() + countdownMs;
+      const updated = updateAssessment(a.id, {
+        status: 'starting',
+        countdownEndsAt: startAt,
+        startedAt: startAt,
+      });
+      if (!updated) return;
+
+      // Pre-initialize independent workspaces for all participants sharing the EXACT same startAt!
+      for (const p of listParticipantRows(a.id)) {
+        p.attempts = initializeAttemptsForParticipant(updated, startAt);
+        p.status = 'active';
+        p.currentQuestionIndex = 0;
+        saveParticipant(p);
+      }
+
+      io.to(allRoom(a.id)).emit('asmt:countdown', {
+        assessment: toPublicAssessment(updated, true),
+        countdownEndsAt: startAt,
+        serverNow: Date.now(),
+      });
+      ack?.({ ok: true, startsAt: startAt });
+
+      // Flip status to 'active' right when countdown completes
+      setTimeout(() => {
+        const cur = getAssessmentByCode(a.id);
+        if (!cur || cur.status !== 'starting') return;
+        const active = updateAssessment(a.id, { status: 'active' });
+        if (!active) return;
+        const onlineIds = getOnlineIds(a.id);
+        for (const p of listParticipantRows(a.id)) {
+          io.to(partRoom(a.id, p.id)).emit('asmt:started', {
+            assessment: toPublicAssessment(active, true),
+            participant: toParticipantPublic(active, p, onlineIds, true),
+          });
+        }
+        emitLobbyAndHost(a.id);
+      }, countdownMs + 50);
+    });
+
+    // Host controls: end assessment, release results, lock/unlock candidate, approve feedback, override marks
+    socket.on(
+      'asmt:host_action',
+      (payload: {
+        action: 'end_all' | 'release_results' | 'lock' | 'unlock' | 'approve_ai' | 'override_marks';
+        participantId?: string;
+        questionId?: string;
+        marks?: number;
+        feedback?: string;
+        reason?: string;
+      }) => {
+        if (!joinedId || role !== 'host') return;
+        const a = getAssessmentByCode(joinedId);
+        if (!a) return;
+
+        if (payload.action === 'end_all') {
+          const now = Date.now();
+          for (const p of listParticipantRows(a.id)) {
+            if (p.status !== 'completed') {
+              for (const at of p.attempts) {
+                if (at.status === 'active') {
+                  at.status = 'timed_out';
+                  at.submittedAt = now;
+                  at.timeSpentSec = at.startedAt ? Math.max(0, Math.round((now - at.startedAt) / 1000)) : 0;
+                  at.marksAwarded = at.totalCount > 0 ? Math.round((at.passedCount / at.totalCount) * at.marks * 100) / 100 : 0;
+                }
+              }
+              p.status = 'completed';
+              p.completedAt = new Date(now).toISOString();
+              saveParticipant(p);
+            }
+          }
+          const ended = updateAssessment(a.id, {
+            status: 'ended',
+            endedAt: now,
+            settings: { ...a.settings, resultsReleased: true },
+          });
+          if (ended) {
+            io.to(allRoom(a.id)).emit('asmt:assessment_ended', {
+              assessment: toPublicAssessment(ended, true),
+            });
+          }
+        } else if (payload.action === 'release_results') {
+          const upd = updateAssessment(a.id, {
+            settings: { ...a.settings, resultsReleased: true },
+          });
+          if (upd) {
+            io.to(allRoom(a.id)).emit('asmt:results_released', {
+              assessment: toPublicAssessment(upd, true),
+            });
+          }
+        } else if (payload.participantId) {
+          const p = getParticipantById(a.id, payload.participantId);
+          if (!p) return;
+          if (payload.action === 'lock') {
+            p.status = 'locked';
+            p.lockReason = payload.reason || 'Locked by interviewer';
+            saveParticipant(p);
+          } else if (payload.action === 'unlock') {
+            p.status = 'active';
+            p.lockReason = null;
+            saveParticipant(p);
+          } else if (payload.action === 'approve_ai' && payload.questionId) {
+            const at = p.attempts.find((x) => x.questionId === payload.questionId);
+            if (at) {
+              at.aiApproved = true;
+              saveParticipant(p);
+            }
+          } else if (payload.action === 'override_marks' && payload.questionId) {
+            const at = p.attempts.find((x) => x.questionId === payload.questionId);
+            if (at) {
+              if (typeof payload.marks === 'number' && Number.isFinite(payload.marks)) {
+                at.manualOverrideMarks = Math.max(0, Math.min(at.marks, payload.marks));
+              }
+              if (typeof payload.feedback === 'string') {
+                at.hostFeedback = payload.feedback.slice(0, 1500);
+              }
+              saveParticipant(p);
+            }
+          }
+          io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+            assessment: toPublicAssessment(a, true),
+            participant: toParticipantPublic(a, p, getOnlineIds(a.id), true),
+          });
+        }
+        emitLobbyAndHost(a.id);
+      }
+    );
+
+    // Candidate autosave code on current active question ONLY
+    socket.on(
+      'asmt:cand_code',
+      (payload: { language: Language; code: string; runCountDelta?: number; passedCount?: number; totalCount?: number }) => {
+        if (!joinedId || role !== 'candidate' || !partId) return;
+        const a = getAssessmentByCode(joinedId);
+        const p = getParticipantById(joinedId, partId);
+        if (!a || !p || a.status !== 'active') return;
+        if (advanceExpiredQuestions(a, p, Date.now())) {
+          io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+            assessment: toPublicAssessment(a, true),
+            participant: toParticipantPublic(a, p, getOnlineIds(a.id), true),
+          });
+          emitLobbyAndHost(a.id);
+          return;
+        }
+        if (p.status !== 'active') return;
+        const cur = p.attempts[p.currentQuestionIndex];
+        if (!cur || cur.status !== 'active') return;
+        const lang: Language = a.settings.allowedLanguages.includes(payload.language) ? payload.language : cur.language;
+        cur.language = lang;
+        if (typeof payload.code === 'string') {
+          cur.code = payload.code.slice(0, 100_000);
+          cur.drafts[lang] = cur.code;
+        }
+        if (payload.runCountDelta) cur.runCount += 1;
+        if (typeof payload.passedCount === 'number' && typeof payload.totalCount === 'number') {
+          cur.passedCount = Math.max(0, Math.min(payload.totalCount, Math.round(payload.passedCount)));
+          cur.totalCount = Math.max(0, Math.round(payload.totalCount));
+        }
+        saveParticipant(p);
+        io.to(hostRoom(a.id)).emit('asmt:host_part_update', toParticipantPublic(a, p, getOnlineIds(a.id), true));
+      }
+    );
+
+    // Submit & Next OR Skip Question (server-authoritative transition — next question gets FULL configured duration!)
+    const finishCurrentAndAdvance = (
+      mode: 'submit' | 'skip',
+      payload: { code?: string; language?: Language; passedCount?: number; totalCount?: number },
+      ack?: (res: unknown) => void
+    ) => {
+      if (!joinedId || role !== 'candidate' || !partId) return;
+      const a = getAssessmentByCode(joinedId);
+      const p = getParticipantById(joinedId, partId);
+      if (!a || !p || a.status !== 'active') {
+        ack?.({ ok: false, error: 'Assessment is not active.' });
+        return;
+      }
+      if (advanceExpiredQuestions(a, p, Date.now())) {
+        // Already timed out!
+        io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+          assessment: toPublicAssessment(a, true),
+          participant: toParticipantPublic(a, p, getOnlineIds(a.id), true),
+        });
+        ack?.({ ok: true, timedOutFirst: true, participant: toParticipantPublic(a, p, getOnlineIds(a.id), true) });
+        return;
+      }
+      if (p.status !== 'active') {
+        ack?.({ ok: false, error: 'Workspace is locked or completed.' });
+        return;
+      }
+      if (mode === 'skip' && !a.settings.allowSkip) {
+        ack?.({ ok: false, error: 'Skipping questions is disabled by the interviewer.' });
+        return;
+      }
+
+      const cur = p.attempts[p.currentQuestionIndex];
+      if (!cur || cur.status !== 'active') {
+        ack?.({ ok: false, error: 'No active question.' });
+        return;
+      }
+      const now = Date.now();
+      if (typeof payload.code === 'string') {
+        cur.code = payload.code.slice(0, 100_000);
+        if (payload.language) cur.language = payload.language;
+        cur.drafts[cur.language] = cur.code;
+      }
+      if (mode === 'submit') {
+        if (typeof payload.passedCount === 'number' && typeof payload.totalCount === 'number') {
+          cur.passedCount = Math.max(0, Math.min(payload.totalCount, Math.round(payload.passedCount)));
+          cur.totalCount = Math.max(0, Math.round(payload.totalCount));
+        }
+        cur.status = 'submitted';
+        cur.marksAwarded =
+          cur.totalCount > 0 ? Math.round((cur.passedCount / cur.totalCount) * cur.marks * 100) / 100 : 0;
+      } else {
+        cur.status = 'skipped';
+        cur.marksAwarded = 0;
+      }
+      cur.submittedAt = now;
+      cur.timeSpentSec = cur.startedAt ? Math.max(0, Math.round((now - cur.startedAt) / 1000)) : 0;
+      const unusedSec =
+        a.settings.transferUnusedTime && cur.deadlineAt
+          ? Math.max(0, Math.round((cur.deadlineAt - now) / 1000))
+          : 0;
+
+      const nextIdx = p.currentQuestionIndex + 1;
+      if (nextIdx < p.attempts.length) {
+        const next: QuestionAttemptRecord = p.attempts[nextIdx];
+        next.status = 'active';
+        next.startedAt = now;
+        next.deadlineAt = now + (next.timeLimitSec + unusedSec) * 1000;
+        p.currentQuestionIndex = nextIdx;
+      } else {
+        p.currentQuestionIndex = nextIdx;
+        p.status = 'completed';
+        p.completedAt = new Date(now).toISOString();
+        addAuditLog(a.id, p.id, 'candidate_completed', `${p.displayName} finished all questions`);
+      }
+      saveParticipant(p);
+
+      const pub = toParticipantPublic(a, p, getOnlineIds(a.id), true);
+      const rows = listParticipantRows(a.id);
+      io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+        assessment: toPublicAssessment(a, true),
+        participant: pub,
+        completedCountAll: rows.filter((x) => x.status === 'completed').length,
+        totalCountAll: rows.length,
+      });
+      checkAutoEnd(a.id);
+      emitLobbyAndHost(a.id);
+      ack?.({ ok: true, participant: pub });
+    };
+
+    socket.on('asmt:cand_submit_next', (payload: Record<string, unknown>, ack?: (res: unknown) => void) =>
+      finishCurrentAndAdvance('submit', payload, ack)
+    );
+    socket.on('asmt:cand_skip', (payload: Record<string, unknown>, ack?: (res: unknown) => void) =>
+      finishCurrentAndAdvance('skip', payload, ack)
+    );
+
+    // Monitoring events (fullscreen exit, visibility)
+    socket.on('asmt:cand_alert', (payload: { type: string }) => {
+      if (!joinedId || role !== 'candidate' || !partId) return;
+      const a = getAssessmentByCode(joinedId);
+      const p = getParticipantById(joinedId, partId);
+      if (!a || !p || p.status === 'completed') return;
+      if (payload.type === 'fullscreen_entered') {
+        p.fullscreen = true;
+      } else if (payload.type === 'fullscreen_exited') {
+        p.fullscreen = false;
+        p.alertCount += 1;
+        if (a.status === 'active' && a.settings.lockOnFullscreenExit) {
+          p.status = 'locked';
+          p.lockReason = 'Fullscreen exited.';
+        }
+      } else {
+        p.alertCount += 1;
+      }
+      saveParticipant(p);
+      addAuditLog(a.id, p.id, payload.type, `${p.displayName}: ${payload.type}`);
+      io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
+        assessment: toPublicAssessment(a, a.status !== 'lobby'),
+        participant: toParticipantPublic(a, p, getOnlineIds(a.id), a.status !== 'lobby'),
+      });
+      emitLobbyAndHost(a.id);
+    });
+
+    // Strictly isolated private chat
+    socket.on('asmt:private_msg', (payload: { participantId?: string; text: string }) => {
+      if (!joinedId || !role || !payload?.text?.trim()) return;
+      const a = getAssessmentByCode(joinedId);
+      if (!a) return;
+      const targetPid = role === 'host' ? payload.participantId : partId;
+      if (!targetPid) return;
+      const targetP = getParticipantById(a.id, targetPid);
+      if (!targetP) return;
+      const msg = addAssessmentMessage({
+        assessmentId: a.id,
+        participantId: targetPid,
+        senderRole: role,
+        senderName: role === 'host' ? a.instructorName : targetP.displayName,
+        text: payload.text,
+      });
+      io.to(hostRoom(a.id)).emit('asmt:private_msg', msg);
+      io.to(partRoom(a.id, targetPid)).emit('asmt:private_msg', msg);
+      if (role === 'candidate') emitLobbyAndHost(a.id);
+    });
+
+    socket.on('asmt:host_chat_fetch', (payload: { participantId: string }, ack?: (res: unknown) => void) => {
+      if (!joinedId || role !== 'host') return;
+      const messages = listAssessmentMessages(joinedId, payload.participantId, true);
+      emitLobbyAndHost(joinedId);
+      ack?.({ ok: true, messages });
+    });
+
+    socket.on('disconnect', () => {
+      if (joinedId && role === 'candidate' && partId) {
+        const m = onlinePresence.get(joinedId);
+        const s = m?.get(partId);
+        if (s) {
+          s.delete(socket.id);
+          if (s.size === 0) m?.delete(partId);
+        }
+        emitLobbyAndHost(joinedId);
+      }
+    });
+  });
+}

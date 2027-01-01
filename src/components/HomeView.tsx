@@ -43,6 +43,8 @@ interface HomeViewProps {
   onOpenAiInterview: () => void;
   onOpenClassroom?: () => void;
   onOpenClassroomCode?: (code: string) => void;
+  onOpenAssessments?: () => void;
+  onOpenAssessmentCode?: (code: string) => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -82,6 +84,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAiInterview,
   onOpenClassroom,
   onOpenClassroomCode,
+  onOpenAssessments,
+  onOpenAssessmentCode,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -233,6 +237,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
     if (!cleaned) return;
     if (cleaned.startsWith('CLS') && onOpenClassroomCode) {
       onOpenClassroomCode(cleaned);
+      return;
+    }
+    if (cleaned.startsWith('ASM') && onOpenAssessmentCode) {
+      onOpenAssessmentCode(cleaned);
       return;
     }
     onJoinRoom(cleaned, joinName.trim() || user?.name || 'Guest');
@@ -748,7 +756,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Intentionally host live rooms, schedule sessions, prepare private questions, and review reports.
               </p>
               <div className="dual-hub-actions">
-                <button type="button" className="btn sm primary" onClick={() => onOpenClassroom?.()}>
+                <button type="button" className="btn sm primary" onClick={() => onOpenAssessments?.()}>
+                  Timed Assessment (Multi-Q)
+                </button>
+                <button type="button" className="btn sm" onClick={() => onOpenClassroom?.()}>
                   Classroom / Proctored Exam
                 </button>
                 <button type="button" className="btn sm" onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}>
