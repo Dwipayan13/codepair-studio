@@ -2717,3 +2717,139 @@ body,
   flex-direction: column;
   gap: 8px;
 }
+
+/* Floating WebRTC Video/Audio Call Dock */
+.rtc-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  z-index: 90;
+  overflow: hidden;
+}
+
+.rtc-dock.minimized {
+  width: auto;
+  min-width: 190px;
+}
+
+.rtc-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.rtc-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+
+.rtc-meta {
+  font-size: 11px;
+  color: var(--dim);
+  font-family: var(--mono);
+}
+
+.rtc-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.rtc-join-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rtc-join-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rtc-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.rtc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.rtc-tile {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #060a11;
+  border: 1px solid var(--border);
+  aspect-ratio: 16 / 10;
+}
+
+.rtc-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rtc-tile.local .rtc-video {
+  transform: scaleX(-1);
+}
+
+.rtc-tile-label {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(6, 10, 17, 0.72);
+  color: #f1f5f9;
+  font-size: 10.5px;
+}
+
+.rtc-tile-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #fda4af;
+}
+
+.rtc-conn-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 10, 17, 0.65);
+  color: var(--muted);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.rtc-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}

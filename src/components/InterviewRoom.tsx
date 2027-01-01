@@ -25,6 +25,7 @@ import {
   Sparkles,
   Sun,
   Terminal,
+  Video,
   XCircle,
 } from 'lucide-react';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
@@ -47,6 +48,7 @@ import type {
 import { runCodeLocally } from '../utils/sandboxRunner';
 import { CodeEditor } from './CodeEditor';
 import { RubricPanel } from './RubricPanel';
+import { VideoPanel } from './VideoPanel';
 import { Whiteboard } from './Whiteboard';
 
 interface InterviewRoomProps {
@@ -81,6 +83,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const [confirmEndOpen, setConfirmEndOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [replayOpen, setReplayOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [callActive, setCallActive] = useState(false);
+  const [socketState, setSocketState] = useState<Socket | null>(null);
   const [editorFontSize, setEditorFontSize] = useState<number>(13.5);
   const [editorWrap, setEditorWrap] = useState<boolean>(false);
   const [room, setRoom] = useState<RoomPublicState | null>(null);
@@ -131,6 +136,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   useEffect(() => {
     const socket = io('/', { transports: ['websocket', 'polling'] });
     socketRef.current = socket;
+    setSocketState(socket);
 
     socket.on('connect', () => {
       setConnected(true);
@@ -701,6 +707,15 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             {isInterviewer ? 'Interviewer' : 'Candidate'}
           </span>
 
+          <button
+            className={`btn sm ${callActive ? 'primary' : ''}`}
+            onClick={() => setVideoOpen((v) => !v)}
+            title="Open peer-to-peer WebRTC video/audio call"
+          >
+            <Video size={13} />
+            {callActive ? 'In Call' : 'Call'}
+          </button>
+
           {(isInterviewer || isDemoShowcase) && (
             <button
               className="btn sm"
@@ -1206,6 +1221,14 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         interviewerKey={interviewerKey}
         candidateId={activeCandidateId}
         onClose={() => setReplayOpen(false)}
+      />
+
+      <VideoPanel
+        open={videoOpen}
+        socket={socketState}
+        userName={userName}
+        onClose={() => setVideoOpen(false)}
+        onCallStateChange={setCallActive}
       />
 
       {toast && <div className="toast-pill">{toast}</div>}

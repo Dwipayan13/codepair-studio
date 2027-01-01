@@ -231,6 +231,27 @@ async function start() {
     res.json(getExecutionStatus());
   });
 
+  // --- WebRTC ICE Configuration (Free Google STUN + optional TURN env vars) ---
+  app.get('/api/rtc/config', (_req, res) => {
+    const stunUrl = (process.env.STUN_URL ?? '').trim() || 'stun:stun.l.google.com:19302';
+    const turnUrl = (process.env.TURN_URL ?? '').trim();
+    const turnUsername = (process.env.TURN_USERNAME ?? '').trim();
+    const turnCredential = (process.env.TURN_CREDENTIAL ?? '').trim();
+    const hasTurn = Boolean(turnUrl && turnUsername && turnCredential);
+    const iceServers: Array<{ urls: string; username?: string; credential?: string }> = [
+      { urls: stunUrl },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ];
+    if (hasTurn) {
+      iceServers.push({
+        urls: turnUrl,
+        username: turnUsername,
+        credential: turnCredential,
+      });
+    }
+    res.json({ iceServers, turnConfigured: hasTurn });
+  });
+
   // --- AI Code Review Adapter (Gemini / OpenAI — never mocked) ---
   app.get('/api/ai/status', (_req, res) => {
     res.json(getAiStatus());
@@ -700,6 +721,24 @@ async function start() {
 
   // --- Socket.IO Real-Time Collaboration (Per-Candidate Isolated Workspaces) ---
   const lastSnapshotAt = new Map<string, number>();
+  type RtcPeerInfo = {
+    socketId: string;
+    name: string;
+    role: Role;
+    audio: boolean;
+    video: boolean;
+    screen: boolean;
+  };
+  const rtcPeers = new Map<string, Map<string, RtcPeerInfo>>();
+
+  const leaveRtcRoom = (roomId: string | null, socketId: string) => {
+    if (!roomId) return;
+    const roomRtc = rtcPeers.get(roomId);
+    if (!roomRtc || !roomRtc.has(socketId)) return;
+    roomRtc.delete(socketId);
+    io.to(roomId).emit('rtc:peer-left', { socketId });
+    if (roomRtc.size === 0) rtcPeers.delete(roomId);
+  };
 
   io.on('connection', (socket) => {
     let joinedRoomId: string | null = null;
@@ -739,6 +778,7 @@ async function start() {
         }
 
         if (joinedRoomId) {
+          leaveRtcRoom(joinedRoomId, socket.id);
           socket.leave(joinedRoomId);
           socket.leave(`int:${joinedRoomId}`);
           if (candidateId) socket.leave(workspaceChannel(joinedRoomId, candidateId));
@@ -1157,8 +1197,79 @@ async function start() {
       socket.emit('evaluation:saved', { updatedAt: new Date().toISOString() });
     });
 
+    socket.on(
+      'rtc:join',
+      (payload?: { audio?: boolean; video?: boolean; screen?: boolean }) => {
+        if (!joinedRoomId) return;
+        if (!rtcPeers.has(joinedRoomId)) rtcPeers.set(joinedRoomId, new Map());
+        const roomRtc = rtcPeers.get(joinedRoomId)!;
+        const existing = Array.from(roomRtc.values()).filter((p) => p.socketId !== socket.id);
+        const me: RtcPeerInfo = {
+          socketId: socket.id,
+          name: displayName,
+          role: isInterviewer ? 'interviewer' : 'candidate',
+          audio: Boolean(payload?.audio),
+          video: Boolean(payload?.video),
+          screen: Boolean(payload?.screen),
+        };
+        roomRtc.set(socket.id, me);
+        socket.emit('rtc:peers', existing);
+        socket.to(joinedRoomId).emit('rtc:peer-joined', me);
+      }
+    );
+
+    socket.on('rtc:leave', () => {
+      leaveRtcRoom(joinedRoomId, socket.id);
+    });
+
+    socket.on('rtc:media-state', (payload?: { audio?: boolean; video?: boolean; screen?: boolean }) => {
+      if (!joinedRoomId) return;
+      const roomRtc = rtcPeers.get(joinedRoomId);
+      const me = roomRtc?.get(socket.id);
+      if (!me) return;
+      me.audio = Boolean(payload?.audio);
+      me.video = Boolean(payload?.video);
+      me.screen = Boolean(payload?.screen);
+      socket.to(joinedRoomId).emit('rtc:media-state', {
+        socketId: socket.id,
+        audio: me.audio,
+        video: me.video,
+        screen: me.screen,
+      });
+    });
+
+    socket.on('rtc:offer', (payload: { to: string; sdp: unknown }) => {
+      if (!joinedRoomId || !payload?.to || !payload?.sdp) return;
+      if (!rtcPeers.get(joinedRoomId)?.has(payload.to)) return;
+      io.to(payload.to).emit('rtc:offer', {
+        from: socket.id,
+        name: displayName,
+        role: isInterviewer ? 'interviewer' : 'candidate',
+        sdp: payload.sdp,
+      });
+    });
+
+    socket.on('rtc:answer', (payload: { to: string; sdp: unknown }) => {
+      if (!joinedRoomId || !payload?.to || !payload?.sdp) return;
+      if (!rtcPeers.get(joinedRoomId)?.has(payload.to)) return;
+      io.to(payload.to).emit('rtc:answer', {
+        from: socket.id,
+        sdp: payload.sdp,
+      });
+    });
+
+    socket.on('rtc:ice', (payload: { to: string; candidate: unknown }) => {
+      if (!joinedRoomId || !payload?.to || !payload?.candidate) return;
+      if (!rtcPeers.get(joinedRoomId)?.has(payload.to)) return;
+      io.to(payload.to).emit('rtc:ice', {
+        from: socket.id,
+        candidate: payload.candidate,
+      });
+    });
+
     socket.on('disconnect', () => {
       if (!joinedRoomId) return;
+      leaveRtcRoom(joinedRoomId, socket.id);
       const roomMap = presence.get(joinedRoomId);
       if (roomMap) {
         roomMap.delete(socket.id);
