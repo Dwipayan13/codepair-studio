@@ -328,9 +328,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button type="button" className="nav-link-btn" onClick={onOpenSql}>SQL Lab</button>
           <button type="button" className="nav-link-btn" onClick={onOpenPractice}>Quiz</button>
           <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
-          {!isCandidateMode && (
-            <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
-          )}
+          <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
           <button type="button" className="nav-link-btn" onClick={onOpenDashboard}>Dashboard</button>
         </nav>
 
@@ -423,15 +421,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="btn primary lg"
                     onClick={() => onOpenSoloPractice(PROBLEM_BANK[0].id)}
                   >
-                    <Code2 size={15} /> Start Solo Practice
+                    <Code2 size={15} /> Solo Practice
                   </button>
                   {lastSoloProblem && (
                     <button
                       type="button"
                       className="btn lg"
+                      title={`Continue ${lastSoloProblem.title}`}
                       onClick={() => onOpenSoloPractice(lastSoloProblem.id)}
                     >
-                      <ArrowRight size={15} /> Continue: {lastSoloProblem.title}
+                      <ArrowRight size={15} /> Continue
                     </button>
                   )}
                   <button
@@ -439,14 +438,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="btn lg"
                     onClick={onOpenAiInterview}
                   >
-                    <Sparkles size={15} /> Practice with AI
+                    <Sparkles size={15} /> AI Interview
                   </button>
                   <button
                     type="button"
                     className="btn lg"
                     onClick={() => document.getElementById('join-room-code')?.focus()}
                   >
-                    <Users size={15} /> Join Interview
+                    <Users size={15} /> Join Room
                   </button>
                 </>
               ) : (
