@@ -15,13 +15,13 @@ import {
   LayoutGrid,
   List,
   Plus,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
 import { AppShell } from './AppShell';
 import { HeroPreview } from './HeroPreview';
+import { ROOM_TYPES } from '../data/roomCapabilities';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import {
   Language,
@@ -105,10 +105,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [roomsError, setRoomsError] = useState<string | null>(null);
-  const [execStatus, setExecStatus] = useState<{ configured: boolean; provider: string | null } | null>(null);
 
-  // Create room form (no hardcoded personal names!)
-  const [title, setTitle] = useState('Technical Interview');
+  // Kept only for Problem Card "Use in Interview" modal shortcut
   const [interviewerName, setInterviewerName] = useState(() => {
     try {
       return localStorage.getItem('codepair:hostName') || '';
@@ -116,14 +114,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       return '';
     }
   });
-  const [candidateName, setCandidateName] = useState('');
-  const [problemId, setProblemId] = useState(PROBLEM_BANK[0].id);
-  const [language, setLanguage] = useState<Language>('javascript');
-  const [durationMin, setDurationMin] = useState<number>(PROBLEM_BANK[0].timeLimitMin);
-  const [roomPassword, setRoomPassword] = useState('');
-  const [expiresInHours, setExpiresInHours] = useState<number>(0);
   const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
   const createLockRef = useRef(false);
 
   // Join room form
@@ -189,10 +180,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   useEffect(() => {
     loadRooms();
-    fetch('/api/execute/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setExecStatus(d))
-      .catch(() => {});
     if (user) {
       fetch('/api/bookmarks', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : null))
@@ -231,38 +218,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const data = await res.json();
       setBookmarkedIds(data.bookmarkedIds ?? []);
       showToast(data.bookmarked ? 'Added to bookmarks' : 'Removed from bookmarks');
-    }
-  };
-
-  // Auto-sync recommended duration when user changes problem
-  const handleSelectProblem = (nextId: string) => {
-    setProblemId(nextId);
-    const prob = findProblem(nextId);
-    setDurationMin(prob.timeLimitMin);
-  };
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (createLockRef.current) return;
-    createLockRef.current = true;
-    setCreating(true);
-    setCreateError(null);
-    try {
-      await onCreateRoom({
-        title: title.trim() || 'Technical Interview',
-        candidateName: candidateName.trim() || 'Candidate',
-        interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
-        problemId,
-        language,
-        durationMin: Math.max(5, Math.min(180, Number(durationMin) || 30)),
-        roomPassword: roomPassword.trim() || undefined,
-        expiresInHours: expiresInHours > 0 ? expiresInHours : undefined,
-      });
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Unable to create room.');
-    } finally {
-      setCreating(false);
-      createLockRef.current = false;
     }
   };
 
@@ -350,7 +305,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const sampleRooms = rooms.filter((r) => r.isSample);
   const myRooms = rooms.filter((r) => !r.isSample);
-  const selectedProblem = findProblem(problemId);
   const isCandidateMode = workspaceMode === 'candidate';
   const lastSoloProblemId = (() => {
     try {
@@ -560,141 +514,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </section>
 
-        {/* Interviewer Room Creator (shown only in Interviewer Workspace, never cluttering Candidate Home) */}
+        {/* Interviewer Room Discovery Hub (replaces bare default form so hosts discover ALL 6 room types!) */}
         {!isCandidateMode && (
-          <section style={{ marginTop: 18 }}>
-            <form id="create-room-form" onSubmit={handleCreate} className="create-card">
-            <div className="create-head">
-              <h2>Create Interview Room</h2>
-              <span className="chip-green">Private Host</span>
-            </div>
-
-            <label className="field">
-              <span>Session Title</span>
-              <input
-                type="text"
-                className="input"
-                placeholder="e.g. Backend Technical Screen"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-              />
-            </label>
-
-            <div className="field-row">
-              <label className="field">
-                <span>Your Name (Interviewer)</span>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Enter your name"
-                  value={user ? user.name : interviewerName}
-                  onChange={(e) => setInterviewerName(e.target.value)}
-                  readOnly={Boolean(user)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Candidate Name (optional)</span>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Guests enter on join"
-                  value={candidateName}
-                  onChange={(e) => setCandidateName(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <label className="field">
-              <span>Initial Problem ({selectedProblem.timeLimitMin}m recommended)</span>
-              <select
-                className="input"
-                value={problemId}
-                onChange={(e) => handleSelectProblem(e.target.value)}
-              >
-                {PROBLEM_BANK.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    [{p.difficulty}] {p.title} ({p.timeLimitMin}m)
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <div className="field-row">
-              <label className="field">
-                <span>Language</span>
-                <select
-                  className="input"
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as Language)}
-                >
-                  <option value="javascript">JavaScript (Live Tests)</option>
-                  <option value="python">Python 3 (Live Tests)</option>
-                  <option value="java">
-                    {execStatus?.configured ? 'Java (Remote Run)' : 'Java (Basic Structure Check)'}
-                  </option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Duration (minutes)</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  min={5}
-                  max={180}
-                  value={durationMin}
-                  onChange={(e) => setDurationMin(Number(e.target.value))}
-                  required
-                />
-              </label>
-            </div>
-
-            <div className="field-row">
-              <label className="field">
-                <span>Room Password (optional)</span>
-                <input
-                  type="password"
-                  className="input"
-                  placeholder="Leave blank for open invite"
-                  value={roomPassword}
-                  onChange={(e) => setRoomPassword(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span>Invite Link Expiry</span>
-                <select
-                  className="input"
-                  value={expiresInHours}
-                  onChange={(e) => setExpiresInHours(Number(e.target.value))}
-                >
-                  <option value={0}>Never expires</option>
-                  <option value={24}>24 hours</option>
-                  <option value={72}>72 hours</option>
-                  <option value={168}>7 days</option>
-                </select>
-              </label>
-            </div>
-
-            {language === 'java' && !execStatus?.configured && (
-              <div className="form-hint">
-                JavaScript and Python 3 execute live in-browser with full automated tests. Live Java compilation activates when a remote execution API (or self-hosted Piston/Judge0) is configured on the server.
+          <section id="create-room-form" style={{ margin: '18px 0 8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 22 }}>What would you like to host today?</h2>
+                <p className="muted" style={{ margin: '3px 0 0', fontSize: 13.5 }}>
+                  Choose the right experience for your interview, assessment, classroom or coding competition.
+                </p>
               </div>
-            )}
-
-            {createError && <div className="form-error">{createError}</div>}
-
-            <button type="submit" className="btn primary lg" disabled={creating}>
-              <Plus size={16} />
-              {creating ? 'Creating room...' : 'Create Shareable Room'}
-            </button>
-
-            <div className="create-foot">
-              <ShieldCheck size={13} />
-              Every candidate gets an isolated workspace. Only you can change problems, control the timer, or view private scorecards.
+              <button type="button" className="btn sm primary" onClick={() => onOpenCreateHub?.()}>
+                Open Full Creation Center &amp; Compare <ArrowRight size={13} />
+              </button>
             </div>
-          </form>
-        </section>
+            <div className="v3-room-grid">
+              {ROOM_TYPES.map((r) => (
+                <div key={r.id} className="v3-room-card" style={{ borderTopColor: r.accent, padding: 15 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 14.5 }}>{r.name}</strong>
+                    <span className="lang-pill" style={{ fontSize: 10.5, color: r.accent }}>{r.badge}</span>
+                  </div>
+                  <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>{r.shortDesc}</p>
+                  <div style={{ fontSize: 11.5, color: 'var(--dim)' }}>{r.capacityLabel}</div>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ marginTop: 'auto' }}
+                    onClick={() => {
+                      if (r.id === 'assessment' || r.id === 'contest') onOpenAssessments?.();
+                      else if (r.id === 'proctored' || r.id === 'teaching') onOpenClassroom?.();
+                      else onOpenCreateHub?.();
+                    }}
+                  >
+                    {r.cta} <ArrowRight size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Candidate Quick Hub: Assessments & Learning Progress (mirrors Interviewer dual bar without changing navbar!) */}
@@ -1051,7 +909,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             e.stopPropagation();
                             setInterviewTarget({ id: p.id, title: p.title, timeLimitMin: p.timeLimitMin });
                             setInterviewTitle(`${p.title} Interview`);
-                            setInterviewLang(language);
+                            setInterviewLang('javascript');
                             setInterviewDuration(p.timeLimitMin);
                           }}
                           title="Intentionally create a live interview room with this problem"
@@ -1316,15 +1174,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
     </AppShell>
   );
 
-  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number, pLang: Language = language) {
+  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number, pLang: Language = 'javascript') {
     if (createLockRef.current) return;
     createLockRef.current = true;
     setCreating(true);
-    setCreateError(null);
     try {
       await onCreateRoom({
         title: pTitle,
-        candidateName: candidateName.trim() || 'Candidate',
+        candidateName: 'Candidate',
         interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
         problemId: pId,
         language: pLang,

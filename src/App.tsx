@@ -708,16 +708,17 @@ export default function App() {
     return (
       <Suspense fallback={PAGE_FALLBACK}>
         <CreateRoomHubView
+          user={user}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onSelectOneToOne={() => {
             switchWorkspace('interviewer');
             navigateHome();
-            window.setTimeout(() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' }), 80);
           }}
           onSelectClassroom={navigateClassroomHub}
           onSelectAssessment={navigateAssessmentHub}
+          onCreateQuickRoom={handleCreateRoom}
         />
       </Suspense>
     );
