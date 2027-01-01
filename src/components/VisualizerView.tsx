@@ -32,6 +32,7 @@ import type { ThemeMode } from '../App';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 import { VisualizerStructures } from './VisualizerStructures';
+import { VisualizerCodeLab } from './VisualizerCodeLab';
 
 interface VisualizerViewProps {
   theme: ThemeMode;
@@ -87,7 +88,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [showRight, setShowRight] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [learningMode, setLearningMode] = useState<LearningMode>('standard');
-  const [viewMode, setViewMode] = useState<'core' | 'labs'>('core');
+  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'code'>('core');
   const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
 
   // Input state
@@ -260,6 +261,15 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName ?? '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Escape' && fullscreen) {
+        setFullscreen(false);
+        return;
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        setFullscreen((v) => !v);
+        return;
+      }
+      if (viewMode !== 'core') return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (safeIdx >= trace.length - 1) { setStepIdx(0); setPlaying(true); }
@@ -274,15 +284,11 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         e.preventDefault(); setPlaying(false); setStepIdx(trace.length - 1);
       } else if (e.key === 'r' || e.key === 'R') {
         setPlaying(false); setStepIdx(0);
-      } else if (e.key === 'f' || e.key === 'F') {
-        setFullscreen((v) => !v);
-      } else if (e.key === 'Escape' && fullscreen) {
-        setFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [safeIdx, trace.length, fullscreen]);
+  }, [safeIdx, trace.length, fullscreen, viewMode]);
 
   const toggleFav = (e: React.MouseEvent, key: AlgoKey) => {
     e.stopPropagation();
@@ -390,8 +396,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         </div>
         <div className="vz2-top-right">
           <div className="vz2-mode-pills" role="group" aria-label="Visualizer section">
-            <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => setViewMode('core')}>Core (14)</button>
-            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => setViewMode('labs')}>DS / DP / Trees (8)</button>
+            <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => { setViewMode('core'); }}>Core (14)</button>
+            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (8)</button>
+            <button type="button" className={viewMode === 'code' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('code'); }}>My Code</button>
           </div>
           {viewMode === 'core' && (
             <div className="vz2-mode-pills" role="group" aria-label="Learning mode">
@@ -402,12 +409,16 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
               ))}
             </div>
           )}
-          <button type="button" className="btn sm" onClick={() => setShowLeft((v) => !v)} title="Toggle algorithm library">
-            {showLeft ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
-          </button>
-          <button type="button" className="btn sm" onClick={() => setShowRight((v) => !v)} title="Toggle code & inspector">
-            {showRight ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-          </button>
+          {viewMode === 'core' && (
+            <>
+              <button type="button" className="btn sm" onClick={() => setShowLeft((v) => !v)} title="Toggle algorithm library">
+                {showLeft ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setShowRight((v) => !v)} title="Toggle code & inspector">
+                {showRight ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+              </button>
+            </>
+          )}
           <button type="button" className="btn sm" onClick={() => setFullscreen((v) => !v)} title="Fullscreen (F)">
             {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
@@ -417,6 +428,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
 
       {viewMode === 'labs' ? (
         <VisualizerStructures />
+      ) : viewMode === 'code' ? (
+        <VisualizerCodeLab />
       ) : (
       <div className={`vz2-workspace ${!showLeft ? 'no-left' : ''} ${!showRight ? 'no-right' : ''}`}>
         {/* LEFT SIDEBAR — Searchable, Categorized Algorithm Library */}

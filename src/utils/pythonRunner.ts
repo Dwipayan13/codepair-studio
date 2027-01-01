@@ -1,4 +1,5 @@
 import type { Problem, RunOutput, TestCaseResult } from '../../shared/types';
+import type { TraceFrame, TraceResult, TraceStep, TraceVarDiff } from '../visualizer/codeTracer';
 
 interface PyodideInstance {
   runPythonAsync: (code: string) => Promise<unknown>;
@@ -237,6 +238,259 @@ json.dumps({
       ranBy,
       ranAt,
       status: 'error',
+    };
+  }
+}
+
+/**
+ * Traces real CPython 3 execution line-by-line inside browser Pyodide WASM
+ * using sys.settrace (isolated client-side sandbox, zero backend execution).
+ */
+export async function tracePythonInBrowser(
+  code: string,
+  maxSteps = 300
+): Promise<TraceResult> {
+  const t0 = performance.now();
+  const cappedSteps = Math.min(Math.max(maxSteps, 10), 600);
+
+  try {
+    const pyodide = await getPyodide();
+    const execStart = performance.now();
+
+    pyodide.globals.set('_cp_tr_code', code);
+    pyodide.globals.set('_cp_tr_max', cappedSteps);
+
+    const harness = `
+import io, json, sys, types
+
+class _CpTraceLimit(Exception):
+    pass
+
+_cp_tr_out = io.StringIO()
+_cp_tr_old_out = sys.stdout
+_cp_tr_steps = []
+_cp_tr_trunc = False
+_cp_tr_err = None
+_cp_tr_prev = {}
+_cp_tr_lines = _cp_tr_code.splitlines()
+
+def _cp_tr_fmt(v, depth=0):
+    try:
+        if isinstance(v, (int, float, bool)) or v is None:
+            return repr(v)
+        if isinstance(v, str):
+            return repr(v) if len(v) <= 60 else repr(v[:57] + "...")
+        if depth >= 2:
+            if isinstance(v, (list, tuple, set, dict)):
+                return f"{type(v).__name__}({len(v)})"
+            return repr(v)[:40]
+        if isinstance(v, list):
+            parts = [_cp_tr_fmt(x, depth + 1) for x in v[:20]]
+            if len(v) > 20:
+                parts.append(f"+{len(v) - 20}")
+            return "[" + ", ".join(parts) + "]"
+        if isinstance(v, tuple):
+            parts = [_cp_tr_fmt(x, depth + 1) for x in v[:20]]
+            return "(" + ", ".join(parts) + ")"
+        if isinstance(v, set):
+            parts = [_cp_tr_fmt(x, depth + 1) for x in list(v)[:12]]
+            return "{" + ", ".join(parts) + "}"
+        if isinstance(v, dict):
+            parts = [f"{_cp_tr_fmt(k, depth+1)}: {_cp_tr_fmt(val, depth+1)}" for k, val in list(v.items())[:12]]
+            if len(v) > 12:
+                parts.append("...")
+            return "{" + ", ".join(parts) + "}"
+        return repr(v)[:80]
+    except Exception:
+        return "<unprintable>"
+
+def _cp_tr_nums(v):
+    if isinstance(v, (list, tuple)) and 0 < len(v) <= 20:
+        out = []
+        for x in v:
+            if isinstance(x, bool) or not isinstance(x, (int, float)):
+                return None
+            if x != x or x == float("inf") or x == float("-inf"):
+                return None
+            out.append(float(x) if isinstance(x, float) else int(x))
+        return out
+    return None
+
+def _cp_tr_locals(frame):
+    out = {}
+    nums = {}
+    for k, v in frame.f_locals.items():
+        if k.startswith("_") or k.startswith("__"):
+            continue
+        if isinstance(v, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)):
+            continue
+        out[k] = _cp_tr_fmt(v)
+        arr_n = _cp_tr_nums(v)
+        if arr_n is not None:
+            nums[k] = arr_n
+    return out, nums
+
+def _cp_tr_stack(frame):
+    frames = []
+    cur = frame
+    while cur is not None:
+        if cur.f_code.co_filename == "<user_code>":
+            loc, _ = _cp_tr_locals(cur)
+            name = "<global>" if cur.f_code.co_name == "<module>" else cur.f_code.co_name
+            frames.append({"name": name, "line": cur.f_lineno, "locals": loc})
+        cur = cur.f_back
+    return frames
+
+def _cp_tr_hook(frame, event, arg):
+    global _cp_tr_trunc
+    if frame.f_code.co_filename != "<user_code>":
+        return None
+    if len(_cp_tr_steps) >= _cp_tr_max:
+        _cp_tr_trunc = True
+        raise _CpTraceLimit()
+    func = "<global>" if frame.f_code.co_name == "<module>" else frame.f_code.co_name
+    line = max(1, frame.f_lineno)
+    src_line = _cp_tr_lines[line - 1].strip() if 0 <= line - 1 < len(_cp_tr_lines) else f"Line {line}"
+    loc, nums = _cp_tr_locals(frame)
+    stack = _cp_tr_stack(frame)
+    frame_key = f"{len(stack)}:{func}"
+    prev_map = _cp_tr_prev.get(frame_key, {})
+    vars_list = []
+    for k, val in loc.items():
+        entry = {"name": k, "value": val}
+        if k in prev_map and prev_map[k] != val:
+            entry["prev"] = prev_map[k]
+        if k in nums:
+            entry["isArray"] = True
+            entry["arrayNums"] = nums[k]
+        vars_list.append(entry)
+    _cp_tr_prev[frame_key] = dict(loc)
+
+    ev = event
+    extra = {}
+    if event == "call":
+        expl = f"Enter {func}()"
+    elif event == "return":
+        ret_s = _cp_tr_fmt(arg)
+        expl = f"Return {ret_s} from {func}()"
+        extra["returnValue"] = ret_s
+    elif event == "exception":
+        exc_type, exc_val, _ = arg
+        if exc_type is _CpTraceLimit:
+            return None
+        err_s = f"{exc_type.__name__}: {exc_val}"
+        expl = err_s
+        extra["error"] = err_s
+    else:
+        ev = "line"
+        expl = f"Execute: {src_line}"
+
+    step = {
+        "stepIndex": len(_cp_tr_steps),
+        "line": line,
+        "event": ev,
+        "func": func,
+        "explanation": expl,
+        "stack": stack,
+        "vars": vars_list,
+        "stdout": _cp_tr_out.getvalue(),
+    }
+    step.update(extra)
+    _cp_tr_steps.append(step)
+    return _cp_tr_hook
+
+_cp_ns = {"__name__": "__main__"}
+try:
+    _cp_compiled = compile(_cp_tr_code, "<user_code>", "exec")
+    sys.stdout = _cp_tr_out
+    sys.settrace(_cp_tr_hook)
+    exec(_cp_compiled, _cp_ns)
+except _CpTraceLimit:
+    _cp_tr_trunc = True
+except SyntaxError as e:
+    _cp_tr_err = f"SyntaxError (line {e.lineno or 1}): {e.msg}"
+    _cp_tr_steps.append({
+        "stepIndex": len(_cp_tr_steps),
+        "line": int(e.lineno or 1),
+        "event": "exception",
+        "func": "<parse>",
+        "explanation": _cp_tr_err,
+        "stack": [{"name": "<global>", "line": int(e.lineno or 1), "locals": {}}],
+        "vars": [],
+        "stdout": _cp_tr_out.getvalue(),
+        "error": _cp_tr_err,
+    })
+except Exception as e:
+    _cp_tr_err = f"{type(e).__name__}: {e}"
+finally:
+    sys.settrace(None)
+    sys.stdout = _cp_tr_old_out
+
+json.dumps({
+    "ok": _cp_tr_err is None,
+    "steps": _cp_tr_steps,
+    "stdout": _cp_tr_out.getvalue(),
+    "error": _cp_tr_err,
+    "truncated": _cp_tr_trunc,
+})
+`;
+
+    try {
+      const rawJson = String(await pyodide.runPythonAsync(harness));
+      const parsed = JSON.parse(rawJson) as {
+        ok: boolean;
+        steps: Array<{
+          stepIndex: number;
+          line: number;
+          event: TraceStep['event'];
+          func: string;
+          explanation: string;
+          stack: TraceFrame[];
+          vars: TraceVarDiff[];
+          stdout: string;
+          returnValue?: string;
+          error?: string;
+        }>;
+        stdout: string;
+        error: string | null;
+        truncated: boolean;
+      };
+      return {
+        ok: parsed.ok,
+        language: 'python',
+        steps: parsed.steps,
+        stdout: parsed.stdout,
+        error: parsed.error ?? undefined,
+        truncated: parsed.truncated,
+        runtimeLabel: 'Pyodide WASM (CPython sys.settrace)',
+        durationMs: Math.round(performance.now() - execStart),
+      };
+    } finally {
+      pyodide.globals.delete('_cp_tr_code');
+      pyodide.globals.delete('_cp_tr_max');
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to trace Python 3 in browser.';
+    return {
+      ok: false,
+      language: 'python',
+      steps: [
+        {
+          stepIndex: 0,
+          line: 1,
+          event: 'exception',
+          func: '<runtime>',
+          explanation: message,
+          stack: [{ name: '<global>', line: 1, locals: {} }],
+          vars: [],
+          stdout: '',
+          error: message,
+        },
+      ],
+      stdout: '',
+      error: message,
+      runtimeLabel: 'Pyodide WASM (CPython sys.settrace)',
+      durationMs: Math.round(performance.now() - t0),
     };
   }
 }
