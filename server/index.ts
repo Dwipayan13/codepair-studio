@@ -1373,6 +1373,26 @@ async function start() {
       socket.to(joinedRoomId).emit('typing:chat', { author: displayName });
     });
 
+    socket.on('cursor:update', (pos: { line: number; col: number; offset: number }) => {
+      if (!joinedRoomId || !pos) return;
+      const cid = activeWorkspaceId();
+      const payload = {
+        socketId: socket.id,
+        author: displayName,
+        role: isInterviewer ? 'interviewer' : 'candidate',
+        line: Math.max(1, Math.min(10000, Math.floor(Number(pos.line) || 1))),
+        col: Math.max(1, Math.min(1000, Math.floor(Number(pos.col) || 1))),
+        offset: Math.max(0, Math.min(200000, Math.floor(Number(pos.offset) || 0))),
+        candidateId: cid ?? undefined,
+      };
+      if (cid) {
+        socket.to(workspaceChannel(joinedRoomId, cid)).emit('cursor:sync', payload);
+        socket.to(`int:${joinedRoomId}`).emit('cursor:sync', payload);
+      } else {
+        socket.to(joinedRoomId).emit('cursor:sync', payload);
+      }
+    });
+
     socket.on('evaluation:update', (evalState: EvaluationState) => {
       if (!joinedRoomId || !isInterviewer || !evalState) return;
       const cid = focusedCandidateId;

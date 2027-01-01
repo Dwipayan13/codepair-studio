@@ -47,7 +47,7 @@ import type {
 } from '../../shared/types';
 import { runCodeLocally } from '../utils/sandboxRunner';
 import { isPyodideLoaded, runPythonInBrowser } from '../utils/pythonRunner';
-import { CodeEditor } from './CodeEditor';
+import { CodeEditor, type RemoteCursorInfo } from './CodeEditor';
 import { RubricPanel } from './RubricPanel';
 import { VideoPanel } from './VideoPanel';
 import { Whiteboard } from './Whiteboard';
@@ -107,6 +107,18 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const [mobilePane, setMobilePane] = useState<'left' | 'editor' | 'rubric'>('editor');
   const [codeTyper, setCodeTyper] = useState<string | null>(null);
   const [chatTyper, setChatTyper] = useState<string | null>(null);
+  const [remoteCursors, setRemoteCursors] = useState<RemoteCursorInfo[]>([]);
+  const [extraFiles, setExtraFiles] = useState<Array<{ id: string; name: string; content: string }>>(() => {
+    try {
+      const raw = localStorage.getItem(`codepair:files:${roomId.toUpperCase()}`);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeFileId, setActiveFileId] = useState<string>('main');
+  const [deleteFileId, setDeleteFileId] = useState<string | null>(null);
+  const lastCursorEmitRef = useRef<number>(0);
   const codeTyperTimerRef = useRef<number | null>(null);
   const chatTyperTimerRef = useRef<number | null>(null);
   const lastCodeTypingEmitRef = useRef<number>(0);
@@ -352,6 +364,38 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       if (chatTyperTimerRef.current) window.clearTimeout(chatTyperTimerRef.current);
       chatTyperTimerRef.current = window.setTimeout(() => setChatTyper(null), 1800);
     });
+
+    socket.on(
+      'cursor:sync',
+      (payload: {
+        socketId: string;
+        author: string;
+        role: Role;
+        line: number;
+        col: number;
+        offset: number;
+        candidateId?: string;
+      }) => {
+        if (payload.candidateId && activeCidRef.current && payload.candidateId !== activeCidRef.current) {
+          return;
+        }
+        const color = payload.role === 'interviewer' ? '#38bdf8' : '#a78bfa';
+        setRemoteCursors((prev) => {
+          const rest = prev.filter((c) => c.socketId !== payload.socketId);
+          return [
+            ...rest,
+            {
+              socketId: payload.socketId,
+              author: payload.author,
+              color,
+              line: payload.line,
+              col: payload.col,
+              offset: payload.offset,
+            },
+          ];
+        });
+      }
+    );
 
     return () => {
       socket.disconnect();
@@ -632,6 +676,61 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
     handleCodeChange(starter);
     flash('Reset to starter code');
   };
+
+  const handleAddExtraFile = () => {
+    const ext = room?.language === 'python' ? 'py' : room?.language === 'java' ? 'java' : 'js';
+    const nextFile = {
+      id: `f-${Date.now().toString(36)}`,
+      name: `notes-${extraFiles.length + 1}.${ext}`,
+      content: `// Scratchpad (${extraFiles.length + 1}) — local to this browser\n`,
+    };
+    const next = [...extraFiles, nextFile];
+    setExtraFiles(next);
+    setActiveFileId(nextFile.id);
+    try {
+      localStorage.setItem(`codepair:files:${roomId.toUpperCase()}`, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+  };
+
+  const handleExtraFileChange = (nextContent: string) => {
+    setExtraFiles((prev) => {
+      const updated = prev.map((f) => (f.id === activeFileId ? { ...f, content: nextContent } : f));
+      try {
+        localStorage.setItem(`codepair:files:${roomId.toUpperCase()}`, JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
+  };
+
+  const handleConfirmDeleteFile = () => {
+    if (!deleteFileId) return;
+    setExtraFiles((prev) => {
+      const updated = prev.filter((f) => f.id !== deleteFileId);
+      try {
+        localStorage.setItem(`codepair:files:${roomId.toUpperCase()}`, JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
+    if (activeFileId === deleteFileId) setActiveFileId('main');
+    setDeleteFileId(null);
+  };
+
+  const handleCursorMove = useCallback(
+    (pos: { line: number; col: number; offset: number }) => {
+      if (activeFileId !== 'main') return;
+      const now = Date.now();
+      if (now - lastCursorEmitRef.current < 120) return;
+      lastCursorEmitRef.current = now;
+      socketRef.current?.emit('cursor:update', pos);
+    },
+    [activeFileId]
+  );
 
   const handleCompleteRoom = async () => {
     setConfirmEndOpen(false);
@@ -1239,13 +1338,65 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
             </div>
           </div>
 
+          <div className="file-tab-bar" role="tablist" aria-label="Editor files">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFileId === 'main'}
+              className={`file-tab ${activeFileId === 'main' ? 'active' : ''}`}
+              onClick={() => setActiveFileId('main')}
+            >
+              solution.{room.language === 'python' ? 'py' : room.language === 'java' ? 'java' : 'js'}
+            </button>
+            {extraFiles.map((f) => (
+              <div
+                key={f.id}
+                className={`file-tab ${activeFileId === f.id ? 'active' : ''}`}
+                onClick={() => setActiveFileId(f.id)}
+              >
+                <span>{f.name}</span>
+                <button
+                  type="button"
+                  className="file-tab-close"
+                  aria-label={`Close ${f.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteFileId(f.id);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="file-tab"
+              onClick={handleAddExtraFile}
+              title="Add local scratchpad file"
+            >
+              + File
+            </button>
+            {activeFileId === 'main' &&
+              remoteCursors.map((c) => (
+                <span key={c.socketId} className="cursor-pill" title={`${c.author}'s live cursor`}>
+                  {c.author} · Ln {c.line}, Col {c.col}
+                </span>
+              ))}
+          </div>
+
           <div className="editor-body">
             <CodeEditor
-              value={room.code}
+              value={
+                activeFileId === 'main'
+                  ? room.code
+                  : extraFiles.find((f) => f.id === activeFileId)?.content ?? ''
+              }
               language={room.language}
               fontSize={editorFontSize}
               wordWrap={editorWrap}
-              onChange={handleCodeChange}
+              remoteCursors={activeFileId === 'main' ? remoteCursors : []}
+              onChange={activeFileId === 'main' ? handleCodeChange : handleExtraFileChange}
+              onCursorMove={handleCursorMove}
               onRunShortcut={handleRunCode}
             />
           </div>
@@ -1360,6 +1511,16 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
         danger
         onConfirm={handleConfirmResetCode}
         onCancel={() => setConfirmResetOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteFileId)}
+        title="Delete Scratchpad File?"
+        message="This removes the local scratchpad tab from this browser. Your synced solution file is unaffected."
+        confirmLabel="Delete File"
+        danger
+        onConfirm={handleConfirmDeleteFile}
+        onCancel={() => setDeleteFileId(null)}
       />
 
       <ReplayModal

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorState, StateEffect, StateField } from '@codemirror/state';
+import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { java } from '@codemirror/lang-java';
 import { python } from '@codemirror/lang-python';
@@ -8,14 +8,79 @@ import { javascript } from '@codemirror/lang-javascript';
 import { oneDark } from '@codemirror/theme-one-dark';
 import type { Language } from '../../shared/types';
 
+export interface RemoteCursorInfo {
+  socketId: string;
+  author: string;
+  color: string;
+  line: number;
+  col: number;
+  offset: number;
+}
+
 interface CodeEditorProps {
   value: string;
   language: Language;
   fontSize?: number;
   wordWrap?: boolean;
+  remoteCursors?: RemoteCursorInfo[];
   onChange: (nextCode: string) => void;
+  onCursorMove?: (pos: { line: number; col: number; offset: number }) => void;
   onRunShortcut?: () => void;
 }
+
+class RemoteCursorWidget extends WidgetType {
+  constructor(
+    readonly author: string,
+    readonly color: string
+  ) {
+    super();
+  }
+  eq(other: RemoteCursorWidget) {
+    return other.author === this.author && other.color === this.color;
+  }
+  toDOM() {
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-remote-cursor';
+    wrap.style.borderLeftColor = this.color;
+    const tag = document.createElement('span');
+    tag.className = 'cm-remote-cursor-tag';
+    tag.style.backgroundColor = this.color;
+    tag.textContent = this.author;
+    wrap.appendChild(tag);
+    return wrap;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const setRemoteCursorsEffect = StateEffect.define<RemoteCursorInfo[]>();
+
+const remoteCursorsField = StateField.define<ReturnType<typeof Decoration.set>>({
+  create() {
+    return Decoration.none;
+  },
+  update(decos, tr) {
+    let next = decos.map(tr.changes);
+    for (const e of tr.effects) {
+      if (e.is(setRemoteCursorsEffect)) {
+        const docLen = tr.state.doc.length;
+        const widgets = e.value
+          .filter((c) => c.offset >= 0)
+          .sort((a, b) => a.offset - b.offset)
+          .map((c) =>
+            Decoration.widget({
+              widget: new RemoteCursorWidget(c.author, c.color),
+              side: 1,
+            }).range(Math.min(c.offset, docLen))
+          );
+        next = Decoration.set(widgets, true);
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 const customTheme = EditorView.theme({
   '&': {
@@ -57,19 +122,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   language,
   fontSize = 13.5,
   wordWrap = false,
+  remoteCursors = [],
   onChange,
+  onCursorMove,
   onRunShortcut,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const onCursorRef = useRef(onCursorMove);
   const onRunRef = useRef(onRunShortcut);
   const suppressRef = useRef(false);
 
   onChangeRef.current = onChange;
+  onCursorRef.current = onCursorMove;
   onRunRef.current = onRunShortcut;
 
-  // Recreate EditorView when language changes for clean grammar switching
   useEffect(() => {
     if (!hostRef.current) return;
 
@@ -80,6 +148,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         getLanguageExt(language),
         oneDark,
         customTheme,
+        remoteCursorsField,
         EditorView.theme({
           '&': { fontSize: `${fontSize}px` },
         }),
@@ -96,6 +165,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressRef.current) {
             onChangeRef.current(update.state.doc.toString());
+          }
+          if (update.selectionSet && onCursorRef.current) {
+            const head = update.state.selection.main.head;
+            const lineObj = update.state.doc.lineAt(head);
+            onCursorRef.current({
+              line: lineObj.number,
+              col: head - lineObj.from + 1,
+              offset: head,
+            });
           }
         }),
       ],
@@ -114,7 +192,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [language, fontSize, wordWrap]);
 
-  // Apply external/remote updates cleanly without resetting cursor position
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -129,6 +206,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       suppressRef.current = false;
     }
   }, [value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: setRemoteCursorsEffect.of(remoteCursors),
+    });
+  }, [remoteCursors]);
 
   return <div ref={hostRef} className="cm-host" />;
 };
