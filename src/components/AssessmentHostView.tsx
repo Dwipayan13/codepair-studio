@@ -7,12 +7,15 @@ import {
   Download,
   Lock,
   Play,
+  Plus,
   Send,
   Sparkles,
   Square,
+  Trash2,
   Trophy,
   Unlock,
 } from 'lucide-react';
+import { PROBLEM_BANK } from '../../shared/problems';
 import type {
   AssessmentParticipantPublic,
   AssessmentPrivateMessage,
@@ -50,7 +53,8 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
   const [participants, setParticipants] = useState<AssessmentParticipantPublic[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<'lobby' | 'monitor' | 'leaderboard'>('lobby');
+  const [tab, setTab] = useState<'lobby' | 'monitor' | 'grid' | 'leaderboard' | 'analytics'>('lobby');
+  const [lobbyAddPid, setLobbyAddPid] = useState(PROBLEM_BANK[0].id);
   const [nowMs, setNowMs] = useState(Date.now());
   const [copied, setCopied] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -363,7 +367,9 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
             <div className="cls-tabs">
               <button type="button" className={`cls-tab ${tab === 'lobby' ? 'active' : ''}`} onClick={() => setTab('lobby')}>Waiting Lobby ({participants.length})</button>
               <button type="button" className={`cls-tab ${tab === 'monitor' ? 'active' : ''}`} onClick={() => setTab('monitor')}>Live Monitor</button>
+              <button type="button" className={`cls-tab ${tab === 'grid' ? 'active' : ''}`} onClick={() => setTab('grid')}>Grid View</button>
               <button type="button" className={`cls-tab ${tab === 'leaderboard' ? 'active' : ''}`} onClick={() => setTab('leaderboard')}><Trophy size={13} /> Leaderboard</button>
+              <button type="button" className={`cls-tab ${tab === 'analytics' ? 'active' : ''}`} onClick={() => setTab('analytics')}>Analytics</button>
             </div>
 
             {tab === 'lobby' && (
@@ -431,10 +437,47 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                             }}
                           />
                           <span style={{ fontSize: 11 }}>pts</span>
+                          {asmt?.status === 'lobby' && (asmt.questions?.length ?? 0) > 1 && (
+                            <button
+                              type="button"
+                              className="icon-pill danger"
+                              title="Remove question from lobby"
+                              onClick={() => {
+                                const nextQs = (asmt.questions ?? []).filter((_, i) => i !== idx);
+                                sockRef.current?.emit('asmt:host_update_config', { questions: nextQs }, () => setLobbyMsg('Removed question from assessment.'));
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
                   </div>
+                  {asmt?.status === 'lobby' && (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+                      <select className="input sm-select" style={{ flex: 1 }} value={lobbyAddPid} onChange={(e) => setLobbyAddPid(e.target.value)}>
+                        {PROBLEM_BANK.map((p) => (
+                          <option key={p.id} value={p.id}>[{p.difficulty}] {p.title}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => {
+                          const p = PROBLEM_BANK.find((x) => x.id === lobbyAddPid);
+                          if (!p) return;
+                          const nextQs = [
+                            ...(asmt.questions ?? []),
+                            { id: `q-${Date.now().toString(36)}`, problemId: p.id, title: p.title, difficulty: p.difficulty, timeLimitMin: p.timeLimitMin, marks: 20 },
+                          ];
+                          sockRef.current?.emit('asmt:host_update_config', { questions: nextQs }, () => setLobbyMsg(`Added "${p.title}" to assessment.`));
+                        }}
+                      >
+                        <Plus size={12} /> Add
+                      </button>
+                    </div>
+                  )}
                   {lobbyMsg && <div className="form-hint" style={{ marginTop: 8 }}>{lobbyMsg}</div>}
                   <form
                     style={{ display: 'flex', gap: 6, marginTop: 12 }}
@@ -494,6 +537,85 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                 </div>
               </>
             )}
+
+            {tab === 'grid' && (
+              participants.length === 0 ? (
+                <div className="history-card"><div className="history-empty">No candidates joined yet.</div></div>
+              ) : (
+                <div className="cls-grid-view cols-3">
+                  {participants.map((p) => {
+                    const curAt = p.attempts?.[p.currentQuestionIndex];
+                    const rem = p.currentQuestionDeadlineAt
+                      ? Math.max(0, Math.round((p.currentQuestionDeadlineAt - (nowMs + clockOffsetRef.current)) / 1000))
+                      : 0;
+                    return (
+                      <button key={p.id} type="button" className={`cls-preview-card ${p.status === 'locked' ? 'locked' : ''}`} onClick={() => openFocus(p)}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong style={{ fontSize: 13 }}>{p.displayName} {p.online ? '🟢' : '⚪'}</strong>
+                          <span className="lang-pill">{p.status}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between' }}>
+                          <span>{p.status === 'completed' ? 'Finished' : `Q${p.currentQuestionIndex + 1}/${asmt?.questionCount ?? 0}: ${p.currentQuestionTitle}`}</span>
+                          <span className="mono">{p.status === 'active' ? fmt(rem) : '—'}</span>
+                        </div>
+                        <pre className="cls-code-mini">{curAt?.code || '// No code typed yet'}</pre>
+                        <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between' }}>
+                          <span>Done: {p.completedCount} • Skip: {p.skippedCount}</span>
+                          <span className="mono">{p.totalScore}/{p.maxScore}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            )}
+
+            {tab === 'analytics' && (() => {
+              const scores = participants.map((p) => p.totalScore).sort((a, b) => a - b);
+              const avg = scores.length ? Math.round((scores.reduce((s, x) => s + x, 0) / scores.length) * 100) / 100 : 0;
+              const hi = scores.length ? scores[scores.length - 1] : 0;
+              const lo = scores.length ? scores[0] : 0;
+              const mid = scores.length
+                ? scores.length % 2 === 1
+                  ? scores[(scores.length - 1) / 2]
+                  : Math.round(((scores[scores.length / 2 - 1] + scores[scores.length / 2]) / 2) * 100) / 100
+                : 0;
+              const compPct = participants.length
+                ? Math.round((participants.filter((p) => p.status === 'completed').length / participants.length) * 100)
+                : 0;
+              return (
+                <div className="history-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <h3 style={{ margin: 0 }}>Real Assessment Analytics</h3>
+                  <div className="cls-kpi-strip">
+                    <div className="cls-kpi"><strong>{participants.length}</strong><span>Participants</span></div>
+                    <div className="cls-kpi ok"><strong>{compPct}%</strong><span>Completion Rate</span></div>
+                    <div className="cls-kpi"><strong>{avg}</strong><span>Average Score</span></div>
+                    <div className="cls-kpi ok"><strong>{hi}</strong><span>Highest Score</span></div>
+                    <div className="cls-kpi warn"><strong>{lo}</strong><span>Lowest Score</span></div>
+                    <div className="cls-kpi"><strong>{mid}</strong><span>Median Score</span></div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <h4 style={{ margin: 0 }}>Question-wise Completion</h4>
+                    {(asmt?.questions ?? []).map((q, idx) => {
+                      const attempted = participants.filter((p) => {
+                        const at = p.attempts?.[idx];
+                        return at && (at.status === 'submitted' || at.status === 'timed_out');
+                      }).length;
+                      const pct = participants.length ? Math.round((attempted / participants.length) * 100) : 0;
+                      return (
+                        <div key={q.id} className="bar-row">
+                          <div className="bar-meta">
+                            <span>Q{idx + 1}: {q.title}</span>
+                            <span className="mono">{attempted}/{participants.length} ({pct}%)</span>
+                          </div>
+                          <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {tab === 'leaderboard' && (
               <div className="history-card" style={{ padding: 16 }}>
