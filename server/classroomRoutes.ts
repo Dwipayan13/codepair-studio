@@ -374,15 +374,15 @@ export function registerClassroomModule(
     });
   });
 
-  // Export CSV report (host only — real live candidate scores, attendance & alerts!)
+  // Export CSV report (host only — header or HttpOnly session cookie ONLY, NEVER query string credentials!)
   app.get('/api/classrooms/:code/export/csv', (req, res) => {
     const user = getSessionUser(req);
     const hostKey =
-      typeof req.headers['x-host-key'] === 'string'
-        ? req.headers['x-host-key']
-        : typeof req.query.hostKey === 'string'
-          ? req.query.hostKey
-          : null;
+      typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    if (typeof req.query.hostKey === 'string') {
+      res.status(400).json({ error: 'Credentials in URL query parameters are not permitted. Use x-host-key header.' });
+      return;
+    }
     const found = getClassroomByCode(req.params.code);
     if (!found) {
       res.status(404).json({ error: 'Classroom not found.' });
@@ -565,66 +565,115 @@ export function registerClassroomModule(
     );
 
     // --- Host Controls ---
-    socket.on('cls:host_control', (payload: { action: string; extraSec?: number }) => {
-      if (!joinedClsId || role !== 'host') return;
-      const cls = getClassroomByCode(joinedClsId)?.record;
-      if (!cls) return;
-      const curRem = computeClassroomRemaining(cls);
+    socket.on(
+      'cls:host_control',
+      (
+        payload: { action: string; extraSec?: number; forceStart?: boolean },
+        ack?: (res: unknown) => void
+      ) => {
+        if (!joinedClsId || role !== 'host') return;
+        const cls = getClassroomByCode(joinedClsId)?.record;
+        if (!cls) return;
+        const curRem = computeClassroomRemaining(cls);
 
-      if (payload.action === 'start') {
-        const updated = updateClassroomState(cls.id, {
-          status: 'active',
-          remainingSec: curRem > 0 ? curRem : cls.durationMin * 60,
-          timerRunning: true,
-          timerUpdatedAt: Date.now(),
-        });
-        // Move all approved candidates to coding
-        for (const c of listCandidates(cls.id, getOnlineIds(cls.id))) {
-          if (c.status === 'approved') {
-            const cu = updateCandidate(cls.id, c.id, { status: 'coding' });
-            if (cu && updated) {
+        if (payload.action === 'start') {
+          const allCands = listCandidates(cls.id, getOnlineIds(cls.id)).filter((c) => c.status !== 'removed');
+          const approvedCands = allCands.filter((c) => c.status === 'approved');
+          const notReadyFs = approvedCands.filter((c) => cls.rules.requireFullscreen && !c.fullscreen);
+
+          // Strict readiness gate: warn before starting if fullscreen-required candidates are not ready
+          if (
+            cls.rules.requireFullscreen &&
+            !payload.forceStart &&
+            allCands.length > 0 &&
+            notReadyFs.length > 0
+          ) {
+            ack?.({
+              ok: false,
+              needsConfirmation: true,
+              readyCount: approvedCands.length - notReadyFs.length,
+              notReadyCount: notReadyFs.length,
+              waitingCount: allCands.filter((c) => c.status === 'waiting').length,
+              error: `${notReadyFs.length} approved candidate(s) have not entered fullscreen yet.`,
+            });
+            return;
+          }
+
+          const updated = updateClassroomState(cls.id, {
+            status: 'active',
+            remainingSec: curRem > 0 ? curRem : cls.durationMin * 60,
+            timerRunning: true,
+            timerUpdatedAt: Date.now(),
+          });
+          // Only transition fullscreen-ready candidates to 'coding'; others stay 'approved' (Fullscreen Required)
+          for (const c of allCands) {
+            if (c.status === 'approved' && (!cls.rules.requireFullscreen || c.fullscreen)) {
+              const cu = updateCandidate(cls.id, c.id, { status: 'coding' });
+              if (cu && updated) {
+                io.to(candRoom(cls.id, c.id)).emit('cls:candidate_state', {
+                  candidate: cu,
+                  classroom: toPublicClassroom(updated),
+                });
+              }
+            }
+          }
+          if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+          ack?.({ ok: true });
+        } else if (payload.action === 'pause') {
+          const updated = updateClassroomState(cls.id, {
+            status: 'paused',
+            remainingSec: curRem,
+            timerRunning: false,
+            timerUpdatedAt: Date.now(),
+          });
+          if (updated) {
+            io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+            for (const c of listCandidates(cls.id, getOnlineIds(cls.id))) {
               io.to(candRoom(cls.id, c.id)).emit('cls:candidate_state', {
-                candidate: cu,
+                candidate: c,
                 classroom: toPublicClassroom(updated),
               });
             }
           }
+          ack?.({ ok: true });
+        } else if (payload.action === 'resume') {
+          const updated = updateClassroomState(cls.id, {
+            status: 'active',
+            remainingSec: curRem,
+            timerRunning: true,
+            timerUpdatedAt: Date.now(),
+          });
+          if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+          ack?.({ ok: true });
+        } else if (payload.action === 'add_time') {
+          const add = Math.max(60, Math.min(3600, Math.round(Number(payload.extraSec) || 300)));
+          const updated = updateClassroomState(cls.id, {
+            remainingSec: curRem + add,
+            timerUpdatedAt: Date.now(),
+          });
+          if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+          ack?.({ ok: true });
+        } else if (payload.action === 'end') {
+          const updated = updateClassroomState(cls.id, {
+            status: 'ended',
+            remainingSec: 0,
+            timerRunning: false,
+            timerUpdatedAt: Date.now(),
+          });
+          autoFinalizeAllRemaining(cls.id);
+          if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+          ack?.({ ok: true });
         }
-        if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
-      } else if (payload.action === 'pause') {
-        const updated = updateClassroomState(cls.id, {
-          status: 'paused',
-          remainingSec: curRem,
-          timerRunning: false,
-          timerUpdatedAt: Date.now(),
-        });
-        if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
-      } else if (payload.action === 'resume') {
-        const updated = updateClassroomState(cls.id, {
-          status: 'active',
-          remainingSec: curRem,
-          timerRunning: true,
-          timerUpdatedAt: Date.now(),
-        });
-        if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
-      } else if (payload.action === 'add_time') {
-        const add = Math.max(60, Math.min(3600, Math.round(Number(payload.extraSec) || 300)));
-        const updated = updateClassroomState(cls.id, {
-          remainingSec: curRem + add,
-          timerUpdatedAt: Date.now(),
-        });
-        if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
-      } else if (payload.action === 'end') {
-        const updated = updateClassroomState(cls.id, {
-          status: 'ended',
-          remainingSec: 0,
-          timerRunning: false,
-          timerUpdatedAt: Date.now(),
-        });
-        autoFinalizeAllRemaining(cls.id);
-        if (updated) io.to(allRoom(cls.id)).emit('cls:timer', toPublicClassroom(updated));
+        emitHostDashboard(cls.id);
       }
-      emitHostDashboard(cls.id);
+    );
+
+    // Lightweight server-authoritative clock sync endpoint
+    socket.on('cls:sync_time', (_p: unknown, ack?: (res: unknown) => void) => {
+      if (!joinedClsId) return;
+      const cls = getClassroomByCode(joinedClsId)?.record;
+      if (!cls) return;
+      ack?.({ ok: true, classroom: toPublicClassroom(cls) });
     });
 
     socket.on(
@@ -837,8 +886,9 @@ export function registerClassroomModule(
         const cur = getCandidateById(joinedClsId, candId, getOnlineIds(joinedClsId));
         if (!cls || !cur) return;
 
-        // Server-side enforcement: cannot edit if locked or submitted or ended
+        // Server-side enforcement: cannot edit if paused, locked, submitted, removed, or ended
         if (
+          cls.status === 'paused' ||
           cur.status === 'locked' ||
           cur.status === 'submitted_manual' ||
           cur.status === 'submitted_auto' ||
@@ -886,8 +936,9 @@ export function registerClassroomModule(
         errorMessage?: string;
       }) => {
         if (!joinedClsId || role !== 'candidate' || !candId) return;
+        const cls = getClassroomByCode(joinedClsId)?.record;
         const cur = getCandidateById(joinedClsId, candId, getOnlineIds(joinedClsId));
-        if (!cur || cur.status === 'locked' || cur.status === 'submitted_manual' || cur.status === 'submitted_auto') return;
+        if (!cls || !cur || cls.status === 'paused' || cls.status === 'ended' || cur.status === 'locked' || cur.status === 'submitted_manual' || cur.status === 'submitted_auto') return;
         const testSummaries = { ...cur.testSummaries };
         testSummaries[payload.problemId] = {
           passedCount: Math.max(0, Math.round(Number(payload.passedCount) || 0)),
@@ -918,8 +969,14 @@ export function registerClassroomModule(
         const cls = getClassroomByCode(joinedClsId)?.record;
         const cur = getCandidateById(joinedClsId, candId, getOnlineIds(joinedClsId));
         if (!cls || !cur) return;
-        if (cur.status === 'locked' || cur.status === 'submitted_manual' || cur.status === 'submitted_auto' || cls.status === 'ended') {
-          ack?.({ ok: false, error: 'Workspace is locked or examination has ended.' });
+        if (cls.status === 'paused' || cur.status === 'locked' || cur.status === 'submitted_manual' || cur.status === 'submitted_auto' || cls.status === 'ended') {
+          ack?.({
+            ok: false,
+            error:
+              cls.status === 'paused'
+                ? 'Examination is paused by the instructor.'
+                : 'Workspace is locked or examination has ended.',
+          });
           return;
         }
         const q = cls.questions.find((item) => item.problemId === payload.problemId);
@@ -962,6 +1019,10 @@ export function registerClassroomModule(
       if (!cls || !cur) return;
       if (cur.status === 'submitted_manual' || cur.status === 'submitted_auto') {
         ack?.({ ok: true, candidate: cur });
+        return;
+      }
+      if (cls.status === 'paused' || cur.status === 'locked') {
+        ack?.({ ok: false, error: 'Cannot submit while examination is paused or locked.' });
         return;
       }
       const now = new Date().toISOString();
@@ -1028,11 +1089,16 @@ export function registerClassroomModule(
         let shouldLock = false;
         let lockReason = '';
         let fullscreenVal = cur.fullscreen;
+        let nextStatusOverride: ClassroomCandidate['status'] | null = null;
 
         if (payload.eventType === 'fullscreen_entered') {
           fullscreenVal = true;
           priority = 'info';
           summary = `${cur.displayName} entered fullscreen`;
+          // Transition approved candidate into active 'coding' once fullscreen is confirmed during active exam
+          if (cls.status === 'active' && cur.status === 'approved') {
+            nextStatusOverride = 'coding';
+          }
         } else if (payload.eventType === 'fullscreen_exited') {
           fullscreenVal = false;
           priority = cls.rules.lockOnFullscreenExit ? 'high' : 'attention';
@@ -1063,6 +1129,9 @@ export function registerClassroomModule(
         }
 
         const patch: Parameters<typeof updateCandidate>[2] = { fullscreen: fullscreenVal };
+        if (nextStatusOverride) {
+          patch.status = nextStatusOverride;
+        }
         if (shouldLock) {
           patch.status = 'locked';
           patch.lockReason = lockReason;
@@ -1086,7 +1155,7 @@ export function registerClassroomModule(
         });
         io.to(hostRoom(cls.id)).emit('cls:event', evt);
         if (updated) {
-          if (shouldLock) {
+          if (shouldLock || nextStatusOverride) {
             io.to(candRoom(cls.id, cur.id)).emit('cls:candidate_state', {
               candidate: updated,
               classroom: toPublicClassroom(cls),

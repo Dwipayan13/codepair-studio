@@ -505,11 +505,19 @@ export const ClassroomCreateWizard: React.FC<ClassroomCreateWizardProps> = ({
               <h3 style={{ margin: 0 }}>{title}</h3>
               <div className="cls-kpi-strip">
                 <div className="cls-kpi"><strong>{CLASSROOM_MODE_META[mode].label}</strong><span>Mode</span></div>
+                <div className="cls-kpi"><strong>{user?.name || instructorName || 'Instructor'}</strong><span>Instructor</span></div>
                 <div className="cls-kpi"><strong>{durationMin}m</strong><span>Duration</span></div>
                 <div className="cls-kpi"><strong>{questions.length}</strong><span>Questions ({totalMarks} marks)</span></div>
                 <div className="cls-kpi"><strong>{maxCandidates}</strong><span>Max Candidates</span></div>
                 <div className="cls-kpi"><strong>{rules.requireFullscreen ? 'Required' : 'Optional'}</strong><span>Fullscreen</span></div>
                 <div className="cls-kpi"><strong>{rules.lockOnFullscreenExit ? 'Auto-Lock' : 'Warn/Log'}</strong><span>Exit Policy</span></div>
+                <div className="cls-kpi"><strong>{rules.allowClipboard ? 'Allowed' : 'Restricted'}</strong><span>Clipboard</span></div>
+                <div className="cls-kpi"><strong>{rules.allowChat ? 'Enabled' : 'Disabled'}</strong><span>Private Chat</span></div>
+                <div className="cls-kpi"><strong>{rules.requireApproval ? 'Required' : 'Auto-Join'}</strong><span>Approval</span></div>
+                <div className="cls-kpi"><strong>{rules.allowGuestJoin ? 'Allowed' : 'Registered Only'}</strong><span>Guest Join</span></div>
+                <div className="cls-kpi"><strong>{rules.randomizeQuestionOrder ? 'Yes' : 'Fixed Order'}</strong><span>Randomize Qs</span></div>
+                <div className="cls-kpi"><strong>{expiresInHours > 0 ? `${expiresInHours}h` : 'Never'}</strong><span>Invite Expiry</span></div>
+                <div className="cls-kpi"><strong>{rules.allowedLanguages.join(', ')}</strong><span>Languages</span></div>
               </div>
               {error && <div className="form-error">{error}</div>}
             </div>

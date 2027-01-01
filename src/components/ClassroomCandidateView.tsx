@@ -104,22 +104,48 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<RunOutput | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
+  const clockOffsetRef = useRef<number>(0);
+  const fetchGenRef = useRef<number>(0);
   const [removedReason, setRemovedReason] = useState<string | null>(null);
+
+  const syncServerClock = (cls?: ClassroomPublicInfo | null) => {
+    if (cls?.serverNow) {
+      clockOffsetRef.current = cls.serverNow - Date.now();
+    }
+  };
 
   useEffect(() => {
     const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(iv);
   }, []);
 
-  // Load classroom public info & auto-restore existing session token
+  // Load classroom public info strictly for this code (reset state & cancel stale responses on switch!)
   useEffect(() => {
+    const gen = ++fetchGenRef.current;
+    setMeta(null);
+    setCandidate(null);
+    setLoadError(null);
+    setJoinErr(null);
+    setRemovedReason(null);
+    setAnnouncements([]);
+    setMessages([]);
+    setOutput(null);
+    setActiveQ('');
+    setLocalCode('');
+    setToken(getCandToken(code));
+
     fetch(`/api/classrooms/${code}`)
       .then(async (r) => {
         const d = await r.json();
+        if (gen !== fetchGenRef.current) return;
         if (!r.ok) throw new Error(d.error || 'Classroom not found.');
+        syncServerClock(d.classroom);
         setMeta(d.classroom);
       })
-      .catch((e) => setLoadError(e instanceof Error ? e.message : 'Unable to load classroom.'));
+      .catch((e) => {
+        if (gen !== fetchGenRef.current) return;
+        setLoadError(e instanceof Error ? e.message : 'Unable to load classroom.');
+      });
   }, [code]);
 
   // Connect Socket.IO when candidate token exists
@@ -145,6 +171,7 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
             setToken(null);
             return;
           }
+          syncServerClock(res.classroom);
           setMeta(res.classroom);
           setCandidate(res.candidate);
           setAnnouncements(res.announcements ?? []);
@@ -164,8 +191,12 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
       joinCand();
     });
     socket.on('disconnect', () => setConnected(false));
-    socket.on('cls:timer', (cls: ClassroomPublicInfo) => setMeta(cls));
+    socket.on('cls:timer', (cls: ClassroomPublicInfo) => {
+      syncServerClock(cls);
+      setMeta(cls);
+    });
     socket.on('cls:candidate_state', (data: { candidate: ClassroomCandidate; classroom: ClassroomPublicInfo }) => {
+      syncServerClock(data.classroom);
       setCandidate(data.candidate);
       setMeta(data.classroom);
     });
@@ -191,6 +222,14 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
       sendEvt(active ? 'fullscreen_entered' : 'fullscreen_exited');
     };
     const onVisChange = () => {
+      if (!document.hidden) {
+        socketRef.current?.emit('cls:sync_time', {}, (r?: { classroom?: ClassroomPublicInfo }) => {
+          if (r?.classroom) {
+            syncServerClock(r.classroom);
+            setMeta(r.classroom);
+          }
+        });
+      }
       if (!meta.rules.monitorVisibility) return;
       sendEvt(document.hidden ? 'page_hidden' : 'page_visible');
     };
@@ -199,6 +238,12 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
       sendEvt('focus_lost');
     };
     const onFocus = () => {
+      socketRef.current?.emit('cls:sync_time', {}, (r?: { classroom?: ClassroomPublicInfo }) => {
+        if (r?.classroom) {
+          syncServerClock(r.classroom);
+          setMeta(r.classroom);
+        }
+      });
       if (!meta.rules.monitorVisibility) return;
       sendEvt('focus_restored');
     };
@@ -344,9 +389,14 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
 
   const remainingDisplay = useMemo(() => {
     if (!meta || !candidate) return 0;
-    const base = meta.timerRunning
-      ? Math.max(0, meta.remainingSec - Math.floor((nowMs - meta.timerUpdatedAt) / 1000))
-      : meta.remainingSec;
+    let base = Math.max(0, Math.round(meta.remainingSec));
+    if (meta.timerRunning) {
+      if (meta.deadlineAt) {
+        base = Math.max(0, Math.round((meta.deadlineAt - (nowMs + clockOffsetRef.current)) / 1000));
+      } else {
+        base = Math.max(0, Math.round(meta.remainingSec - (nowMs - meta.timerUpdatedAt) / 1000));
+      }
+    }
     return base + candidate.extraTimeSec;
   }, [meta, candidate, nowMs]);
 
@@ -442,8 +492,19 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
     );
   }
 
-  // Final Submitted Confirmation Screen
+  // Final Submitted Confirmation Screen — accurate messaging per actual event!
   if (candidate.status === 'submitted_manual' || candidate.status === 'submitted_auto') {
+    const examEndedForAll = meta.status === 'ended';
+    const heading = examEndedForAll
+      ? 'Examination Ended by Instructor'
+      : candidate.status === 'submitted_auto'
+        ? 'Examination Auto-Submitted'
+        : 'Examination Submitted!';
+    const desc = examEndedForAll
+      ? 'The instructor has ended the examination for everyone. Your latest saved answers and test results have been safely preserved.'
+      : candidate.status === 'submitted_auto'
+        ? 'Your time expired and your latest saved work was submitted automatically.'
+        : 'Your final code and test results have been safely preserved and locked. Other participants may continue until the timer expires.';
     return (
       <div className="cls-shell">
         <header className="cls-topbar">
@@ -454,12 +515,10 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
           <div className="cls-gate-card">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <CheckCircle2 size={24} style={{ color: '#34d399' }} />
-              <h2 style={{ margin: 0 }}>
-                {candidate.status === 'submitted_auto' ? 'Examination Auto-Submitted' : 'Examination Submitted!'}
-              </h2>
+              <h2 style={{ margin: 0 }}>{heading}</h2>
             </div>
             <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13.5 }}>
-              Thank you, <strong>{candidate.displayName}</strong>. Your final code and test results have been safely preserved. Other participants continue uninterrupted.
+              Thank you, <strong>{candidate.displayName}</strong>. {desc}
             </p>
             <div className="cls-kpi-strip">
               <div className="cls-kpi"><strong>{Object.keys(candidate.submittedQuestions).length}/{meta.questionCount}</strong><span>Questions Submitted</span></div>
@@ -583,6 +642,7 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
   }
 
   const problem = findProblem(activeQ || meta.questions[0]?.problemId || 'two-sum');
+  const isPaused = meta.status === 'paused';
 
   return (
     <div className="room-shell">
@@ -590,6 +650,14 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
         <div className="cls-ann-banner">
           <span><strong>Announcement ({announcements[0].kind}):</strong> {announcements[0].text}</span>
           <span style={{ fontSize: 11 }}>{new Date(announcements[0].createdAt).toLocaleTimeString()}</span>
+        </div>
+      )}
+
+      {isPaused && (
+        <div className="cls-ann-banner" style={{ background: 'rgba(251, 191, 36, 0.22)', borderBottomColor: 'rgba(251, 191, 36, 0.5)' }}>
+          <span>
+            <strong>Examination Paused by Instructor</strong> — Your work has been saved. Editing, execution, and submissions are paused until the instructor resumes. Private chat remains available.
+          </span>
         </div>
       )}
 
@@ -611,7 +679,7 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
           <button type="button" className={`btn sm ${rightOpen ? 'primary' : ''}`} onClick={() => setRightOpen((v) => !v)}>
             <MessageSquare size={13} /> Chat
           </button>
-          <button type="button" className="btn sm primary" onClick={() => setConfirmSubmitExam(true)}>
+          <button type="button" className="btn sm primary" disabled={isPaused} onClick={() => setConfirmSubmitExam(true)}>
             Submit Exam
           </button>
           <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
@@ -660,18 +728,18 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
         <section className="pane editor-pane">
           <div className="editor-toolbar">
             <div className="editor-toolbar-left">
-              <select className="input sm-select" value={lang} onChange={(e) => switchLanguage(e.target.value as Language)}>
+              <select className="input sm-select" disabled={isPaused} value={lang} onChange={(e) => switchLanguage(e.target.value as Language)}>
                 {meta.rules.allowedLanguages.map((l) => (
                   <option key={l} value={l}>{l}</option>
                 ))}
               </select>
-              <span className="lang-pill">Private Workspace</span>
+              <span className="lang-pill">{isPaused ? 'Paused (Read-Only)' : 'Private Workspace'}</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn sm" disabled={running} onClick={runTests}>
+              <button type="button" className="btn sm" disabled={running || isPaused} onClick={runTests}>
                 <Play size={12} /> {running ? 'Running...' : 'Run Tests'}
               </button>
-              <button type="button" className="btn primary sm" onClick={submitQuestion}>
+              <button type="button" className="btn primary sm" disabled={isPaused} onClick={submitQuestion}>
                 Submit Question
               </button>
             </div>
@@ -680,7 +748,9 @@ export const ClassroomCandidateView: React.FC<ClassroomCandidateViewProps> = ({
             <CodeEditor
               value={localCode}
               language={lang}
+              readOnly={isPaused}
               onChange={(next) => {
+                if (isPaused) return;
                 setLocalCode(next);
                 setCandidate((prev) =>
                   prev ? { ...prev, drafts: { ...prev.drafts, [`${activeQ}:${lang}`]: next } } : prev

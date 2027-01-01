@@ -633,6 +633,7 @@ export default function App() {
   if (route.page === 'classroom-host') {
     return (
       <ClassroomHostView
+        key={route.code}
         code={route.code}
         theme={theme}
         onCycleTheme={cycleTheme}
@@ -644,6 +645,7 @@ export default function App() {
   if (route.page === 'classroom-cand') {
     return (
       <ClassroomCandidateView
+        key={route.code}
         code={route.code}
         theme={theme}
         onCycleTheme={cycleTheme}

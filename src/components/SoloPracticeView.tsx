@@ -241,7 +241,12 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
     }
 
     if (!user) {
-      setSubmissions([]);
+      try {
+        const rawSubs = localStorage.getItem(`codepair:solo-subs:${problem.id}`);
+        setSubmissions(rawSubs ? (JSON.parse(rawSubs) as PracticeSubmissionRecord[]) : []);
+      } catch {
+        setSubmissions([]);
+      }
       setBookmarked(false);
       setSaveState('local');
       return;
@@ -395,9 +400,9 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
         }
       }
 
-      // Guest local report (honestly labeled)
-      setLastReport({
-        id: 'local',
+      // Guest local submission history (persisted in this browser via localStorage!)
+      const localSub: PracticeSubmissionRecord = {
+        id: `local-${Date.now().toString(36)}`,
         problemId: problem.id,
         language,
         code: currentCode,
@@ -410,7 +415,17 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
         hintsUsed,
         aiAssisted,
         createdAt: new Date().toISOString(),
+      };
+      setSubmissions((prev) => {
+        const next = [localSub, ...prev].slice(0, 30);
+        try {
+          localStorage.setItem(`codepair:solo-subs:${problem.id}`, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
       });
+      setLastReport(localSub);
       setBottomTab('report');
     } finally {
       setSubmitting(false);

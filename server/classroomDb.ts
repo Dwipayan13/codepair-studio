@@ -216,6 +216,8 @@ export function computeClassroomRemaining(rec: ClassroomRecord): number {
 }
 
 export function toPublicClassroom(rec: ClassroomRecord): ClassroomPublicInfo {
+  const now = Date.now();
+  const rem = computeClassroomRemaining(rec);
   return {
     id: rec.id,
     code: rec.code,
@@ -231,9 +233,11 @@ export function toPublicClassroom(rec: ClassroomRecord): ClassroomPublicInfo {
     instructions: rec.instructions,
     scheduledStartAt: rec.scheduledStartAt,
     durationMin: rec.durationMin,
-    remainingSec: computeClassroomRemaining(rec),
+    remainingSec: rem,
     timerRunning: rec.timerRunning,
-    timerUpdatedAt: rec.timerUpdatedAt,
+    timerUpdatedAt: now,
+    serverNow: now,
+    deadlineAt: rec.timerRunning ? now + rem * 1000 : null,
     maxCandidates: rec.maxCandidates,
     hasPassword: rec.hasPassword,
     expiresAt: rec.expiresAt,

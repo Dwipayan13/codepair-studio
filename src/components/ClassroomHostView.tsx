@@ -77,8 +77,22 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [nowMs, setNowMs] = useState(Date.now());
+  const clockOffsetRef = useRef<number>(0);
   const [copied, setCopied] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [readinessWarning, setReadinessWarning] = useState<{
+    readyCount: number;
+    notReadyCount: number;
+    waitingCount: number;
+    error: string;
+  } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+
+  const syncServerClock = (cls?: ClassroomPublicInfo | null) => {
+    if (cls?.serverNow) {
+      clockOffsetRef.current = cls.serverNow - Date.now();
+    }
+  };
 
   // Individual Focus View
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -124,6 +138,7 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
             return;
           }
           setError(null);
+          syncServerClock(res.classroom);
           setClassroom(res.classroom ?? null);
           setCandidates(res.candidates ?? []);
           setStats(res.stats ?? null);
@@ -144,6 +159,7 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
     socket.on(
       'cls:host_state',
       (data: { classroom: ClassroomPublicInfo; candidates: ClassroomCandidate[]; stats: ClassroomSummaryStats }) => {
+        syncServerClock(data.classroom);
         setClassroom(data.classroom);
         setCandidates(data.candidates);
         setStats(data.stats);
@@ -160,7 +176,10 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
       });
     });
 
-    socket.on('cls:timer', (cls: ClassroomPublicInfo) => setClassroom(cls));
+    socket.on('cls:timer', (cls: ClassroomPublicInfo) => {
+      syncServerClock(cls);
+      setClassroom(cls);
+    });
     socket.on('cls:event', (evt: ClassroomActivityEvent) => setEvents((prev) => [evt, ...prev].slice(0, 300)));
     socket.on('cls:events_sync', (list: ClassroomActivityEvent[]) => setEvents(list));
     socket.on('cls:help_sync', (list: ClassroomHelpRequest[]) => setHelpRequests(list));
@@ -200,8 +219,12 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
 
   const remainingDisplay = useMemo(() => {
     if (!classroom) return 0;
-    if (!classroom.timerRunning) return classroom.remainingSec;
-    return Math.max(0, classroom.remainingSec - Math.floor((nowMs - classroom.timerUpdatedAt) / 1000));
+    if (!classroom.timerRunning) return Math.max(0, Math.round(classroom.remainingSec));
+    if (classroom.deadlineAt) {
+      const serverNowEst = nowMs + clockOffsetRef.current;
+      return Math.max(0, Math.round((classroom.deadlineAt - serverNowEst) / 1000));
+    }
+    return Math.max(0, Math.round(classroom.remainingSec - (nowMs - classroom.timerUpdatedAt) / 1000));
   }, [classroom, nowMs]);
 
   const filteredCandidates = useMemo(() => {
@@ -221,8 +244,50 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
   );
   const openHelps = useMemo(() => helpRequests.filter((h) => h.status !== 'resolved'), [helpRequests]);
 
-  const hostControl = (action: string, extraSec?: number) => {
-    socketRef.current?.emit('cls:host_control', { action, extraSec });
+  const hostControl = (action: string, extraSec?: number, forceStart = false) => {
+    socketRef.current?.emit(
+      'cls:host_control',
+      { action, extraSec, forceStart },
+      (res?: {
+        ok?: boolean;
+        needsConfirmation?: boolean;
+        readyCount?: number;
+        notReadyCount?: number;
+        waitingCount?: number;
+        error?: string;
+      }) => {
+        if (res?.needsConfirmation) {
+          setReadinessWarning({
+            readyCount: res.readyCount ?? 0,
+            notReadyCount: res.notReadyCount ?? 0,
+            waitingCount: res.waitingCount ?? 0,
+            error: res.error || 'Some candidates are not fullscreen-ready yet.',
+          });
+        }
+      }
+    );
+  };
+
+  const downloadCsvReport = async () => {
+    setExportBusy(true);
+    try {
+      const res = await fetch(`/api/classrooms/${code}/export/csv`, {
+        credentials: 'include',
+        headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `classroom-${code}-report.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   const candAction = (
@@ -321,13 +386,15 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
           >
             {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Invite Link'}
           </button>
-          <a
+          <button
+            type="button"
             className="btn sm"
-            href={`/api/classrooms/${code}/export/csv${hostKey ? `?hostKey=${encodeURIComponent(hostKey)}` : ''}`}
-            download
+            disabled={exportBusy}
+            onClick={downloadCsvReport}
+            title="Authenticated download — no secrets placed in URL"
           >
-            <Download size={13} /> CSV Report
-          </a>
+            <Download size={13} /> {exportBusy ? 'Exporting...' : 'CSV Report'}
+          </button>
           <button type="button" className="btn sm" onClick={() => setTab('alerts')}>
             <Bell size={13} />
             {(openAlerts.length + openHelps.length) > 0 && (
@@ -856,6 +923,53 @@ export const ClassroomHostView: React.FC<ClassroomHostViewProps> = ({
         }}
         onCancel={() => setConfirmEnd(false)}
       />
+
+      {readinessWarning && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setReadinessWarning(null)}>
+          <div className="modal-card auth-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Fullscreen Readiness Check</h3>
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--muted)' }}>
+              {readinessWarning.error}
+            </p>
+            <div className="cls-kpi-strip" style={{ marginBottom: 14 }}>
+              <div className="cls-kpi ok"><strong>{readinessWarning.readyCount}</strong><span>Fullscreen Ready</span></div>
+              <div className="cls-kpi warn"><strong>{readinessWarning.notReadyCount}</strong><span>Need Fullscreen</span></div>
+              <div className="cls-kpi"><strong>{readinessWarning.waitingCount}</strong><span>Waiting Approval</span></div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  socketRef.current?.emit('cls:host_announcement', {
+                    text: 'Please enter Fullscreen mode now so the proctored examination can start.',
+                    kind: 'instruction',
+                    audience: 'all',
+                  });
+                  setReadinessWarning(null);
+                }}
+              >
+                Send Fullscreen Reminder
+              </button>
+              <button type="button" className="btn sm" onClick={() => setReadinessWarning(null)}>
+                Wait for Everyone
+              </button>
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={() => {
+                  setReadinessWarning(null);
+                  hostControl('start', undefined, true);
+                }}
+              >
+                Start for Ready Candidates
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

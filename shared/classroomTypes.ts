@@ -98,6 +98,8 @@ export interface ClassroomRecord {
   remainingSec: number;
   timerRunning: boolean;
   timerUpdatedAt: number;
+  serverNow?: number;
+  deadlineAt?: number | null;
   maxCandidates: number;
   hasPassword: boolean;
   expiresAt: string | null;
@@ -126,6 +128,8 @@ export interface ClassroomPublicInfo {
   remainingSec: number;
   timerRunning: boolean;
   timerUpdatedAt: number;
+  serverNow?: number;
+  deadlineAt?: number | null;
   maxCandidates: number;
   hasPassword: boolean;
   expiresAt: string | null;
