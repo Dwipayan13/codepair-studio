@@ -118,6 +118,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Confirmation modal for deletion
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
+  const [interviewTarget, setInterviewTarget] = useState<{ id: string; title: string; timeLimitMin: number } | null>(null);
+  const [interviewTitle, setInterviewTitle] = useState('');
+  const [interviewLang, setInterviewLang] = useState<Language>('javascript');
+  const [interviewDuration, setInterviewDuration] = useState<number>(30);
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -312,6 +316,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <nav className="home-nav-links" aria-label="Primary navigation">
+          <button
+            type="button"
+            className="nav-link-btn nav-highlight"
+            onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
+          >
+            Personal Practice
+          </button>
           <a href="#problems" className="nav-link">Problems</a>
           <button type="button" className="nav-link-btn" onClick={onOpenAiInterview}>AI Interview</button>
           <button type="button" className="nav-link-btn" onClick={onOpenSql}>SQL Lab</button>
@@ -443,16 +454,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <button
                     type="button"
                     className="btn primary lg"
-                    onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
+                    onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
                   >
-                    <Plus size={15} /> Start Free Interview
+                    <Code2 size={15} /> Personal Practice
                   </button>
                   <button
                     type="button"
                     className="btn lg"
-                    onClick={onOpenAiInterview}
+                    onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
                   >
-                    <Sparkles size={15} /> Practice with AI
+                    <Plus size={15} /> Create Interview
+                  </button>
+                  <button
+                    type="button"
+                    className="btn lg"
+                    onClick={onOpenSchedule}
+                  >
+                    Schedule
                   </button>
                   {sampleRooms[0] && (
                     <button
@@ -693,6 +711,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </section>
 
+        {/* Two-Section Interviewer Quick Access: (A) My Personal Practice | (B) Interview Management */}
+        {!isCandidateMode && (
+          <section className="home-section interviewer-dual-bar">
+            <div className="dual-hub-card">
+              <div className="create-head">
+                <h3>Section A — My Personal Practice</h3>
+                <span className="activity-pill">No Room Created</span>
+              </div>
+              <p className="solo-launch-desc">
+                Practice privately without changing your account role or creating an interview room.
+              </p>
+              <div className="dual-hub-actions">
+                <button type="button" className="btn sm primary" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
+                  {lastSoloProblem ? `Continue: ${lastSoloProblem.title}` : 'Start Solo Practice'}
+                </button>
+                <button type="button" className="btn sm" onClick={onOpenAiInterview}>AI Mock Interview</button>
+                <button type="button" className="btn sm" onClick={onOpenSql}>SQL Lab</button>
+                <button type="button" className="btn sm" onClick={onOpenPractice}>Quiz</button>
+                <button type="button" className="btn sm" onClick={onOpenVisualizer}>Visualizer</button>
+              </div>
+            </div>
+            <div className="dual-hub-card">
+              <div className="create-head">
+                <h3>Section B — Interview Management</h3>
+                <span className="account-role-pill">Interviewer Tools</span>
+              </div>
+              <p className="solo-launch-desc">
+                Intentionally host live rooms, schedule sessions, prepare private questions, and review reports.
+              </p>
+              <div className="dual-hub-actions">
+                <button type="button" className="btn sm primary" onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}>
+                  Create Interview Room
+                </button>
+                <button type="button" className="btn sm" onClick={onOpenSchedule}>Schedule Interview</button>
+                <button type="button" className="btn sm" onClick={() => document.getElementById('custom-questions')?.scrollIntoView({ behavior: 'smooth' })}>
+                  Question Preparation
+                </button>
+                <button type="button" className="btn sm" onClick={() => document.getElementById('history')?.scrollIntoView({ behavior: 'smooth' })}>
+                  Interview Reports
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Problem Bank */}
         <section id="problems" className="home-section">
           <div className="section-head">
@@ -700,8 +763,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <h2>Coding Challenge Library ({PROBLEM_BANK.length} Problems)</h2>
               <p>
                 {isCandidateMode
-                  ? 'Filter by difficulty or pattern. Click any challenge to open your private Solo Practice workspace — no interview room created.'
-                  : 'Filter by difficulty or pattern. Click any challenge to create a live interview room, or use Solo Practice.'}
+                  ? 'Click any challenge to open Personal Solo Practice — no interview room is ever created.'
+                  : 'Click any challenge to open Personal Solo Practice (no room created). Use "Use in Interview" only when you intentionally want a live room.'}
               </p>
             </div>
           </div>
@@ -777,21 +840,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     role="button"
                     tabIndex={0}
                     className="problem-card"
-                    onClick={() => {
-                      if (isCandidateMode) {
-                        onOpenSoloPractice(p.id);
-                      } else if (!creating) {
-                        handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
-                      }
-                    }}
+                    onClick={() => onOpenSoloPractice(p.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        if (isCandidateMode) {
-                          onOpenSoloPractice(p.id);
-                        } else if (!creating) {
-                          handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
-                        }
+                        onOpenSoloPractice(p.id);
                       }
                     }}
                   >
@@ -820,14 +873,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       {!isCandidateMode ? (
                         <button
                           type="button"
-                          className="card-practice-pill"
+                          className="card-practice-pill card-interview-pill"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenSoloPractice(p.id);
+                            setInterviewTarget({ id: p.id, title: p.title, timeLimitMin: p.timeLimitMin });
+                            setInterviewTitle(`${p.title} Interview`);
+                            setInterviewLang(language);
+                            setInterviewDuration(p.timeLimitMin);
                           }}
-                          title="Open in private Solo Practice instead of creating a room"
+                          title="Intentionally create a live interview room with this problem"
                         >
-                          Solo
+                          Use in Interview
                         </button>
                       ) : (
                         <span className="card-practice-hint">Practice</span>
@@ -840,13 +896,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </section>
 
-        {/* Private Custom Question Bank (Owner-scoped — Interviewer Workspace) */}
+        {/* Private Custom Question Bank (Owner-scoped — Question Preparation Mode) */}
         {!isCandidateMode && (
-          <CustomProblemsPanel
-            user={user}
-            onOpenAuth={onOpenAuth}
-            onLaunchRoom={onLaunchCreatedRoom}
-          />
+          <div id="custom-questions">
+            <CustomProblemsPanel
+              user={user}
+              onOpenAuth={onOpenAuth}
+              onLaunchRoom={onLaunchCreatedRoom}
+            />
+          </div>
         )}
 
         {/* Sample Scorecards (Clearly separated from real user sessions) */}
@@ -1011,22 +1069,92 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onCancel={() => setDeleteTarget(null)}
       />
 
+      {interviewTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setInterviewTarget(null)}>
+          <div className="modal-card auth-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Create Interview Room</h3>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 12px' }}>
+              Confirm details to intentionally create a live room for <strong>{interviewTarget.title}</strong>.
+              Personal practice drafts and stats remain separate.
+            </p>
+            <label className="field">
+              <span>Session Title</span>
+              <input
+                type="text"
+                className="input"
+                value={interviewTitle}
+                onChange={(e) => setInterviewTitle(e.target.value)}
+              />
+            </label>
+            <div className="field-row">
+              <label className="field">
+                <span>Language</span>
+                <select
+                  className="input"
+                  value={interviewLang}
+                  onChange={(e) => setInterviewLang(e.target.value as Language)}
+                >
+                  <option value="javascript">JavaScript</option>
+                  <option value="python">Python 3</option>
+                  <option value="java">Java</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Duration (min)</span>
+                <input
+                  type="number"
+                  className="input mono"
+                  min={5}
+                  max={180}
+                  value={interviewDuration}
+                  onChange={(e) => setInterviewDuration(Number(e.target.value) || interviewTarget.timeLimitMin)}
+                />
+              </label>
+            </div>
+            <div className="modal-actions" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button type="button" className="btn" onClick={() => setInterviewTarget(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={creating}
+                onClick={async () => {
+                  const target = interviewTarget;
+                  setInterviewTarget(null);
+                  await handleCreateProblemRoom(
+                    target.id,
+                    interviewTitle.trim() || `${target.title} Interview`,
+                    interviewDuration,
+                    interviewLang
+                  );
+                }}
+              >
+                {creating ? 'Creating...' : 'Confirm & Create Room'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && <div className="toast-pill">{toast}</div>}
     </div>
   );
 
-  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number) {
+  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number, pLang: Language = language) {
     if (createLockRef.current) return;
     createLockRef.current = true;
     setCreating(true);
     setCreateError(null);
     try {
       await onCreateRoom({
-        title: `${pTitle} Practice`,
+        title: pTitle,
         candidateName: candidateName.trim() || 'Candidate',
         interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
         problemId: pId,
-        language,
+        language: pLang,
         durationMin: pMin,
       });
     } catch (err) {

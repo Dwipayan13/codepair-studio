@@ -12,12 +12,13 @@ import {
   User,
 } from 'lucide-react';
 import { findProblem } from '../../shared/problems';
-import type { DashboardStats, UserProfile } from '../../shared/types';
-import type { ThemeMode } from '../App';
+import type { DashboardStats, RoomSummary, UserProfile, WorkspaceMode } from '../../shared/types';
+import { getAllStoredKeys, type ThemeMode } from '../App';
 import { ThemeToggle } from './ThemeToggle';
 
 interface DashboardViewProps {
   user: UserProfile | null;
+  workspaceMode?: WorkspaceMode;
   theme: ThemeMode;
   onCycleTheme: () => void;
   onBack: () => void;
@@ -27,6 +28,7 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   user,
+  workspaceMode = 'candidate',
   theme,
   onCycleTheme,
   onBack,
@@ -34,25 +36,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onPracticeProblem,
 }) => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [myRooms, setMyRooms] = useState<RoomSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
       setStats(null);
+      setMyRooms([]);
       return;
     }
     setLoading(true);
     setError(null);
-    fetch('/api/dashboard', { credentials: 'include' })
-      .then(async (r) => {
+    Promise.all([
+      fetch('/api/dashboard', { credentials: 'include' }).then(async (r) => {
         if (!r.ok) throw new Error('Unable to load dashboard analytics.');
         return r.json();
+      }),
+      fetch('/api/rooms', {
+        credentials: 'include',
+        headers: { 'x-owned-keys': JSON.stringify(getAllStoredKeys()) },
       })
-      .then((d) => setStats(d.stats))
+        .then((r) => (r.ok ? r.json() : { rooms: [] }))
+        .catch(() => ({ rooms: [] })),
+    ])
+      .then(([d, r]) => {
+        setStats(d.stats);
+        setMyRooms((r.rooms ?? []).filter((room: RoomSummary) => !room.isSample));
+      })
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load dashboard.'))
       .finally(() => setLoading(false));
   }, [user]);
+
+  const showInterviewMgmt =
+    workspaceMode === 'interviewer' || user?.role === 'interviewer' || user?.role === 'both';
+  const completedInterviews = myRooms.filter((r) => r.status === 'completed').length;
+  const activeInterviews = myRooms.filter((r) => r.status === 'active').length;
 
   return (
     <div className="home-shell">
@@ -112,8 +131,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <>
             <div className="section-head">
               <h2>Welcome back, {user.name}</h2>
-              <p>Live progress computed strictly from your recorded test submissions and bookmarks.</p>
+              <p>
+                {showInterviewMgmt
+                  ? 'Personal coding practice metrics and conducted interview management are tracked strictly separately.'
+                  : 'Live progress computed strictly from your recorded personal submissions and bookmarks.'}
+              </p>
             </div>
+
+            {showInterviewMgmt && (
+              <div className="dash-section-banner">
+                <strong>Section A — My Personal Practice</strong>
+                <span>Independent learning stats only — never counts toward conducted interviews.</span>
+              </div>
+            )}
 
             {/* Top KPI Cards */}
             <div className="kpi-grid">
@@ -278,6 +308,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 )}
               </div>
             </section>
+
+            {/* Section B — Interview Management (Strictly separate from Personal Practice!) */}
+            {showInterviewMgmt && (
+              <section className="home-section">
+                <div className="dash-section-banner interviewer">
+                  <strong>Section B — Interview Management</strong>
+                  <span>Owned live interview rooms only — personal practice never appears here.</span>
+                </div>
+                <div className="kpi-grid" style={{ marginTop: 12 }}>
+                  <div className="kpi-card">
+                    <div className="kpi-icon"><Code2 size={18} /></div>
+                    <div>
+                      <div className="kpi-val">{myRooms.length}</div>
+                      <div className="kpi-label">Total Interview Rooms</div>
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-icon ok"><CheckCircle2 size={18} /></div>
+                    <div>
+                      <div className="kpi-val">{completedInterviews}</div>
+                      <div className="kpi-label">Conducted &amp; Completed</div>
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-icon warn"><Target size={18} /></div>
+                    <div>
+                      <div className="kpi-val">{activeInterviews}</div>
+                      <div className="kpi-label">Active Rooms</div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
           </>
         ) : null}
       </main>

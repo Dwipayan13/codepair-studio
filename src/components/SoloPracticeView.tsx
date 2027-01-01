@@ -26,6 +26,7 @@ import type {
   PracticeSubmissionRecord,
   RunOutput,
   UserProfile,
+  WorkspaceMode,
 } from '../../shared/types';
 import type { ThemeMode } from '../App';
 import { isPyodideLoaded, runPythonInBrowser } from '../utils/pythonRunner';
@@ -38,11 +39,13 @@ import { ThemeToggle } from './ThemeToggle';
 interface SoloPracticeViewProps {
   problemId: string;
   user: UserProfile | null;
+  workspaceMode?: WorkspaceMode;
   theme: ThemeMode;
   onCycleTheme: () => void;
   onBack: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onSelectProblem: (nextProblemId: string) => void;
+  onUseInInterview?: (problemId: string, title: string, durationMin: number) => Promise<void> | void;
 }
 
 type TimerMode = 'none' | 'stopwatch' | 'countdown';
@@ -67,12 +70,19 @@ function getLearningOutcome(passed: number, total: number, aiAssisted: boolean):
 export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
   problemId,
   user,
+  workspaceMode = 'candidate',
   theme,
   onCycleTheme,
   onBack,
   onOpenAuth,
   onSelectProblem,
+  onUseInInterview,
 }) => {
+  const [confirmInterviewOpen, setConfirmInterviewOpen] = useState(false);
+  const canUseInInterview = Boolean(
+    onUseInInterview &&
+      (workspaceMode === 'interviewer' || user?.role === 'interviewer' || user?.role === 'both')
+  );
   const problem = useMemo(() => findProblem(problemId), [problemId]);
   const nextProblem = useMemo(() => {
     const idx = PROBLEM_BANK.findIndex((p) => p.id === problem.id);
@@ -494,7 +504,14 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
             <span className={`diff-badge ${problem.difficulty.toLowerCase()}`}>
               {problem.difficulty}
             </span>
-            <span className="lang-pill">Solo Practice</span>
+            <span className="activity-pill" title="Current activity — completely separate from interview rooms">
+              Personal Practice
+            </span>
+            {(user?.role === 'interviewer' || user?.role === 'both') && (
+              <span className="account-role-pill" title="Your account role stays unchanged during personal practice">
+                {user.role === 'interviewer' ? 'Interviewer Account' : 'Dual Account'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -596,9 +613,31 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
           >
             <Bot size={13} /> AI Mentor
           </button>
+          {canUseInInterview && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setConfirmInterviewOpen(true)}
+              title="Intentionally create a live interview room using this problem"
+            >
+              Use in Interview
+            </button>
+          )}
           <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
         </div>
       </header>
+
+      <ConfirmDialog
+        open={confirmInterviewOpen}
+        title="Use This Problem in a Live Interview?"
+        message={`This will intentionally create a new live interview room preloaded with "${problem.title}". Your personal practice draft and submissions will stay completely separate.`}
+        confirmLabel="Create Interview Room"
+        onConfirm={() => {
+          setConfirmInterviewOpen(false);
+          onUseInInterview?.(problem.id, problem.title, problem.timeLimitMin);
+        }}
+        onCancel={() => setConfirmInterviewOpen(false)}
+      />
 
       {timeExpired && (
         <div className="guide-strip">

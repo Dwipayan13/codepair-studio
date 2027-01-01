@@ -495,6 +495,7 @@ export default function App() {
       <>
         <DashboardView
           user={user}
+          workspaceMode={workspaceMode}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
@@ -522,11 +523,22 @@ export default function App() {
         <SoloPracticeView
           problemId={route.problemId}
           user={user}
+          workspaceMode={workspaceMode}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenAuth={openAuth}
           onSelectProblem={navigateSoloPractice}
+          onUseInInterview={(pId, pTitle, durationMin) =>
+            handleCreateRoom({
+              title: `${pTitle} Interview`,
+              candidateName: 'Candidate',
+              interviewerName: user?.name || userName || 'Interviewer',
+              problemId: pId,
+              language: 'javascript',
+              durationMin,
+            })
+          }
         />
         <AuthModal
           open={authOpen}
@@ -634,19 +646,8 @@ export default function App() {
           else navigateSchedule();
         }}
         onCycleTheme={cycleTheme}
-        onLaunchProblem={(pId, pTitle, durationMin) => {
-          if (workspaceMode === 'candidate') {
-            navigateSoloPractice(pId);
-          } else {
-            handleCreateRoom({
-              title: `${pTitle} Interview`,
-              candidateName: 'Candidate',
-              interviewerName: user?.name || userName || 'Interviewer',
-              problemId: pId,
-              language: 'javascript',
-              durationMin,
-            }).catch(() => {});
-          }
+        onLaunchProblem={(pId) => {
+          navigateSoloPractice(pId);
         }}
       />
     </>

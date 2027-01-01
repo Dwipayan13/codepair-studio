@@ -3766,4 +3766,117 @@ body,
   .workspace-switcher {
     order: 3;
   }
+  .interviewer-dual-bar {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== Universal Personal Practice Activity & Dual-Hub Styles ===== */
+.nav-highlight {
+  color: var(--accent) !important;
+  font-weight: 600;
+}
+
+.activity-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  white-space: nowrap;
+}
+
+.account-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.32);
+  white-space: nowrap;
+}
+
+[data-theme='light'] .activity-pill {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.3);
+}
+
+[data-theme='light'] .account-role-pill {
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
+  border-color: rgba(124, 58, 237, 0.28);
+}
+
+.interviewer-dual-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.dual-hub-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dual-hub-card h3 {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.dual-hub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card-interview-pill {
+  border-color: rgba(139, 92, 246, 0.35);
+  color: #c4b5fd;
+}
+
+[data-theme='light'] .card-interview-pill {
+  border-color: rgba(124, 58, 237, 0.35);
+  color: #6d28d9;
+}
+
+.dash-section-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.08);
+  margin-bottom: 14px;
+}
+
+.dash-section-banner.interviewer {
+  border-color: rgba(139, 92, 246, 0.3);
+  background: rgba(139, 92, 246, 0.08);
+}
+
+.dash-section-banner strong {
+  font-size: 13.5px;
+}
+
+.dash-section-banner span {
+  font-size: 12px;
+  color: var(--muted);
 }
