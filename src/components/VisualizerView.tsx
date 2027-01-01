@@ -31,6 +31,7 @@ import { findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
+import { VisualizerStructures } from './VisualizerStructures';
 
 interface VisualizerViewProps {
   theme: ThemeMode;
@@ -86,6 +87,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [showRight, setShowRight] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [learningMode, setLearningMode] = useState<LearningMode>('standard');
+  const [viewMode, setViewMode] = useState<'core' | 'labs'>('core');
   const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
 
   // Input state
@@ -227,6 +229,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         if (prev.includes(algo)) return prev;
         const next = [...prev, algo];
         try { localStorage.setItem(DONE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+        syncVizProgress(favorites, next, predictStats);
         return next;
       });
     }
@@ -386,13 +389,19 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           <span className="lang-pill">{completed.length}/{ALGO_KEYS.length} Completed</span>
         </div>
         <div className="vz2-top-right">
-          <div className="vz2-mode-pills" role="group" aria-label="Learning mode">
-            {(['beginner', 'standard', 'advanced'] as LearningMode[]).map((m) => (
-              <button key={m} type="button" className={learningMode === m ? 'active' : ''} onClick={() => setLearningMode(m)}>
-                {m[0].toUpperCase() + m.slice(1)}
-              </button>
-            ))}
+          <div className="vz2-mode-pills" role="group" aria-label="Visualizer section">
+            <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => setViewMode('core')}>Core (14)</button>
+            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => setViewMode('labs')}>DS / DP / Trees (8)</button>
           </div>
+          {viewMode === 'core' && (
+            <div className="vz2-mode-pills" role="group" aria-label="Learning mode">
+              {(['beginner', 'standard', 'advanced'] as LearningMode[]).map((m) => (
+                <button key={m} type="button" className={learningMode === m ? 'active' : ''} onClick={() => setLearningMode(m)}>
+                  {m[0].toUpperCase() + m.slice(1)}
+                </button>
+              ))}
+            </div>
+          )}
           <button type="button" className="btn sm" onClick={() => setShowLeft((v) => !v)} title="Toggle algorithm library">
             {showLeft ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
           </button>
@@ -406,6 +415,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         </div>
       </header>
 
+      {viewMode === 'labs' ? (
+        <VisualizerStructures />
+      ) : (
       <div className={`vz2-workspace ${!showLeft ? 'no-left' : ''} ${!showRight ? 'no-right' : ''}`}>
         {/* LEFT SIDEBAR — Searchable, Categorized Algorithm Library */}
         {showLeft && (
@@ -1093,6 +1105,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           </aside>
         )}
       </div>
+      )}
     </div>
   );
 };
