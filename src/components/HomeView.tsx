@@ -447,11 +447,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onChange={(e) => setLanguage(e.target.value as Language)}
                 >
                   <option value="javascript">JavaScript (Live Tests)</option>
+                  <option value="python">Python 3 (Live Tests)</option>
                   <option value="java">
                     {execStatus?.configured ? 'Java (Remote Run)' : 'Java (Syntax Check)'}
-                  </option>
-                  <option value="python">
-                    {execStatus?.configured ? 'Python (Remote Run)' : 'Python (Syntax Check)'}
                   </option>
                 </select>
               </label>
@@ -495,9 +493,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </label>
             </div>
 
-            {language !== 'javascript' && !execStatus?.configured && (
+            {language === 'java' && !execStatus?.configured && (
               <div className="form-hint">
-                Live compilation for {language === 'java' ? 'Java' : 'Python'} activates when a Judge0 or Piston runner is configured on the server.
+                JavaScript and Python 3 execute live in-browser with full automated tests. Live Java compilation activates when a remote execution API (or self-hosted Piston/Judge0) is configured on the server.
               </div>
             )}
 

@@ -46,6 +46,7 @@ import type {
   WhiteboardStroke,
 } from '../../shared/types';
 import { runCodeLocally } from '../utils/sandboxRunner';
+import { isPyodideLoaded, runPythonInBrowser } from '../utils/pythonRunner';
 import { CodeEditor } from './CodeEditor';
 import { RubricPanel } from './RubricPanel';
 import { VideoPanel } from './VideoPanel';
@@ -445,6 +446,11 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       let output: RunOutput;
       if (room.language === 'javascript') {
         output = await runCodeLocally(room.language, room.code, userName, problem);
+      } else if (room.language === 'python') {
+        if (!isPyodideLoaded()) {
+          flash('Loading Python 3 (Pyodide WASM) — one-time download...');
+        }
+        output = await runPythonInBrowser(room.code, userName, problem);
       } else {
         // Attempt real isolated remote execution (Judge0 / Piston) first
         const resp = await fetch('/api/execute', {
@@ -1157,8 +1163,8 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                 onChange={(e) => handleLanguageChange(e.target.value as Language)}
               >
                 <option value="javascript">JavaScript (Live Run)</option>
+                <option value="python">Python 3 (Live Run)</option>
                 <option value="java">Java (Syntax Check)</option>
-                <option value="python">Python (Syntax Check)</option>
               </select>
               <button
                 type="button"
@@ -1223,8 +1229,10 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               >
                 <Play size={12} />
                 {runningCode
-                  ? 'Running...'
-                  : room.language === 'javascript'
+                  ? room.language === 'python' && !isPyodideLoaded()
+                    ? 'Loading Python...'
+                    : 'Running...'
+                  : room.language === 'javascript' || room.language === 'python'
                     ? 'Run Tests'
                     : 'Check Syntax'}
               </button>
@@ -1309,7 +1317,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
                     ? [room.lastOutput.stdout, room.lastOutput.stderr].filter(Boolean).join('\n')
                     : room.language === 'javascript'
                       ? 'Press "Run Tests" to execute your JavaScript solution against all automated test cases.'
-                      : `Press "Check Syntax" to run a ${room.language === 'java' ? 'Java' : 'Python'} structure check (or connect Judge0/Piston on the server for live compilation).`}
+                      : room.language === 'python'
+                        ? 'Press "Run Tests" to run real Python 3 (Pyodide WASM) right in your browser against all automated test cases.'
+                        : 'Press "Check Syntax" to run a Java structure check (or connect a remote execution API for live compilation).'}
                 </pre>
               )}
             </div>

@@ -13,18 +13,22 @@ All core features run completely free on Render with zero paid subscriptions. Op
 | **Google Public STUN** | Peer-to-peer WebRTC video/audio/screen sharing | `stun:stun.l.google.com:19302` (built-in default) |
 | **In-Browser SQLite WASM (`sql.js`)** | Real SQL Practice Lab (`#/sql`, 8 challenges) | None (served from `/sql-wasm.wasm`) |
 | **In-Browser Blob Web Worker** | Isolated JavaScript runner (55 problems / 210 automated tests) | None |
+| **In-Browser Python 3 WASM (Pyodide)** | Real CPython 3 runner & automated test grading (55 problems, unlimited runs) | None (lazy-loaded from jsDelivr CDN on first run) |
 
 ---
 
 ## 2. Optional Free Upgrades
 
-### A. Live Java, Python, C, C++, Go & Rust Execution (Judge0 CE via RapidAPI)
-1. Create a free account at RapidAPI and subscribe to the **Judge0 CE** Basic ($0) plan.
-2. Add these Render environment variables:
-   - `EXECUTION_PROVIDER=judge0`
-   - `EXECUTION_API_URL=https://judge0-ce.p.rapidapi.com`
-   - `EXECUTION_API_KEY=<your-rapidapi-key>`
-3. Verify at `GET /api/execute/status` → `"configured": true`.
+### A. Remote Multi-Language Execution (Java, C, C++, Go, Rust)
+> **Note (2026+):** RapidAPI Judge0 CE removed its \$0/month tier (Basic is pay-per-use), public `ce.judge0.com` is unreliable (`502`), and public `emkc.org` Piston is whitelist-only. JavaScript and Python 3 already run **100% live and free in-browser** with zero API keys.
+
+If you want compiled languages (Java, C, C++, Go, Rust) remotely:
+- **Option 1 (No card, free quota):** Use **JDoodle API** (~20 free runs/day) or **OnlineCompiler.io** (free monthly developer quota).
+- **Option 2 (Unlimited free, self-hosted):** Run open-source **Piston** or **Judge0 CE** in Docker on your own machine/free VM and point Render at:
+  - `EXECUTION_PROVIDER=piston` (or `judge0`)
+  - `EXECUTION_API_URL=<your-hosted-url>`
+  - `EXECUTION_API_KEY=<optional-key>`
+- Verify at `GET /api/execute/status` → `"configured": true`.
 
 ### B. Reliable Video Calling on Strict Campus/Corporate Wi-Fi (Metered.ca Free TURN)
 1. Sign up for the free tier on Metered.ca (OpenRelay / TURN).
