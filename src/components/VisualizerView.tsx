@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { ALGO_CATALOG, ALGO_CATEGORIES, ALGO_KEYS, GRAPH_PRESETS } from '../visualizer/catalog';
 import { MARKER_META, buildTrace } from '../visualizer/engine';
-import type { AlgoCategory, AlgoDifficulty, AlgoKey, CodeLang, LearningMode } from '../visualizer/types';
+import type { AlgoCategory, AlgoDifficulty, AlgoKey, CodeLang, LearningMode, MarkerKind } from '../visualizer/types';
 import { findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
 import { MarkdownText } from './MarkdownText';
@@ -94,7 +94,30 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [target, setTarget] = useState(43);
   const [windowK, setWindowK] = useState(3);
   const [graphPresetId, setGraphPresetId] = useState(GRAPH_PRESETS[0].id);
+  const [customGraph, setCustomGraph] = useState(() => ({
+    id: GRAPH_PRESETS[0].id,
+    name: GRAPH_PRESETS[0].name,
+    directed: GRAPH_PRESETS[0].directed,
+    nodes: GRAPH_PRESETS[0].nodes.map((n) => ({ ...n })),
+    edges: GRAPH_PRESETS[0].edges.map((e) => [e[0], e[1]] as [string, string]),
+  }));
+  const [graphTool, setGraphTool] = useState<'start' | 'connect' | 'remove'>('start');
+  const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const [dragNodeId, setDragNodeId] = useState<string | null>(null);
   const [startNode, setStartNode] = useState('A');
+
+  // Predict the Next Step state (real accuracy tracking!)
+  const [predictMode, setPredictMode] = useState(false);
+  const [predictAnswer, setPredictAnswer] = useState<string | null>(null);
+  const [predictStats, setPredictStats] = useState<{ correct: number; total: number }>(() => {
+    try {
+      const r = localStorage.getItem('codepair:vz2-predict');
+      return r ? JSON.parse(r) : { correct: 0, total: 0 };
+    } catch {
+      return { correct: 0, total: 0 };
+    }
+  });
+  const [showRaceBars, setShowRaceBars] = useState(true);
 
   // Playback state
   const [stepIdx, setStepIdx] = useState(0);
@@ -114,7 +137,36 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [aiErr, setAiErr] = useState<string | null>(null);
 
   const meta = ALGO_CATALOG[algo];
-  const graphPreset = GRAPH_PRESETS.find((g) => g.id === graphPresetId) ?? GRAPH_PRESETS[0];
+  const graphPreset = customGraph;
+
+  // Hydrate favorites, completed & predictStats from /api/progress (safe union merge!)
+  useEffect(() => {
+    fetch('/api/progress', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const vz = d?.progress?.visualizer;
+        if (!vz) return;
+        if (Array.isArray(vz.favorites)) {
+          setFavorites((prev) => Array.from(new Set([...prev, ...vz.favorites.map(String)])));
+        }
+        if (Array.isArray(vz.completed)) {
+          setCompleted((prev) => Array.from(new Set([...prev, ...vz.completed.map(String)])));
+        }
+        if (vz.predictStats && typeof vz.predictStats.total === 'number') {
+          setPredictStats((prev) => (vz.predictStats.total > prev.total ? vz.predictStats : prev));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const syncVizProgress = (nextFavs: string[], nextDone: string[], nextPred: { correct: number; total: number }) => {
+    fetch('/api/progress/visualizer', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ payload: { favorites: nextFavs, completed: nextDone, predictStats: nextPred } }),
+    }).catch(() => {});
+  };
 
   const numbers = useMemo(() => {
     const tokens = rawInput
@@ -234,6 +286,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
     setFavorites((prev) => {
       const next = prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key];
       try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      syncVizProgress(next, completed, predictStats);
       return next;
     });
   };
@@ -474,7 +527,49 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
             {/* Visualization Canvas */}
             {meta.isGraph ? (
               <div className="viz-graph-wrap">
-                <svg viewBox="0 0 520 260" className="viz-graph-svg" role="img" aria-label={`${meta.name} graph visualization`}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                  <button type="button" className={`btn sm ${graphTool === 'start' ? 'primary' : ''}`} onClick={() => { setGraphTool('start'); setConnectFrom(null); }}>Select Start</button>
+                  <button type="button" className={`btn sm ${graphTool === 'connect' ? 'primary' : ''}`} onClick={() => { setGraphTool('connect'); setConnectFrom(null); }}>Connect Edge</button>
+                  <button type="button" className={`btn sm ${graphTool === 'remove' ? 'primary' : ''}`} onClick={() => { setGraphTool('remove'); setConnectFrom(null); }}>Remove Edge</button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      const nextId = String.fromCharCode(65 + (customGraph.nodes.length % 26));
+                      if (customGraph.nodes.some((n) => n.id === nextId) || customGraph.nodes.length >= 12) return;
+                      const x = 70 + ((customGraph.nodes.length * 87) % 380);
+                      const y = 55 + ((customGraph.nodes.length * 63) % 170);
+                      setCustomGraph((g) => ({ ...g, nodes: [...g.nodes, { id: nextId, x, y }] }));
+                    }}
+                  >
+                    + Add Node
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setCustomGraph((g) => ({ ...g, directed: !g.directed }))}
+                  >
+                    {customGraph.directed ? 'Directed →' : 'Undirected ↔'}
+                  </button>
+                </div>
+                <svg
+                  viewBox="0 0 520 260"
+                  className="viz-graph-svg"
+                  role="img"
+                  aria-label={`${meta.name} interactive graph visualization`}
+                  onPointerMove={(e) => {
+                    if (!dragNodeId) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = Math.max(28, Math.min(492, ((e.clientX - rect.left) / rect.width) * 520));
+                    const y = Math.max(28, Math.min(232, ((e.clientY - rect.top) / rect.height) * 260));
+                    setCustomGraph((g) => ({
+                      ...g,
+                      nodes: g.nodes.map((n) => (n.id === dragNodeId ? { ...n, x, y } : n)),
+                    }));
+                  }}
+                  onPointerUp={() => setDragNodeId(null)}
+                  onPointerLeave={() => setDragNodeId(null)}
+                >
                   {graphPreset.directed && (
                     <defs>
                       <marker id="vz-arrow" markerWidth="8" markerHeight="8" refX="26" refY="3" orient="auto">
@@ -482,17 +577,24 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                       </marker>
                     </defs>
                   )}
-                  {graphPreset.edges.map(([u, v]) => {
-                    const a = nodeMap.get(u)!;
-                    const b = nodeMap.get(v)!;
+                  {graphPreset.edges.map(([u, v], eIdx) => {
+                    const a = nodeMap.get(u);
+                    const b = nodeMap.get(v);
+                    if (!a || !b) return null;
                     const active = cur?.activeEdge && ((cur.activeEdge[0] === u && cur.activeEdge[1] === v) || (!graphPreset.directed && cur.activeEdge[0] === v && cur.activeEdge[1] === u));
                     return (
                       <line
-                        key={`${u}-${v}`}
+                        key={`${u}-${v}-${eIdx}`}
                         x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                        stroke={active ? '#06b6d4' : 'rgba(148,163,184,0.4)'}
-                        strokeWidth={active ? 4 : 2}
+                        stroke={graphTool === 'remove' ? '#f87171' : active ? '#06b6d4' : 'rgba(148,163,184,0.4)'}
+                        strokeWidth={active ? 4 : graphTool === 'remove' ? 3 : 2}
+                        style={{ cursor: graphTool === 'remove' ? 'pointer' : undefined }}
                         markerEnd={graphPreset.directed ? 'url(#vz-arrow)' : undefined}
+                        onClick={() => {
+                          if (graphTool === 'remove') {
+                            setCustomGraph((g) => ({ ...g, edges: g.edges.filter((_, i) => i !== eIdx) }));
+                          }
+                        }}
                       />
                     );
                   })}
@@ -501,9 +603,29 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                     const isComp = cur?.completedNodes?.includes(node.id);
                     const isVis = cur?.visitedNodes?.includes(node.id);
                     const isFront = cur?.frontierNodes?.includes(node.id);
-                    const fill = isCur ? '#a855f7' : isComp ? '#22c55e' : isFront ? '#f59e0b' : isVis ? '#06b6d4' : '#334155';
+                    const fill = connectFrom === node.id ? '#f97316' : isCur ? '#a855f7' : isComp ? '#22c55e' : isFront ? '#f59e0b' : isVis ? '#06b6d4' : '#334155';
                     return (
-                      <g key={node.id} style={{ cursor: 'pointer' }} onClick={() => setStartNode(node.id)}>
+                      <g
+                        key={node.id}
+                        style={{ cursor: 'grab' }}
+                        onPointerDown={(e) => { e.stopPropagation(); setDragNodeId(node.id); }}
+                        onClick={() => {
+                          if (graphTool === 'start') {
+                            setStartNode(node.id);
+                          } else if (graphTool === 'connect') {
+                            if (!connectFrom) setConnectFrom(node.id);
+                            else if (connectFrom !== node.id) {
+                              setCustomGraph((g) => {
+                                const exists = g.edges.some(([a, b]) => (a === connectFrom && b === node.id) || (!g.directed && a === node.id && b === connectFrom));
+                                return exists ? g : { ...g, edges: [...g.edges, [connectFrom, node.id]] };
+                              });
+                              setConnectFrom(null);
+                            } else {
+                              setConnectFrom(null);
+                            }
+                          }
+                        }}
+                      >
                         <circle cx={node.x} cy={node.y} r={22} fill={fill} stroke={startNode === node.id ? '#fff' : 'rgba(255,255,255,0.25)'} strokeWidth={startNode === node.id ? 3 : 1.5} />
                         <text x={node.x} y={node.y + 5} textAnchor="middle" fill="#fff" fontWeight="700" fontSize="14">{node.id}</text>
                       </g>
@@ -512,7 +634,22 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                 </svg>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)', padding: '6px 4px', flexWrap: 'wrap', gap: 6 }}>
                   <span><strong>{algo === 'bfs' ? 'FIFO Queue' : 'LIFO Stack'}:</strong> [{(cur?.frontierNodes ?? []).join(', ') || 'empty'}]</span>
-                  <span>Click any node to change start vertex (currently <strong>{startNode}</strong>)</span>
+                  <span>
+                    {graphTool === 'connect'
+                      ? connectFrom ? `Click target node to connect from ${connectFrom}` : 'Click first node to start edge'
+                      : graphTool === 'remove'
+                        ? 'Click any red edge to remove it'
+                        : `Start node: ${startNode} • Drag any node to reposition`}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11.5, fontFamily: 'var(--mono)', color: 'var(--muted)', marginTop: 4 }}>
+                  <strong>Adjacency List:</strong>{' '}
+                  {customGraph.nodes.map((n) => {
+                    const nbrs = customGraph.edges
+                      .filter(([a, b]) => a === n.id || (!customGraph.directed && b === n.id))
+                      .map(([a, b]) => (a === n.id ? b : a));
+                    return `${n.id}:[${nbrs.join(',')}]`;
+                  }).join('  ')}
                 </div>
               </div>
             ) : (
@@ -547,10 +684,65 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                     </span>
                     <strong style={{ fontSize: 13.5 }}>{cur.explanation}</strong>
                   </div>
-                  <button type="button" className="btn sm" onClick={() => setShowWhy((v) => !v)}>
-                    <HelpCircle size={12} /> {showWhy ? 'Hide Why' : 'Why This Step?'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn sm ${predictMode ? 'primary' : ''}`}
+                      onClick={() => { setPredictMode((v) => !v); setPredictAnswer(null); setPlaying(false); }}
+                    >
+                      Predict Next {predictStats.total > 0 ? `(${Math.round((predictStats.correct / predictStats.total) * 100)}%)` : ''}
+                    </button>
+                    <button type="button" className="btn sm" onClick={() => setShowWhy((v) => !v)}>
+                      <HelpCircle size={12} /> {showWhy ? 'Hide Why' : 'Why This Step?'}
+                    </button>
+                  </div>
                 </div>
+                {predictMode && safeIdx < trace.length - 1 && (() => {
+                  const nextStep = trace[safeIdx + 1];
+                  const pool: MarkerKind[] = [nextStep.marker, 'compare', 'swap', 'pivot', 'found', 'visit'];
+                  const choices: MarkerKind[] = Array.from(new Set<MarkerKind>(pool.filter((x) => x !== 'start'))).slice(0, 4);
+                  return (
+                    <div style={{ marginTop: 8, padding: 10, borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--surface)' }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                        Challenge: What operation happens on Step {safeIdx + 2}?
+                        <span style={{ marginLeft: 8, fontSize: 11.5, color: 'var(--muted)' }}>
+                          (Accuracy: {predictStats.correct}/{predictStats.total})
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {choices.map((ch) => (
+                          <button
+                            key={ch}
+                            type="button"
+                            className={`btn sm ${predictAnswer === ch ? (ch === nextStep.marker ? 'primary' : '') : ''}`}
+                            disabled={predictAnswer !== null}
+                            onClick={() => {
+                              setPredictAnswer(ch);
+                              const ok = ch === nextStep.marker;
+                              const nextStats = { correct: predictStats.correct + (ok ? 1 : 0), total: predictStats.total + 1 };
+                              setPredictStats(nextStats);
+                              try { localStorage.setItem('codepair:vz2-predict', JSON.stringify(nextStats)); } catch { /* ignore */ }
+                              syncVizProgress(favorites, completed, nextStats);
+                            }}
+                          >
+                            {MARKER_META[ch].label}
+                          </button>
+                        ))}
+                        {predictAnswer !== null && (
+                          <button type="button" className="btn sm primary" onClick={() => { setPredictAnswer(null); setStepIdx(safeIdx + 1); }}>
+                            Next Step →
+                          </button>
+                        )}
+                      </div>
+                      {predictAnswer !== null && (
+                        <div style={{ marginTop: 6, fontSize: 12, color: predictAnswer === nextStep.marker ? '#22c55e' : '#f87171' }}>
+                          {predictAnswer === nextStep.marker ? 'Correct! ' : `Not quite — next step is "${MARKER_META[nextStep.marker].label}". `}
+                          <span style={{ color: 'var(--muted)' }}>{nextStep.why}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
                 {(showWhy || learningMode === 'beginner') && (
                   <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
                     <strong>Why:</strong> {cur.why}
@@ -626,7 +818,23 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <strong style={{ fontSize: 12.5 }}>Graph Preset:</strong>
                   {GRAPH_PRESETS.map((gp) => (
-                    <button key={gp.id} type="button" className={`filter-chip ${graphPresetId === gp.id ? 'active' : ''}`} onClick={() => { setGraphPresetId(gp.id); setStartNode(gp.nodes[0].id); }}>
+                    <button
+                      key={gp.id}
+                      type="button"
+                      className={`filter-chip ${graphPresetId === gp.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setGraphPresetId(gp.id);
+                        setCustomGraph({
+                          id: gp.id,
+                          name: gp.name,
+                          directed: gp.directed,
+                          nodes: gp.nodes.map((n) => ({ ...n })),
+                          edges: gp.edges.map((e) => [e[0], e[1]] as [string, string]),
+                        });
+                        setStartNode(gp.nodes[0].id);
+                        setConnectFrom(null);
+                      }}
+                    >
                       {gp.name} ({gp.directed ? 'Directed' : 'Undirected'})
                     </button>
                   ))}
@@ -674,10 +882,35 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           {/* Bottom Section: Sort Comparison & Related Coding Problems */}
           {!meta.isGraph && (
             <section className="vz2-card" style={{ padding: 16 }}>
-              <h3 style={{ margin: '0 0 4px', fontSize: 15 }}>Side-by-Side Sort Comparison (Same Input)</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Side-by-Side Sort Comparison (Same Input)</h3>
+                <button type="button" className="btn sm" onClick={() => setShowRaceBars((v) => !v)}>
+                  {showRaceBars ? 'Hide Progress Bars' : 'Show Progress Bars'}
+                </button>
+              </div>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--muted)' }}>
                 Real operation counts measured on <code>[{numbers.join(', ')}]</code> — separate from animation duration.
               </p>
+              {showRaceBars && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                  {sortComparisonRows.map((r) => {
+                    const maxSteps = Math.max(1, ...sortComparisonRows.map((x) => x.steps));
+                    const curStepEst = Math.min(r.steps, Math.round((progressPct / 100) * Math.max(1, ...sortComparisonRows.map((x) => x.steps))));
+                    const barPct = Math.min(100, Math.round((curStepEst / Math.max(1, r.steps)) * 100));
+                    return (
+                      <div key={r.key} style={{ display: 'grid', gridTemplateColumns: '140px 1fr 78px', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                        <strong style={{ color: r.key === algo ? 'var(--accent)' : undefined }}>{r.name}</strong>
+                        <div className="bar-track" style={{ height: 8 }}>
+                          <div className="bar-fill" style={{ width: `${barPct}%`, background: barPct >= 100 ? '#22c55e' : undefined }} />
+                        </div>
+                        <span className="mono" style={{ fontSize: 11, textAlign: 'right', color: 'var(--muted)' }}>
+                          {barPct >= 100 ? 'Done' : `${barPct}%`} ({r.steps}/{maxSteps})
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <div className="history-table-wrap">
                 <table className="history-table">
                   <thead>
