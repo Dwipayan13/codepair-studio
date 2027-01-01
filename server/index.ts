@@ -35,7 +35,9 @@ import {
   extractResumeProfile,
   generateAiCodeReview,
   generateAiInterviewTurn,
+  generateCodingQuestionDraft,
   generateCommunicationFeedback,
+  generatePersonalizedCoachPlan,
   generatePracticeMentorReply,
   getAiStatus,
   listAvailableAiModels,
@@ -417,6 +419,43 @@ async function start() {
       explanationLanguage: String(explanationLanguage ?? 'English').slice(0, 40),
       lastError: typeof lastError === 'string' ? lastError.slice(0, 1000) : undefined,
       failedTests: typeof failedTests === 'string' ? failedTests.slice(0, 1000) : undefined,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  // --- Phase 5: Personalized AI Coding Coach & AI Question Generator ---
+  app.post('/api/ai/coach-plan', async (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to generate your personalized AI study plan.' });
+      return;
+    }
+    const stats = db.getDashboardStats(user.id);
+    const dailyGoal = Math.max(1, Math.min(10, Number(req.body?.dailyGoal) || 2));
+    const result = await generatePersonalizedCoachPlan({
+      userName: user.name,
+      totalSolved: stats.totalSolved,
+      totalProblems: stats.totalProblems,
+      accuracyPct: stats.accuracyPct,
+      streakDays: stats.streakDays,
+      weakTopics: stats.weakTopics,
+      frequentMistakes: stats.frequentMistakes,
+      dailyGoal,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/generate-question', async (req, res) => {
+    const { topic, difficulty, roleFocus, language } = req.body ?? {};
+    if (typeof topic !== 'string' || !topic.trim()) {
+      res.status(400).json({ error: 'Please specify a topic (e.g. Sliding Window, Graphs, DP).' });
+      return;
+    }
+    const result = await generateCodingQuestionDraft({
+      topic: topic.trim(),
+      difficulty: typeof difficulty === 'string' && difficulty.trim() ? difficulty.trim() : 'Medium',
+      roleFocus: typeof roleFocus === 'string' && roleFocus.trim() ? roleFocus.trim() : 'Software Engineer',
+      language: typeof language === 'string' && language.trim() ? language.trim() : 'javascript',
     });
     res.status(result.configured ? 200 : 503).json(result);
   });

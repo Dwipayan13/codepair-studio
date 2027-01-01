@@ -67,6 +67,8 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
+  const [batchAiBusy, setBatchAiBusy] = useState(false);
+  const [batchAiMsg, setBatchAiMsg] = useState<string | null>(null);
   const [overrideMarks, setOverrideMarks] = useState('');
   const [overrideNote, setOverrideNote] = useState('');
   const [annText, setAnnText] = useState('');
@@ -755,7 +757,36 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                   <strong>
                     Results Leaderboard ({isPublished ? 'Published to Candidates' : asmt?.status === 'ended' ? 'Hidden — Manual Release Pending' : 'Waiting for Completion'})
                   </strong>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={batchAiBusy}
+                      onClick={async () => {
+                        setBatchAiBusy(true);
+                        setBatchAiMsg(null);
+                        try {
+                          const res = await fetch(`/api/assessments/${code}/ai-eval-all`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+                            credentials: 'include',
+                          });
+                          const d = await res.json();
+                          if (!res.ok) throw new Error(d.error || 'Batch AI review unavailable.');
+                          setBatchAiMsg(
+                            d.evaluated === 0
+                              ? (d.message || 'No unreviewed submitted attempts remaining.')
+                              : `Evaluated ${d.evaluated} attempt(s)${d.failed ? `, ${d.failed} failed` : ''}${d.remaining ? `, ${d.remaining} remaining` : ''}.`
+                          );
+                        } catch (e) {
+                          setBatchAiMsg(e instanceof Error ? e.message : 'Batch AI review failed.');
+                        } finally {
+                          setBatchAiBusy(false);
+                        }
+                      }}
+                    >
+                      <Sparkles size={12} /> {batchAiBusy ? 'Evaluating...' : 'Evaluate All Unreviewed (AI)'}
+                    </button>
                     <button type="button" className="btn sm" onClick={() => window.print()}>Print / Save PDF</button>
                     {!isPublished && (
                       <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'release_results' })}>
@@ -764,6 +795,7 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                     )}
                   </div>
                 </div>
+                {batchAiMsg && <div className="form-hint" style={{ marginBottom: 10 }}>{batchAiMsg}</div>}
                 <div className="history-table-wrap">
                   <table className="history-table">
                     <thead>

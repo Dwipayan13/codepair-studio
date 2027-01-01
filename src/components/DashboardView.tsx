@@ -10,6 +10,7 @@ import {
   Compass,
   Flame,
   Play,
+  Sparkles,
   Target,
   TrendingUp,
   Trophy,
@@ -25,6 +26,7 @@ import type {
 } from '../../shared/types';
 import { getAllStoredKeys, type ThemeMode } from '../App';
 import { ThemeToggle } from './ThemeToggle';
+import { MarkdownText } from './MarkdownText';
 
 interface CandidateAssessmentHistory {
   code: string;
@@ -76,6 +78,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [coachBusy, setCoachBusy] = useState(false);
+  const [coachPlan, setCoachPlan] = useState<string | null>(null);
+  const [coachModel, setCoachModel] = useState<string | null>(null);
+  const [coachErr, setCoachErr] = useState<string | null>(null);
+
+  const generateCoachPlan = async () => {
+    setCoachBusy(true);
+    setCoachErr(null);
+    try {
+      const res = await fetch('/api/ai/coach-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ dailyGoal }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.message || d.error || 'AI Coach unavailable.');
+      setCoachPlan(d.review || null);
+      setCoachModel(d.model || null);
+    } catch (e) {
+      setCoachErr(e instanceof Error ? e.message : 'Unable to generate study plan.');
+    } finally {
+      setCoachBusy(false);
+    }
+  };
 
   const updateDailyGoal = (val: number) => {
     const clamped = Math.max(1, Math.min(10, val));
@@ -369,6 +396,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   })}
                 </div>
               </div>
+            </div>
+
+            {/* AI Personal Coding Coach */}
+            <div className="history-card dash-box" style={{ marginTop: 14 }}>
+              <div className="dash-box-title" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={15} style={{ color: 'var(--accent)' }} /> AI Personal Coding Coach
+                </span>
+                <button type="button" className="btn sm primary" disabled={coachBusy} onClick={generateCoachPlan}>
+                  <Sparkles size={12} /> {coachBusy ? 'Generating Plan...' : coachPlan ? 'Refresh 7-Day Plan' : 'Generate 7-Day AI Study Plan'}
+                </button>
+              </div>
+              {coachErr && <div className="form-error" style={{ marginTop: 8 }}>{coachErr}</div>}
+              {coachPlan ? (
+                <div style={{ marginTop: 10 }}>
+                  <MarkdownText text={coachPlan} />
+                  {coachModel && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Generated live by {coachModel} using your real dashboard metrics.</div>}
+                </div>
+              ) : (
+                <p style={{ margin: '8px 0 0', fontSize: 12.5, color: 'var(--muted)' }}>
+                  Uses your actual solved count, streak, accuracy, weak topics, and unresolved mistakes to generate a custom 7-day study plan matching your {dailyGoal}/day goal.
+                </p>
+              )}
             </div>
 
             {/* Weak Topics & Mistake Notebook */}

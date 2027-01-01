@@ -7,6 +7,7 @@ import {
   ArrowUp,
   BookmarkCheck,
   Plus,
+  Sparkles,
   Trash2,
   Trophy,
   Users,
@@ -22,6 +23,7 @@ import {
 import type { Language, UserProfile } from '../../shared/types';
 import type { ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 
 type OwnedAssessment = AssessmentPublicInfo & { participantCount: number; completedCount: number };
@@ -107,6 +109,12 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   const [scheduledDateTime, setScheduledDateTime] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiDiff, setAiDiff] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
+  const [aiRole, setAiRole] = useState('Software Engineer');
+  const [aiQBusy, setAiQBusy] = useState(false);
+  const [aiQDraft, setAiQDraft] = useState<string | null>(null);
+  const [aiQErr, setAiQErr] = useState<string | null>(null);
 
   const loadData = () => {
     fetch('/api/assessments', {
@@ -423,6 +431,60 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
                   </label>
                 ))}
               </div>
+            </div>
+
+            {/* AI Question Idea Generator */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={14} style={{ color: 'var(--accent)' }} /> AI Question Idea Generator (Optional Draft)
+              </strong>
+              <div className="field-row">
+                <input className="input" style={{ flex: 2 }} placeholder="Topic (e.g. Monotonic Stack, Intervals, BFS)" value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} />
+                <select className="input sm-select" value={aiDiff} onChange={(e) => setAiDiff(e.target.value as 'Easy' | 'Medium' | 'Hard')}>
+                  <option value="Easy">Easy</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Hard">Hard</option>
+                </select>
+                <input className="input" style={{ flex: 1 }} placeholder="Role focus" value={aiRole} onChange={(e) => setAiRole(e.target.value)} />
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={aiQBusy}
+                  onClick={async () => {
+                    if (!aiTopic.trim()) { setAiQErr('Enter a topic first.'); return; }
+                    setAiQBusy(true);
+                    setAiQErr(null);
+                    try {
+                      const res = await fetch('/api/ai/generate-question', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({
+                          topic: aiTopic.trim(),
+                          difficulty: aiDiff,
+                          roleFocus: aiRole.trim() || 'Software Engineer',
+                          language: settings.allowedLanguages[0] ?? 'javascript',
+                        }),
+                      });
+                      const d = await res.json();
+                      if (!res.ok) throw new Error(d.message || d.error || 'AI generator unavailable.');
+                      setAiQDraft(d.review || null);
+                    } catch (e) {
+                      setAiQErr(e instanceof Error ? e.message : 'Unable to generate question.');
+                    } finally {
+                      setAiQBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={12} /> {aiQBusy ? 'Generating...' : 'Generate Draft'}
+                </button>
+              </div>
+              {aiQErr && <div className="form-error">{aiQErr}</div>}
+              {aiQDraft && (
+                <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)' }}>
+                  <MarkdownText text={aiQDraft} />
+                </div>
+              )}
             </div>
 
             {/* Unified Scheduling Controls */}

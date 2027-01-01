@@ -672,6 +672,70 @@ export function registerAssessmentModule(
     res.json({ ok: true, questionId: targetAtt.questionId, feedback: aiRes.review, model: aiRes.model });
   });
 
+  // Batch AI review queue: evaluate up to 20 unreviewed submitted/timed-out attempts sequentially (host only)
+  app.post('/api/assessments/:code/ai-eval-all', async (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const rows = listParticipantRows(a.id);
+    const targets: Array<{ pid: string; qid: string }> = [];
+    for (const p of rows) {
+      for (const att of p.attempts) {
+        if ((att.status === 'submitted' || att.status === 'timed_out') && !att.aiFeedback) {
+          targets.push({ pid: p.id, qid: att.questionId });
+        }
+      }
+    }
+    if (targets.length === 0) {
+      res.json({ ok: true, evaluated: 0, skipped: 0, failed: 0, message: 'No unreviewed submitted attempts remaining.' });
+      return;
+    }
+    const batch = targets.slice(0, 20);
+    let evaluated = 0;
+    let failed = 0;
+    let lastModel: string | null = null;
+    for (const t of batch) {
+      const p = getParticipantById(a.id, t.pid);
+      const att = p?.attempts.find((x) => x.questionId === t.qid);
+      if (!p || !att) continue;
+      const aiRes = await generateAiCodeReview({
+        problemTitle: att.title,
+        language: att.language,
+        code: att.code || '// (empty submission)',
+        passedCount: att.passedCount,
+        totalCount: att.totalCount,
+      });
+      if (!aiRes.configured) {
+        res.status(503).json({
+          error: aiRes.message || 'AI evaluation service is not configured on this server.',
+          evaluated,
+          remaining: targets.length - evaluated,
+        });
+        return;
+      }
+      if (aiRes.review) {
+        att.aiFeedback = aiRes.review;
+        saveParticipant(p);
+        evaluated++;
+        lastModel = aiRes.model ?? lastModel;
+      } else {
+        failed++;
+      }
+    }
+    emitLobbyAndHost(a.id);
+    res.json({
+      ok: true,
+      evaluated,
+      failed,
+      remaining: Math.max(0, targets.length - batch.length),
+      model: lastModel,
+    });
+  });
+
   // Secure CSV Export (header or HttpOnly cookie ONLY — rejects ?hostKey=!)
   app.get('/api/assessments/:code/export/csv', (req, res) => {
     if (typeof req.query.hostKey === 'string') {

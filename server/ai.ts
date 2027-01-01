@@ -663,3 +663,94 @@ export async function generatePracticeMentorReply(input: {
   }
   return callOpenAi(apiKey, status.model, promptText, 0.4);
 }
+
+export async function generatePersonalizedCoachPlan(input: {
+  userName: string;
+  totalSolved: number;
+  totalProblems: number;
+  accuracyPct: number;
+  streakDays: number;
+  weakTopics: Array<{ topic: string; solved: number; total: number }>;
+  frequentMistakes: Array<{ problemTitle: string; difficulty: string; failCount: number }>;
+  dailyGoal: number;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message: 'AI Personal Coach is not configured on this server. Your real stats and roadmaps remain fully available.',
+    };
+  }
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const weakLines = input.weakTopics.length
+    ? input.weakTopics.map((w) => `- ${w.topic}: ${w.solved}/${w.total} solved`).join('\n')
+    : '- None (strong coverage across topics)';
+  const mistakeLines = input.frequentMistakes.length
+    ? input.frequentMistakes.map((m) => `- ${m.problemTitle} (${m.difficulty}): ${m.failCount} failed run(s)`).join('\n')
+    : '- No unresolved failed runs recorded yet';
+
+  const promptText = [
+    'You are an encouraging, concise coding interview coach.',
+    'Generate a practical, personalized 7-day study plan strictly grounded in the student’s REAL metrics below.',
+    'NEVER invent fake scores or mention problems the user failed unless listed.',
+    'Format cleanly in Markdown (under 260 words) with:',
+    '1. Brief Diagnosis (strengths & top bottleneck)',
+    '2. Day-by-Day Focus (Days 1–7 matching their daily goal)',
+    '3. Revision Tip for their weakest topic',
+    '',
+    `Student: ${input.userName}`,
+    `Solved: ${input.totalSolved}/${input.totalProblems} | Accuracy: ${input.accuracyPct}% | Streak: ${input.streakDays} day(s) | Daily Goal: ${input.dailyGoal}/day`,
+    'Weakest Topics:',
+    weakLines,
+    'Unresolved Failed Attempts:',
+    mistakeLines,
+  ].join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.4);
+}
+
+export async function generateCodingQuestionDraft(input: {
+  topic: string;
+  difficulty: string;
+  roleFocus: string;
+  language: string;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message: 'AI Question Generator is not configured on this server. You can continue selecting from the 80 validated problems.',
+    };
+  }
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const promptText = [
+    'You are a senior technical interviewer authoring an original coding assessment question.',
+    'Design ONE clean, unambiguous, original interview problem (do NOT copy trademarked problem text).',
+    'Format cleanly in Markdown (under 360 words) with these exact headings:',
+    '### Title & Metadata (Topic, Difficulty, Recommended Time, Target Complexity)',
+    '### Problem Statement',
+    '### Examples (2 clear input/output examples)',
+    '### Constraints & Edge Cases',
+    '### Function Signature (in requested language)',
+    '### Progressive Hints (2 short hints)',
+    '### Interviewer Follow-up Questions (2 questions)',
+    '',
+    `Topic: ${input.topic.slice(0, 80)}`,
+    `Difficulty: ${input.difficulty.slice(0, 20)}`,
+    `Role Focus: ${input.roleFocus.slice(0, 60)}`,
+    `Primary Language: ${input.language.slice(0, 30)}`,
+    'Note: Include a one-line reminder at the end that the host should review and validate test cases before assigning.',
+  ].join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.5);
+}
