@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -37,11 +37,19 @@ import { findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
-import { VisualizerStructures } from './VisualizerStructures';
-import { VisualizerCodeLab } from './VisualizerCodeLab';
-import { VisualizerPathfinding } from './VisualizerPathfinding';
-import { VisualizerCSSystems } from './VisualizerCSSystems';
 import { CustomInputEditor } from './CustomInputEditor';
+
+const VisualizerStructures = lazy(() => import('./VisualizerStructures').then((m) => ({ default: m.VisualizerStructures })));
+const VisualizerCodeLab = lazy(() => import('./VisualizerCodeLab').then((m) => ({ default: m.VisualizerCodeLab })));
+const VisualizerPathfinding = lazy(() => import('./VisualizerPathfinding').then((m) => ({ default: m.VisualizerPathfinding })));
+const VisualizerCSSystems = lazy(() => import('./VisualizerCSSystems').then((m) => ({ default: m.VisualizerCSSystems })));
+const VisualizerAdvancedLabs = lazy(() => import('./VisualizerAdvancedLabs').then((m) => ({ default: m.VisualizerAdvancedLabs })));
+
+const TAB_FALLBACK = (
+  <div style={{ padding: 48, textAlign: 'center', color: 'var(--muted)', fontSize: 13.5 }}>
+    Loading visualizer lab…
+  </div>
+);
 import {
   ARRAY_PRESETS,
   MAX_ARRAY_LEN,
@@ -107,7 +115,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [showRight, setShowRight] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [learningMode, setLearningMode] = useState<LearningMode>('standard');
-  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'pathfinding' | 'cs' | 'code'>('core');
+  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code'>('core');
   const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
 
   // Input state
@@ -508,8 +516,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           <div className="vz2-mode-pills" role="group" aria-label="Visualizer section">
             <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => { setViewMode('core'); }}>Core (30)</button>
             <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (16)</button>
+            <button type="button" className={viewMode === 'advanced' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('advanced'); }}>Advanced (14)</button>
             <button type="button" className={viewMode === 'pathfinding' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('pathfinding'); }}>Pathfinding</button>
-            <button type="button" className={viewMode === 'cs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('cs'); }}>CS Systems</button>
+            <button type="button" className={viewMode === 'cs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('cs'); }}>CS Systems (11)</button>
             <button type="button" className={viewMode === 'code' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('code'); }}>My Code</button>
           </div>
           {viewMode === 'core' && (
@@ -539,13 +548,15 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
       </header>
 
       {viewMode === 'labs' ? (
-        <VisualizerStructures />
+        <Suspense fallback={TAB_FALLBACK}><VisualizerStructures /></Suspense>
+      ) : viewMode === 'advanced' ? (
+        <Suspense fallback={TAB_FALLBACK}><VisualizerAdvancedLabs /></Suspense>
       ) : viewMode === 'pathfinding' ? (
-        <VisualizerPathfinding />
+        <Suspense fallback={TAB_FALLBACK}><VisualizerPathfinding /></Suspense>
       ) : viewMode === 'cs' ? (
-        <VisualizerCSSystems />
+        <Suspense fallback={TAB_FALLBACK}><VisualizerCSSystems /></Suspense>
       ) : viewMode === 'code' ? (
-        <VisualizerCodeLab />
+        <Suspense fallback={TAB_FALLBACK}><VisualizerCodeLab /></Suspense>
       ) : (
       <div className={`vz2-workspace ${!showLeft ? 'no-left' : ''} ${!showRight ? 'no-right' : ''}`}>
         {/* LEFT SIDEBAR — Searchable, Categorized Algorithm Library */}

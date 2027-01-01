@@ -11,8 +11,9 @@ import {
   type MemAlgo,
   type PageAlgo,
 } from '../visualizer/csSystemsEngine';
+import { calcSubnet, runBankersAlgorithm } from '../visualizer/advancedEngine';
 
-type CsTopic = 'cpu' | 'paging' | 'disk' | 'memory' | 'sql-join' | 'tcp' | 'sliding-net';
+type CsTopic = 'cpu' | 'paging' | 'disk' | 'memory' | 'bankers' | 'sql-join' | 'normalization' | 'tcp' | 'sliding-net' | 'subnet' | 'dns';
 type JoinType = 'INNER' | 'LEFT' | 'RIGHT' | 'FULL' | 'CROSS';
 
 const GANTT_COLORS = ['#3b82f6', '#a855f7', '#06b6d4', '#22c55e', '#f59e0b', '#ec4899', '#6366f1'];
@@ -146,14 +147,46 @@ export const VisualizerCSSystems: React.FC = () => {
     return out;
   }, [netProto, netWin, dropFrame]);
 
+  // OS — Banker's Algorithm state
+  const [bankAvailRaw, setBankAvailRaw] = useState('3, 3, 2');
+  const bankAvail = useMemo(() => bankAvailRaw.split(/[,\s]+/).map(Number).filter((x) => Number.isFinite(x) && x >= 0).slice(0, 3), [bankAvailRaw]);
+  const bankAlloc = [[0, 1, 0], [2, 0, 0], [3, 0, 2], [2, 1, 1], [0, 0, 2]];
+  const bankMax = [[7, 5, 3], [3, 2, 2], [9, 0, 2], [2, 2, 2], [4, 3, 3]];
+  const bankRes = useMemo(
+    () => runBankersAlgorithm(bankAlloc, bankMax, bankAvail.length === 3 ? bankAvail : [3, 3, 2]),
+    [bankAvail]
+  );
+
+  // DBMS — Normalization step
+  const [normStep, setNormStep] = useState<0 | 1 | 2 | 3>(0);
+
+  // Networks — Subnetting & DNS
+  const [subIp, setSubIp] = useState('192.168.10.42');
+  const [subCidr, setSubCidr] = useState(26);
+  const subInfo = useMemo(() => calcSubnet(subIp, subCidr), [subIp, subCidr]);
+  const [dnsDomain, setDnsDomain] = useState('codepair.studio');
+  const [dnsStep, setDnsStep] = useState(0);
+  const dnsFlow = [
+    { hop: 'Browser → Local OS Cache', desc: `Checks local cache for "${dnsDomain}" A record.` },
+    { hop: 'OS → Recursive Resolver (ISP / 1.1.1.1)', desc: 'Cache miss — asks configured recursive DNS resolver.' },
+    { hop: 'Resolver → Root Nameserver (.)', desc: 'Root replies with referral to the TLD nameserver (.studio).' },
+    { hop: 'Resolver → TLD Nameserver', desc: 'TLD replies with authoritative nameserver NS record.' },
+    { hop: 'Resolver → Authoritative Nameserver', desc: `Returns IPv4 A record for "${dnsDomain}" (cached with TTL).` },
+    { hop: 'Browser Opens TCP + TLS', desc: 'Uses resolved IP address to connect via HTTPS.' },
+  ];
+
   const topics: Array<{ id: CsTopic; group: string; label: string }> = [
     { id: 'cpu', group: 'OS', label: 'CPU Scheduling' },
     { id: 'paging', group: 'OS', label: 'Page Replacement' },
     { id: 'disk', group: 'OS', label: 'Disk Scheduling' },
     { id: 'memory', group: 'OS', label: 'Memory Allocation' },
+    { id: 'bankers', group: 'OS', label: "Banker's Algorithm" },
     { id: 'sql-join', group: 'DBMS', label: 'SQL JOIN Highlighter' },
+    { id: 'normalization', group: 'DBMS', label: 'Normalization & ER' },
     { id: 'tcp', group: 'Net', label: 'TCP 3-Way Handshake' },
     { id: 'sliding-net', group: 'Net', label: 'Sliding Window (ARQ)' },
+    { id: 'subnet', group: 'Net', label: 'IPv4 Subnetting' },
+    { id: 'dns', group: 'Net', label: 'DNS Resolution' },
   ];
 
   return (
@@ -460,6 +493,113 @@ export const VisualizerCSSystems: React.FC = () => {
                 }}
               >
                 {i + 1}. {ev}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* OS: BANKER'S ALGORITHM */}
+      {topic === 'bankers' && (
+        <div className="vz2-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ margin: 0 }}>Banker&apos;s Algorithm (Deadlock Avoidance)</h3>
+            <span className="lang-pill" style={{ color: bankRes.safe ? '#22c55e' : '#ef4444' }}>
+              {bankRes.safe ? `Safe: ${bankRes.sequence.map((i) => `P${i}`).join(' → ')}` : 'UNSAFE (Potential Deadlock)'}
+            </span>
+          </div>
+          <label style={{ fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            Available Vector (A, B, C):
+            <input className="input mono" style={{ width: 130 }} value={bankAvailRaw} onChange={(e) => setBankAvailRaw(e.target.value)} />
+            <span className="muted">(Try <code>1, 0, 0</code> to trigger an unsafe state!)</span>
+          </label>
+          <div className="history-table-wrap">
+            <table className="history-table">
+              <thead><tr><th>Process</th><th>Allocation (A B C)</th><th>Max (A B C)</th><th>Need = Max − Alloc</th></tr></thead>
+              <tbody>
+                {bankAlloc.map((al, i) => (
+                  <tr key={i}>
+                    <td className="mono"><strong>P{i}</strong></td>
+                    <td className="mono">{al.join('  ')}</td>
+                    <td className="mono">{bankMax[i].join('  ')}</td>
+                    <td className="mono">{bankRes.need[i].join('  ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* DBMS: NORMALIZATION & ER SUMMARY */}
+      {topic === 'normalization' && (
+        <div className="vz2-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ margin: 0 }}>Database Normalization (UNF → 1NF → 2NF → 3NF) &amp; ER Relations</h3>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['UNF', '1NF', '2NF', '3NF'] as const).map((lbl, i) => (
+                <button key={lbl} type="button" className={`filter-chip ${normStep === i ? 'active' : ''}`} onClick={() => setNormStep(i as 0 | 1 | 2 | 3)}>{lbl}</button>
+              ))}
+            </div>
+          </div>
+          {normStep === 0 && <p className="muted" style={{ margin: 0 }}><strong>Unnormalized (UNF):</strong> Repeating group <code>Courses = &quot;DSA, DBMS&quot;</code> stored in one cell — breaks atomicity.</p>}
+          {normStep === 1 && <p className="muted" style={{ margin: 0 }}><strong>First Normal Form (1NF):</strong> Atomic values only! Composite PK: <code>(StudentID, CourseID)</code>. Issue: <em>partial dependency</em> <code>StudentID → StudentName</code>.</p>}
+          {normStep === 2 && <p className="muted" style={{ margin: 0 }}><strong>Second Normal Form (2NF):</strong> Split out <code>Students(StudentID, StudentName)</code> &amp; <code>Enrollments(StudentID, CourseID)</code>. Issue: <em>transitive dependency</em> <code>CourseID → DeptID → DeptName</code>.</p>}
+          {normStep === 3 && <p style={{ margin: 0, color: '#22c55e' }}><strong>Third Normal Form (3NF):</strong> Zero transitive dependencies! Schema: <code>Students</code> — (1:N) — <code>Enrollments</code> — (N:1) — <code>Courses</code> — (N:1) — <code>Departments</code>.</p>}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontFamily: 'var(--mono)', fontSize: 12 }}>
+            <div className="vz2-card" style={{ padding: 10 }}><strong>Students</strong><br />PK StudentID<br />Name</div>
+            <div className="vz2-card" style={{ padding: 10 }}><strong>Enrollments</strong><br />PK/FK StudentID<br />PK/FK CourseID</div>
+            <div className="vz2-card" style={{ padding: 10 }}><strong>Courses</strong><br />PK CourseID<br />Title, FK DeptID</div>
+            <div className="vz2-card" style={{ padding: 10 }}><strong>Departments</strong><br />PK DeptID<br />DeptName</div>
+          </div>
+        </div>
+      )}
+
+      {/* NETWORKS: IPv4 SUBNETTING */}
+      {topic === 'subnet' && (
+        <div className="vz2-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h3 style={{ margin: 0 }}>IPv4 Subnetting &amp; CIDR Calculator</h3>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input className="input mono" style={{ width: 170 }} value={subIp} onChange={(e) => setSubIp(e.target.value)} placeholder="192.168.10.42" />
+            <span>/</span>
+            <input type="number" min={1} max={30} className="input mono" style={{ width: 64 }} value={subCidr} onChange={(e) => setSubCidr(Number(e.target.value))} />
+          </div>
+          {!subInfo.ok ? (
+            <div className="vz2-mycode-alert error">{subInfo.error}</div>
+          ) : (
+            <>
+              <div className="cls-kpi-strip">
+                <div className="cls-kpi"><strong>{subInfo.network}</strong><span>Network ID</span></div>
+                <div className="cls-kpi"><strong>{subInfo.broadcast}</strong><span>Broadcast</span></div>
+                <div className="cls-kpi"><strong>{subInfo.mask}</strong><span>Subnet Mask</span></div>
+                <div className="cls-kpi ok"><strong>{subInfo.usableHosts?.toLocaleString()}</strong><span>Usable Hosts</span></div>
+              </div>
+              <div className="mono muted" style={{ fontSize: 12.5 }}>
+                Usable Range: <strong>{subInfo.firstHost}</strong> – <strong>{subInfo.lastHost}</strong><br />
+                Binary IP: <code>{subInfo.binaryIp}</code>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* NETWORKS: DNS RESOLUTION */}
+      {topic === 'dns' && (
+        <div className="vz2-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <h3 style={{ margin: 0 }}>DNS Recursive Resolution Flow</h3>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input className="input mono" style={{ width: 165 }} value={dnsDomain} onChange={(e) => { setDnsDomain(e.target.value); setDnsStep(0); }} />
+              <button type="button" className="btn sm" disabled={dnsStep === 0} onClick={() => setDnsStep((s) => Math.max(0, s - 1))}><ChevronLeft size={13} /></button>
+              <span className="mono" style={{ fontSize: 12 }}>{dnsStep + 1}/{dnsFlow.length}</span>
+              <button type="button" className="btn sm" disabled={dnsStep >= dnsFlow.length - 1} onClick={() => setDnsStep((s) => Math.min(dnsFlow.length - 1, s + 1))}><ChevronRight size={13} /></button>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {dnsFlow.slice(0, dnsStep + 1).map((f, i) => (
+              <div key={i} className={`vz2-net-pkt ${i % 2 === 0 ? 'c2s' : 's2c'} ${i === dnsStep ? 'active' : ''}`} style={{ flexDirection: 'column', gap: 2 }}>
+                <strong>{i + 1}. {f.hop}</strong>
+                <span className="muted" style={{ fontSize: 11.5 }}>{f.desc}</span>
               </div>
             ))}
           </div>

@@ -1,26 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
-import { AiInterviewView } from './components/AiInterviewView';
-import { AssessmentCandidateView } from './components/AssessmentCandidateView';
-import { AssessmentHostView } from './components/AssessmentHostView';
-import { AssessmentHubView } from './components/AssessmentHubView';
 import { AuthModal } from './components/AuthModal';
-import { ClassroomCandidateView } from './components/ClassroomCandidateView';
-import { ClassroomHostView } from './components/ClassroomHostView';
-import { ClassroomHubView } from './components/ClassroomHubView';
 import { CommandPalette } from './components/CommandPalette';
-import { CreateRoomHubView } from './components/CreateRoomHubView';
-import { CommunicationCoachView } from './components/CommunicationCoachView';
-import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
-import { InterviewRoom } from './components/InterviewRoom';
-import { PlacementView } from './components/PlacementView';
-import { RoadmapView } from './components/RoadmapView';
-import { ScheduleView } from './components/ScheduleView';
-import { SoloPracticeView } from './components/SoloPracticeView';
-import { SqlLabView } from './components/SqlLabView';
-import { VisualizerView } from './components/VisualizerView';
+
+const AiInterviewView = lazy(() => import('./components/AiInterviewView').then((m) => ({ default: m.AiInterviewView })));
+const AssessmentCandidateView = lazy(() => import('./components/AssessmentCandidateView').then((m) => ({ default: m.AssessmentCandidateView })));
+const AssessmentHostView = lazy(() => import('./components/AssessmentHostView').then((m) => ({ default: m.AssessmentHostView })));
+const AssessmentHubView = lazy(() => import('./components/AssessmentHubView').then((m) => ({ default: m.AssessmentHubView })));
+const ClassroomCandidateView = lazy(() => import('./components/ClassroomCandidateView').then((m) => ({ default: m.ClassroomCandidateView })));
+const ClassroomHostView = lazy(() => import('./components/ClassroomHostView').then((m) => ({ default: m.ClassroomHostView })));
+const ClassroomHubView = lazy(() => import('./components/ClassroomHubView').then((m) => ({ default: m.ClassroomHubView })));
+const CreateRoomHubView = lazy(() => import('./components/CreateRoomHubView').then((m) => ({ default: m.CreateRoomHubView })));
+const CommunicationCoachView = lazy(() => import('./components/CommunicationCoachView').then((m) => ({ default: m.CommunicationCoachView })));
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const InterviewRoom = lazy(() => import('./components/InterviewRoom').then((m) => ({ default: m.InterviewRoom })));
+const PlacementView = lazy(() => import('./components/PlacementView').then((m) => ({ default: m.PlacementView })));
+const RoadmapView = lazy(() => import('./components/RoadmapView').then((m) => ({ default: m.RoadmapView })));
+const ScheduleView = lazy(() => import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })));
+const SoloPracticeView = lazy(() => import('./components/SoloPracticeView').then((m) => ({ default: m.SoloPracticeView })));
+const SqlLabView = lazy(() => import('./components/SqlLabView').then((m) => ({ default: m.SqlLabView })));
+const VisualizerView = lazy(() => import('./components/VisualizerView').then((m) => ({ default: m.VisualizerView })));
+
+const PAGE_FALLBACK = (
+  <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', fontFamily: 'var(--sans)', fontSize: 14 }}>
+    Loading workspace…
+  </div>
+);
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
@@ -531,7 +538,7 @@ export default function App() {
       ? (getRoomHostName(roomId) || user?.name || getStoredHostName() || 'Interviewer')
       : (getTabCandidateName(roomId) || nameInput.trim() || 'Candidate');
     return (
-      <>
+      <Suspense fallback={PAGE_FALLBACK}>
         <InterviewRoom
           roomId={roomId}
           userName={effectiveDisplayName}
@@ -548,13 +555,13 @@ export default function App() {
           onClose={() => setAuthOpen(false)}
           onAuthChange={handleAuthChange}
         />
-      </>
+      </Suspense>
     );
   }
 
   if (route.page === 'dashboard') {
     return (
-      <>
+      <Suspense fallback={PAGE_FALLBACK}>
         <DashboardView
           user={user}
           workspaceMode={workspaceMode}
@@ -578,40 +585,44 @@ export default function App() {
           onClose={() => setAuthOpen(false)}
           onAuthChange={handleAuthChange}
         />
-      </>
+      </Suspense>
     );
   }
 
   if (route.page === 'roadmap') {
     return (
-      <RoadmapView
-        user={user}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onOpenProblem={navigateSoloPractice}
-        onOpenSql={navigateSql}
-        onOpenQuiz={navigatePractice}
-        onOpenVisualizer={navigateVisualizer}
-        onOpenAiInterview={navigateAiInterview}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <RoadmapView
+          user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenProblem={navigateSoloPractice}
+          onOpenSql={navigateSql}
+          onOpenQuiz={navigatePractice}
+          onOpenVisualizer={navigateVisualizer}
+          onOpenAiInterview={navigateAiInterview}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'visualizer') {
     return (
-      <VisualizerView
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onOpenProblem={navigateSoloPractice}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <VisualizerView
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenProblem={navigateSoloPractice}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'solo-practice') {
     return (
-      <>
+      <Suspense fallback={PAGE_FALLBACK}>
         <SoloPracticeView
           problemId={route.problemId}
           user={user}
@@ -639,17 +650,21 @@ export default function App() {
           onClose={() => setAuthOpen(false)}
           onAuthChange={handleAuthChange}
         />
-      </>
+      </Suspense>
     );
   }
 
   if (route.page === 'practice') {
-    return <PlacementView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
+    return (
+      <Suspense fallback={PAGE_FALLBACK}>
+        <PlacementView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+      </Suspense>
+    );
   }
 
   if (route.page === 'schedule') {
     return (
-      <>
+      <Suspense fallback={PAGE_FALLBACK}>
         <ScheduleView
           user={user}
           theme={theme}
@@ -669,117 +684,141 @@ export default function App() {
           onClose={() => setAuthOpen(false)}
           onAuthChange={handleAuthChange}
         />
-      </>
+      </Suspense>
     );
   }
 
   if (route.page === 'sql') {
-    return <SqlLabView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
+    return (
+      <Suspense fallback={PAGE_FALLBACK}>
+        <SqlLabView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+      </Suspense>
+    );
   }
 
   if (route.page === 'coach') {
-    return <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
+    return (
+      <Suspense fallback={PAGE_FALLBACK}>
+        <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+      </Suspense>
+    );
   }
 
   if (route.page === 'create-hub') {
     return (
-      <CreateRoomHubView
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onSelectOneToOne={() => {
-          switchWorkspace('interviewer');
-          navigateHome();
-          window.setTimeout(() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' }), 80);
-        }}
-        onSelectClassroom={navigateClassroomHub}
-        onSelectAssessment={navigateAssessmentHub}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <CreateRoomHubView
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onSelectOneToOne={() => {
+            switchWorkspace('interviewer');
+            navigateHome();
+            window.setTimeout(() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' }), 80);
+          }}
+          onSelectClassroom={navigateClassroomHub}
+          onSelectAssessment={navigateAssessmentHub}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'assessment-hub') {
     return (
-      <AssessmentHubView
-        user={user}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onOpenHost={navigateAssessmentHost}
-        onOpenCandidate={navigateAssessmentCand}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <AssessmentHubView
+          user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenHost={navigateAssessmentHost}
+          onOpenCandidate={navigateAssessmentCand}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'assessment-host') {
     return (
-      <AssessmentHostView
-        key={route.code}
-        code={route.code}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateAssessmentHub}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <AssessmentHostView
+          key={route.code}
+          code={route.code}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateAssessmentHub}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'assessment-cand') {
     return (
-      <AssessmentCandidateView
-        key={route.code}
-        code={route.code}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onExit={navigateHome}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <AssessmentCandidateView
+          key={route.code}
+          code={route.code}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onExit={navigateHome}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'classroom-hub') {
     return (
-      <ClassroomHubView
-        user={user}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onOpenHost={navigateClassroomHost}
-        onOpenCandidate={navigateClassroomCand}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <ClassroomHubView
+          user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenHost={navigateClassroomHost}
+          onOpenCandidate={navigateClassroomCand}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'classroom-host') {
     return (
-      <ClassroomHostView
-        key={route.code}
-        code={route.code}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateClassroomHub}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <ClassroomHostView
+          key={route.code}
+          code={route.code}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateClassroomHub}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'classroom-cand') {
     return (
-      <ClassroomCandidateView
-        key={route.code}
-        code={route.code}
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onExit={navigateHome}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <ClassroomCandidateView
+          key={route.code}
+          code={route.code}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onExit={navigateHome}
+        />
+      </Suspense>
     );
   }
 
   if (route.page === 'ai-interview') {
     return (
-      <AiInterviewView
-        theme={theme}
-        onCycleTheme={cycleTheme}
-        onBack={navigateHome}
-        onOpenCoach={navigateCoach}
-      />
+      <Suspense fallback={PAGE_FALLBACK}>
+        <AiInterviewView
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenCoach={navigateCoach}
+        />
+      </Suspense>
     );
   }
 

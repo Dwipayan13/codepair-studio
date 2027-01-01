@@ -603,7 +603,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenVisualizer}>
                   <strong>Algorithm Visualizer</strong>
-                  <span>DSA, Pathfinding, OS/DBMS/Net &amp; My Code</span>
+                  <span>70+ DSA, CS Systems &amp; My Code labs</span>
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenDashboard}>
                   <strong>Progress Dashboard</strong>
