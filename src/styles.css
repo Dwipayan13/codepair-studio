@@ -2985,3 +2985,29 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* Algorithm Visualizer Graph Stage */
+.viz-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  margin: 14px 0;
+}
+
+.viz-graph-svg {
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+}
+
+.viz-graph-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  width: 100%;
+}

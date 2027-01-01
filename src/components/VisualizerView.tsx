@@ -9,7 +9,17 @@ import {
   RotateCcw,
 } from 'lucide-react';
 
-type AlgoKey = 'bubble' | 'selection' | 'insertion' | 'merge' | 'quick' | 'binary';
+type AlgoKey =
+  | 'bubble'
+  | 'selection'
+  | 'insertion'
+  | 'merge'
+  | 'quick'
+  | 'binary'
+  | 'sliding'
+  | 'twopointer'
+  | 'bfs'
+  | 'dfs';
 
 interface AlgoStep {
   array: number[];
@@ -21,6 +31,44 @@ interface AlgoStep {
   swaps: number;
   message: string;
 }
+
+interface GraphStep {
+  current: string | null;
+  visited: string[];
+  frontier: string[]; // Queue for BFS, Stack for DFS
+  activeEdge: [string, string] | null;
+  message: string;
+}
+
+const GRAPH_NODES: Array<{ id: string; x: number; y: number }> = [
+  { id: 'A', x: 260, y: 40 },
+  { id: 'B', x: 130, y: 120 },
+  { id: 'C', x: 390, y: 120 },
+  { id: 'D', x: 65, y: 215 },
+  { id: 'E', x: 195, y: 215 },
+  { id: 'F', x: 325, y: 215 },
+  { id: 'G', x: 455, y: 215 },
+];
+
+const GRAPH_EDGES: Array<[string, string]> = [
+  ['A', 'B'],
+  ['A', 'C'],
+  ['B', 'D'],
+  ['B', 'E'],
+  ['C', 'F'],
+  ['C', 'G'],
+  ['E', 'F'],
+];
+
+const GRAPH_ADJ: Record<string, string[]> = {
+  A: ['B', 'C'],
+  B: ['D', 'E'],
+  C: ['F', 'G'],
+  D: [],
+  E: ['F'],
+  F: [],
+  G: [],
+};
 
 const ALGO_META: Record<
   AlgoKey,
@@ -61,6 +109,30 @@ const ALGO_META: Record<
     time: 'O(log n)',
     space: 'O(1)',
     desc: 'Halves a sorted search interval every step by comparing the target with the middle element.',
+  },
+  sliding: {
+    name: 'Sliding Window',
+    time: 'O(n)',
+    space: 'O(1)',
+    desc: 'Finds the maximum sum of any contiguous subarray of size k by sliding a fixed-width window across the array.',
+  },
+  twopointer: {
+    name: 'Two Pointers',
+    time: 'O(n)',
+    space: 'O(1)',
+    desc: 'Moves Left and Right pointers inward on a sorted array to find two elements summing to the target.',
+  },
+  bfs: {
+    name: 'Graph BFS',
+    time: 'O(V + E)',
+    space: 'O(V)',
+    desc: 'Explores vertices level-by-level from A using a FIFO Queue.',
+  },
+  dfs: {
+    name: 'Graph DFS',
+    time: 'O(V + E)',
+    space: 'O(V)',
+    desc: 'Explores deeply along each branch from A before backtracking using a Stack.',
   },
 };
 
@@ -108,7 +180,6 @@ function buildBubbleSteps(input: number[]): AlgoStep[] {
     }
     sorted.push(arr.length - i - 1);
     if (!swapped) {
-      for (let k = 0; k < arr.length - i - 1; k++) sorted.push(k);
       steps.push({
         array: arr.slice(),
         active: [],
@@ -234,11 +305,8 @@ function buildMergeSteps(input: number[]): AlgoStep[] {
     let i = 0, j = 0, k = l;
     while (i < left.length && j < right.length) {
       comparisons++;
-      if (left[i] <= right[j]) {
-        arr[k] = left[i++];
-      } else {
-        arr[k] = right[j++];
-      }
+      if (left[i] <= right[j]) arr[k] = left[i++];
+      else arr[k] = right[j++];
       writes++;
       steps.push({
         array: arr.slice(),
@@ -247,7 +315,7 @@ function buildMergeSteps(input: number[]): AlgoStep[] {
         sorted: l === 0 && r === arr.length - 1 ? Array.from({ length: k + 1 }, (_, x) => x) : [],
         comparisons,
         swaps: writes,
-        message: `Merge [${l}..${m}] & [${m + 1}..${r}] → wrote ${arr[k]} at index ${k}.`,
+        message: `Merge [${l}..${m}] & [${m + 1}..${r}] -> wrote ${arr[k]} at index ${k}.`,
       });
       k++;
     }
@@ -407,7 +475,7 @@ function buildBinarySteps(input: number[], target: number): AlgoStep[] {
       sorted: [],
       comparisons,
       swaps: 0,
-      message: `mid=${mid} (${arr[mid]}) ≠ ${target} → search ${dir}.`,
+      message: `mid=${mid} (${arr[mid]}) != ${target} -> search ${dir}.`,
     });
     if (arr[mid] < target) lo = mid + 1;
     else hi = mid - 1;
@@ -424,6 +492,189 @@ function buildBinarySteps(input: number[], target: number): AlgoStep[] {
   return steps;
 }
 
+function buildSlidingWindowSteps(input: number[], kRaw: number): AlgoStep[] {
+  const arr = input.slice();
+  const k = Math.max(1, Math.min(arr.length, Math.floor(kRaw) || 3));
+  const steps: AlgoStep[] = [];
+  let sum = 0;
+  let best = -Infinity;
+  let bestRange: number[] = [];
+
+  for (let r = 0; r < arr.length; r++) {
+    sum += arr[r];
+    const l = Math.max(0, r - k + 1);
+    const windowIdx = Array.from({ length: r - l + 1 }, (_, x) => l + x);
+    if (r >= k - 1) {
+      if (sum > best) {
+        best = sum;
+        bestRange = windowIdx.slice();
+      }
+      steps.push({
+        array: arr.slice(),
+        active: windowIdx,
+        sorted: bestRange.slice(),
+        comparisons: r - k + 2,
+        swaps: 0,
+        message: `Window [${l}..${r}] sum = ${sum} | Best max = ${best}.`,
+      });
+      sum -= arr[l];
+    } else {
+      steps.push({
+        array: arr.slice(),
+        active: windowIdx,
+        sorted: [],
+        comparisons: 0,
+        swaps: 0,
+        message: `Expanding initial window [${l}..${r}], sum = ${sum}.`,
+      });
+    }
+  }
+  return steps;
+}
+
+function buildTwoPointerSteps(input: number[], target: number): AlgoStep[] {
+  const arr = input.slice().sort((a, b) => a - b);
+  const steps: AlgoStep[] = [];
+  let l = 0;
+  let r = arr.length - 1;
+  let cmp = 0;
+
+  while (l < r) {
+    const s = arr[l] + arr[r];
+    cmp++;
+    if (s === target) {
+      steps.push({
+        array: arr.slice(),
+        active: [l, r],
+        found: l,
+        sorted: [l, r],
+        comparisons: cmp,
+        swaps: 0,
+        message: `Found pair! arr[${l}] (${arr[l]}) + arr[${r}] (${arr[r]}) = ${target}.`,
+      });
+      return steps;
+    }
+    steps.push({
+      array: arr.slice(),
+      active: [l, r],
+      pivot: s < target ? l : r,
+      sorted: [],
+      comparisons: cmp,
+      swaps: 0,
+      message: `${arr[l]} + ${arr[r]} = ${s} ${s < target ? '<' : '>'} ${target} -> move ${s < target ? 'L right' : 'R left'}.`,
+    });
+    if (s < target) l++;
+    else r--;
+  }
+  steps.push({
+    array: arr.slice(),
+    active: [],
+    sorted: [],
+    comparisons: cmp,
+    swaps: 0,
+    message: `No pair sums to ${target} in [${arr.join(', ')}].`,
+  });
+  return steps;
+}
+
+function buildBfsSteps(): GraphStep[] {
+  const visited = new Set<string>(['A']);
+  const queue: string[] = ['A'];
+  const steps: GraphStep[] = [
+    {
+      current: null,
+      visited: [],
+      frontier: queue.slice(),
+      activeEdge: null,
+      message: 'Enqueue start vertex A.',
+    },
+  ];
+  const order: string[] = [];
+
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    order.push(u);
+    steps.push({
+      current: u,
+      visited: order.slice(),
+      frontier: queue.slice(),
+      activeEdge: null,
+      message: `Pop ${u} from queue and visit it.`,
+    });
+    for (const v of GRAPH_ADJ[u] ?? []) {
+      if (!visited.has(v)) {
+        visited.add(v);
+        queue.push(v);
+        steps.push({
+          current: u,
+          visited: order.slice(),
+          frontier: queue.slice(),
+          activeEdge: [u, v],
+          message: `Discover edge ${u} -> ${v}, enqueue ${v}.`,
+        });
+      }
+    }
+  }
+  steps.push({
+    current: null,
+    visited: order.slice(),
+    frontier: [],
+    activeEdge: null,
+    message: `BFS complete! Order: ${order.join(' -> ')}.`,
+  });
+  return steps;
+}
+
+function buildDfsSteps(): GraphStep[] {
+  const visited = new Set<string>();
+  const stack: string[] = ['A'];
+  const order: string[] = [];
+  const steps: GraphStep[] = [
+    {
+      current: null,
+      visited: [],
+      frontier: stack.slice(),
+      activeEdge: null,
+      message: 'Push start vertex A onto stack.',
+    },
+  ];
+
+  while (stack.length > 0) {
+    const u = stack.pop()!;
+    if (visited.has(u)) continue;
+    visited.add(u);
+    order.push(u);
+    steps.push({
+      current: u,
+      visited: order.slice(),
+      frontier: stack.slice(),
+      activeEdge: null,
+      message: `Pop ${u} from stack and visit it.`,
+    });
+    const neighbors = (GRAPH_ADJ[u] ?? []).slice().reverse();
+    for (const v of neighbors) {
+      if (!visited.has(v)) {
+        stack.push(v);
+        steps.push({
+          current: u,
+          visited: order.slice(),
+          frontier: stack.slice(),
+          activeEdge: [u, v],
+          message: `Push neighbor ${v} (from ${u}) onto stack.`,
+        });
+      }
+    }
+  }
+  steps.push({
+    current: null,
+    visited: order.slice(),
+    frontier: [],
+    activeEdge: null,
+    message: `DFS complete! Order: ${order.join(' -> ')}.`,
+  });
+  return steps;
+}
+
 interface VisualizerViewProps {
   onBack: () => void;
 }
@@ -432,9 +683,12 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
   const [algo, setAlgo] = useState<AlgoKey>('quick');
   const [rawInput, setRawInput] = useState('38, 27, 43, 3, 9, 82, 10, 54');
   const [target, setTarget] = useState(43);
+  const [windowK, setWindowK] = useState(3);
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speedMs, setSpeedMs] = useState(420);
+
+  const isGraph = algo === 'bfs' || algo === 'dfs';
 
   const numbers = useMemo(() => {
     const parsed = rawInput
@@ -445,35 +699,47 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
     return parsed.length >= 2 ? parsed : [38, 27, 43, 3, 9, 82, 10];
   }, [rawInput]);
 
-  const steps = useMemo(() => {
+  const arraySteps = useMemo(() => {
     if (algo === 'bubble') return buildBubbleSteps(numbers);
     if (algo === 'selection') return buildSelectionSteps(numbers);
     if (algo === 'insertion') return buildInsertionSteps(numbers);
     if (algo === 'merge') return buildMergeSteps(numbers);
     if (algo === 'quick') return buildQuickSteps(numbers);
-    return buildBinarySteps(numbers, target);
-  }, [algo, numbers, target]);
+    if (algo === 'binary') return buildBinarySteps(numbers, target);
+    if (algo === 'sliding') return buildSlidingWindowSteps(numbers, windowK);
+    if (algo === 'twopointer') return buildTwoPointerSteps(numbers, target);
+    return [];
+  }, [algo, numbers, target, windowK]);
 
-  const safeIdx = Math.min(stepIdx, Math.max(0, steps.length - 1));
-  const cur = steps[safeIdx];
-  const maxVal = Math.max(1, ...cur.array.map((v) => Math.abs(v)));
+  const graphSteps = useMemo(() => {
+    if (algo === 'bfs') return buildBfsSteps();
+    if (algo === 'dfs') return buildDfsSteps();
+    return [];
+  }, [algo]);
+
+  const totalSteps = isGraph ? graphSteps.length : arraySteps.length;
+  const safeIdx = Math.min(stepIdx, Math.max(0, totalSteps - 1));
+  const curArr = isGraph ? null : arraySteps[safeIdx];
+  const curGraph = isGraph ? graphSteps[safeIdx] : null;
+  const maxVal = curArr ? Math.max(1, ...curArr.array.map((v) => Math.abs(v))) : 1;
 
   useEffect(() => {
     setStepIdx(0);
     setPlaying(false);
-  }, [algo, rawInput, target]);
+  }, [algo, rawInput, target, windowK]);
 
   useEffect(() => {
     if (!playing) return;
-    if (safeIdx >= steps.length - 1) {
+    if (safeIdx >= totalSteps - 1) {
       setPlaying(false);
       return;
     }
     const id = window.setTimeout(() => setStepIdx((i) => i + 1), speedMs);
     return () => window.clearTimeout(id);
-  }, [playing, safeIdx, steps.length, speedMs]);
+  }, [playing, safeIdx, totalSteps, speedMs]);
 
   const meta = ALGO_META[algo];
+  const nodeMap = new Map(GRAPH_NODES.map((n) => [n.id, n]));
 
   return (
     <div className="home-shell">
@@ -489,7 +755,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
             <span className="brand-name">Algorithm Visualizer</span>
           </div>
         </div>
-        <div className="filter-chips">
+        <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
           {(Object.keys(ALGO_META) as AlgoKey[]).map((k) => (
             <button
               key={k}
@@ -516,36 +782,107 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
             </div>
           </div>
 
-          {/* Bars Canvas */}
-          <div className="viz-stage" aria-live="polite">
-            {cur.array.map((val, idx) => {
-              const heightPct = Math.max(12, Math.round((Math.abs(val) / maxVal) * 100));
-              const cls =
-                cur.found === idx
-                  ? 'found'
-                  : cur.pivot === idx
-                    ? 'pivot'
-                    : cur.sorted.includes(idx)
-                      ? 'sorted'
-                      : cur.active.includes(idx)
-                        ? 'active'
-                        : '';
-              return (
-                <div key={idx} className="viz-col">
-                  <div className={`viz-bar ${cls}`} style={{ height: `${heightPct}%` }}>
-                    <span>{val}</span>
-                  </div>
-                  <div className="viz-idx">{idx}</div>
+          {isGraph && curGraph ? (
+            <div className="viz-graph-wrap">
+              <svg viewBox="0 0 520 260" className="viz-graph-svg" role="img" aria-label="Graph traversal visualization">
+                {GRAPH_EDGES.map(([u, v]) => {
+                  const a = nodeMap.get(u)!;
+                  const b = nodeMap.get(v)!;
+                  const isActive =
+                    curGraph.activeEdge &&
+                    curGraph.activeEdge[0] === u &&
+                    curGraph.activeEdge[1] === v;
+                  return (
+                    <line
+                      key={`${u}-${v}`}
+                      x1={a.x}
+                      y1={a.y}
+                      x2={b.x}
+                      y2={b.y}
+                      stroke={isActive ? '#38bdf8' : 'rgba(148,163,184,0.35)'}
+                      strokeWidth={isActive ? 4 : 2}
+                    />
+                  );
+                })}
+                {GRAPH_NODES.map((node) => {
+                  const isCur = curGraph.current === node.id;
+                  const isVis = curGraph.visited.includes(node.id);
+                  const isFront = curGraph.frontier.includes(node.id);
+                  const fill = isCur
+                    ? '#38bdf8'
+                    : isVis
+                      ? '#10b981'
+                      : isFront
+                        ? '#a78bfa'
+                        : '#1e293b';
+                  return (
+                    <g key={node.id}>
+                      <circle
+                        cx={node.x}
+                        cy={node.y}
+                        r={22}
+                        fill={fill}
+                        stroke="rgba(255,255,255,0.28)"
+                        strokeWidth={2}
+                      />
+                      <text
+                        x={node.x}
+                        y={node.y + 5}
+                        textAnchor="middle"
+                        fill="#f8fafc"
+                        fontWeight={700}
+                        fontSize={14}
+                      >
+                        {node.id}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+              <div className="viz-graph-meta">
+                <div className="example-box" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
+                  <strong>{algo === 'bfs' ? 'Queue' : 'Stack'}:</strong> [
+                  {curGraph.frontier.join(', ')}]
                 </div>
-              );
-            })}
-          </div>
+                <div className="example-box" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
+                  <strong>Visited Order:</strong> {curGraph.visited.join(' -> ') || '—'}
+                </div>
+              </div>
+            </div>
+          ) : (
+            curArr && (
+              <div className="viz-stage" aria-live="polite">
+                {curArr.array.map((val, idx) => {
+                  const heightPct = Math.max(12, Math.round((Math.abs(val) / maxVal) * 100));
+                  const cls =
+                    curArr.found === idx
+                      ? 'found'
+                      : curArr.pivot === idx
+                        ? 'pivot'
+                        : curArr.sorted.includes(idx)
+                          ? 'sorted'
+                          : curArr.active.includes(idx)
+                            ? 'active'
+                            : '';
+                  return (
+                    <div key={idx} className="viz-col">
+                      <div className={`viz-bar ${cls}`} style={{ height: `${heightPct}%` }}>
+                        <span>{val}</span>
+                      </div>
+                      <div className="viz-idx">{idx}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
 
           {/* Step Narration */}
           <div className="viz-status">
-            <span>{cur.message}</span>
+            <span>{isGraph ? curGraph?.message : curArr?.message}</span>
             <span className="mono" style={{ color: 'var(--dim)', whiteSpace: 'nowrap' }}>
-              Step {safeIdx + 1}/{steps.length} · Cmp: {cur.comparisons} · Swaps: {cur.swaps}
+              Step {safeIdx + 1}/{totalSteps}
+              {!isGraph && curArr ? ` · Cmp: ${curArr.comparisons} · Swaps: ${curArr.swaps}` : ''}
             </span>
           </div>
 
@@ -556,7 +893,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
                 type="button"
                 className="btn primary sm"
                 onClick={() => {
-                  if (safeIdx >= steps.length - 1) setStepIdx(0);
+                  if (safeIdx >= totalSteps - 1) setStepIdx(0);
                   setPlaying((p) => !p);
                 }}
               >
@@ -574,8 +911,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
               <button
                 type="button"
                 className="btn sm"
-                disabled={safeIdx >= steps.length - 1}
-                onClick={() => { setPlaying(false); setStepIdx((i) => Math.min(steps.length - 1, i + 1)); }}
+                disabled={safeIdx >= totalSteps - 1}
+                onClick={() => { setPlaying(false); setStepIdx((i) => Math.min(totalSteps - 1, i + 1)); }}
               >
                 Next <ChevronRight size={14} />
               </button>
@@ -589,16 +926,18 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
             </div>
 
             <div className="viz-inputs">
-              <input
-                type="text"
-                className="input mono"
-                style={{ width: 220 }}
-                value={rawInput}
-                onChange={(e) => setRawInput(e.target.value)}
-                aria-label="Custom array input"
-                title="Comma-separated numbers"
-              />
-              {algo === 'binary' && (
+              {!isGraph && (
+                <input
+                  type="text"
+                  className="input mono"
+                  style={{ width: 220 }}
+                  value={rawInput}
+                  onChange={(e) => setRawInput(e.target.value)}
+                  aria-label="Custom array input"
+                  title="Comma-separated numbers"
+                />
+              )}
+              {(algo === 'binary' || algo === 'twopointer') && (
                 <input
                   type="number"
                   className="input mono"
@@ -607,6 +946,19 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
                   onChange={(e) => setTarget(Number(e.target.value))}
                   aria-label="Search target"
                   title="Target value"
+                />
+              )}
+              {algo === 'sliding' && (
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  className="input mono"
+                  style={{ width: 72 }}
+                  value={windowK}
+                  onChange={(e) => setWindowK(Number(e.target.value))}
+                  aria-label="Window size k"
+                  title="Window size k"
                 />
               )}
               <label className="viz-speed">
