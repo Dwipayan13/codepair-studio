@@ -30,6 +30,7 @@ interface ResumeProfile {
 
 interface AiInterviewViewProps {
   onBack: () => void;
+  onOpenCoach?: () => void;
 }
 
 const EMPTY_PROFILE: ResumeProfile = {
@@ -66,7 +67,7 @@ function splitLines(val: string): string[] {
     .filter(Boolean);
 }
 
-export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack }) => {
+export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack, onOpenCoach }) => {
   const [mode, setMode] = useState('Technical DSA');
   const [personality, setPersonality] = useState('Professional');
   const [difficulty, setDifficulty] = useState('Intermediate');
@@ -252,6 +253,11 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack }) => {
           <span className="brand-name">AI Mock Interview</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {onOpenCoach && (
+            <button type="button" className="btn sm" onClick={onOpenCoach}>
+              <Sparkles size={13} /> STAR Coach
+            </button>
+          )}
           {resumeProfile && (
             <span className="nav-pill" title="Resume attached in browser memory only">
               <FileText size={12} /> Resume Loaded

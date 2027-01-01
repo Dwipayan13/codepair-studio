@@ -35,6 +35,7 @@ import {
   extractResumeProfile,
   generateAiCodeReview,
   generateAiInterviewTurn,
+  generateCommunicationFeedback,
   getAiStatus,
   listAvailableAiModels,
   sanitizeResumeProfile,
@@ -331,6 +332,32 @@ async function start() {
       return;
     }
     const result = await extractResumeProfile(text.slice(0, 16_000));
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/coach', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const { mode, question, answer, durationSec, fillerCount, wordCount, consent } = req.body ?? {};
+    if (consent !== true) {
+      res.status(400).json({ error: 'Explicit user consent is required before analyzing your answer.' });
+      return;
+    }
+    if (typeof answer !== 'string' || answer.trim().length < 20) {
+      res.status(400).json({ error: 'Please provide at least 20 characters of your spoken or typed answer.' });
+      return;
+    }
+    const result = await generateCommunicationFeedback({
+      mode: String(mode ?? 'Behavioral (STAR Method)').slice(0, 60),
+      question: typeof question === 'string' ? question.slice(0, 400) : '',
+      answer: answer.trim().slice(0, 6000),
+      durationSec: typeof durationSec === 'number' && durationSec > 0 ? durationSec : undefined,
+      fillerCount: typeof fillerCount === 'number' && fillerCount >= 0 ? Math.floor(fillerCount) : 0,
+      wordCount: typeof wordCount === 'number' && wordCount >= 0 ? Math.floor(wordCount) : answer.trim().split(/\s+/).length,
+    });
     res.status(result.configured ? 200 : 503).json(result);
   });
 

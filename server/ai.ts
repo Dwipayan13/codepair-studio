@@ -545,3 +545,61 @@ export async function extractResumeProfile(rawText: string): Promise<ResumeExtra
     };
   }
 }
+
+export async function generateCommunicationFeedback(input: {
+  mode: string;
+  question: string;
+  answer: string;
+  durationSec?: number;
+  fillerCount: number;
+  wordCount: number;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message:
+        'AI Communication Coach is not configured on this server. Add AI_PROVIDER and AI_API_KEY environment variables.',
+    };
+  }
+
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const wpm =
+    typeof input.durationSec === 'number' && input.durationSec >= 5
+      ? Math.round((input.wordCount / input.durationSec) * 60)
+      : null;
+
+  const rubricLine = input.mode.toLowerCase().includes('star') || input.mode.toLowerCase().includes('behavioral')
+    ? 'Evaluate structure using the STAR method (Situation, Task, Action, Result).'
+    : input.mode.toLowerCase().includes('project')
+      ? 'Evaluate clarity across Problem/Goal, Architecture/Choices, Individual Contribution, Trade-offs, and Outcome.'
+      : 'Evaluate clarity across Approach Explanation, Complexity (Big-O), Edge Cases, and Trade-offs.';
+
+  const promptText = [
+    'You are an encouraging, ethical interview communication coach.',
+    'STRICT RULE: Evaluate ONLY answer structure, technical clarity, vocabulary, and completeness.',
+    'NEVER evaluate personality, honesty, accent, confidence tropes, appearance, or employability.',
+    `Mode: ${input.mode}`,
+    input.question ? `Question: ${input.question}` : '',
+    `Measured stats: ${input.wordCount} words, ${input.fillerCount} filler word(s)${wpm !== null ? `, ~${wpm} WPM` : ''}.`,
+    rubricLine,
+    '',
+    'Provide a concise coaching report (under 240 words) with:',
+    '1. Structure Check (what is clearly covered vs missing)',
+    '2. Clarity & Vocabulary Feedback (concrete, actionable)',
+    '3. Stronger Sample Rewrite (using ONLY the candidate’s own facts)',
+    '4. One Quick Practice Drill',
+    '',
+    'Candidate Answer:',
+    input.answer.slice(0, 6000),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.4);
+}

@@ -4,6 +4,7 @@ import type { Language, UserProfile } from '../shared/types';
 import { AiInterviewView } from './components/AiInterviewView';
 import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
+import { CommunicationCoachView } from './components/CommunicationCoachView';
 import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
@@ -21,6 +22,7 @@ type AppRoute =
   | { page: 'practice' }
   | { page: 'schedule' }
   | { page: 'sql' }
+  | { page: 'coach' }
   | { page: 'ai-interview' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
@@ -30,6 +32,7 @@ function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/practice')) return { page: 'practice' };
   if (hash.startsWith('#/schedule')) return { page: 'schedule' };
   if (hash.startsWith('#/sql')) return { page: 'sql' };
+  if (hash.startsWith('#/coach')) return { page: 'coach' };
   if (hash.startsWith('#/ai-interview')) return { page: 'ai-interview' };
   const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (m) {
@@ -248,6 +251,11 @@ export default function App() {
     setRoute({ page: 'sql' });
   };
 
+  const navigateCoach = () => {
+    window.location.hash = '#/coach';
+    setRoute({ page: 'coach' });
+  };
+
   const navigateAiInterview = () => {
     window.location.hash = '#/ai-interview';
     setRoute({ page: 'ai-interview' });
@@ -448,8 +456,12 @@ export default function App() {
     return <SqlLabView onBack={navigateHome} />;
   }
 
+  if (route.page === 'coach') {
+    return <CommunicationCoachView onBack={navigateHome} />;
+  }
+
   if (route.page === 'ai-interview') {
-    return <AiInterviewView onBack={navigateHome} />;
+    return <AiInterviewView onBack={navigateHome} onOpenCoach={navigateCoach} />;
   }
 
   return (
@@ -485,6 +497,7 @@ export default function App() {
         onNavigate={(page) => {
           if (page === 'home') navigateHome();
           else if (page === 'ai-interview') navigateAiInterview();
+          else if (page === 'coach') navigateCoach();
           else if (page === 'sql') navigateSql();
           else if (page === 'dashboard') navigateDashboard();
           else if (page === 'visualizer') navigateVisualizer();

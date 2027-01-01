@@ -8,6 +8,7 @@ import {
   Database,
   Home,
   LayoutDashboard,
+  Mic,
   Search,
   SunMoon,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   onNavigate: (
-    page: 'home' | 'dashboard' | 'visualizer' | 'practice' | 'schedule' | 'sql' | 'ai-interview'
+    page: 'home' | 'dashboard' | 'visualizer' | 'practice' | 'schedule' | 'sql' | 'coach' | 'ai-interview'
   ) => void;
   onCycleTheme: () => void;
   onLaunchProblem: (problemId: string, title: string, durationMin: number) => void;
@@ -48,6 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const base: CommandAction[] = [
       { id: 'nav-home', label: 'Go to Home', group: 'Navigate', icon: <Home size={14} />, run: () => onNavigate('home') },
       { id: 'nav-ai', label: 'Start AI Mock Interview', group: 'Navigate', icon: <Bot size={14} />, run: () => onNavigate('ai-interview') },
+      { id: 'nav-coach', label: 'Open AI Communication & STAR Coach', group: 'Navigate', icon: <Mic size={14} />, run: () => onNavigate('coach') },
       { id: 'nav-sql', label: 'Open SQL Practice Lab (In-Browser SQLite)', group: 'Navigate', icon: <Database size={14} />, run: () => onNavigate('sql') },
       { id: 'nav-dash', label: 'Go to Candidate Dashboard', group: 'Navigate', icon: <LayoutDashboard size={14} />, run: () => onNavigate('dashboard') },
       { id: 'nav-viz', label: 'Open Algorithm Visualizer', group: 'Navigate', icon: <Activity size={14} />, run: () => onNavigate('visualizer') },
