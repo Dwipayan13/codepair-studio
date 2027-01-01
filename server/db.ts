@@ -1009,19 +1009,47 @@ class DatabaseService {
       activityHeatmap.push({ date: dk, count: entry.count, accepted: entry.accepted });
     }
 
+    // Canonical topic normalization (eliminates Stack/Stacks, Greedy/Greedy Algorithms, Graphs/Graphs (DFS, Prefix/Prefix Sum!)
+    const normalizeTopic = (rawCategory: string): string => {
+      const c = rawCategory.toLowerCase();
+      if (c.includes('dynamic programming')) return 'Dynamic Programming';
+      if (c.includes('sliding window')) return 'Sliding Window';
+      if (c.includes('two pointers')) return 'Two Pointers';
+      if (c.includes('binary search')) return 'Binary Search';
+      if (c.includes('linked list')) return 'Linked Lists';
+      if (c.includes('prefix')) return 'Prefix Sums';
+      if (c.includes('stack')) return 'Stacks';
+      if (c.includes('heap')) return 'Heaps';
+      if (c.includes('graph') || c.includes('topological')) return 'Graphs';
+      if (c.includes('tree')) return 'Trees';
+      if (c.includes('backtracking') || c.includes('recursion')) return 'Backtracking';
+      if (c.includes('greedy')) return 'Greedy Algorithms';
+      if (c.includes('interval')) return 'Intervals';
+      if (c.includes('bit manipulation')) return 'Bit Manipulation';
+      if (c.includes('matrix')) return 'Matrix';
+      if (c.includes('system design')) return 'System Design';
+      if (c.includes('string')) return 'Strings';
+      if (c.includes('hash')) return 'Arrays & Hashing';
+      if (c.includes('array')) return 'Arrays & Hashing';
+      if (c.includes('math')) return 'Math';
+      return rawCategory.trim();
+    };
+
     const difficulty: Record<Difficulty, { solved: number; total: number }> = {
       Easy: { solved: 0, total: 0 },
       Medium: { solved: 0, total: 0 },
       Hard: { solved: 0, total: 0 },
     };
-    const topicMap = new Map<string, { solved: number; total: number; firstUnsolved: string | null }>();
+    const topicMap = new Map<string, { solved: number; total: number; attempts: number; acceptedAttempts: number; firstUnsolved: string | null }>();
+    const probTopicMap = new Map<string, string>();
 
     for (const p of PROBLEM_BANK) {
       difficulty[p.difficulty].total++;
       const isSolved = solvedIds.has(p.id);
       if (isSolved) difficulty[p.difficulty].solved++;
-      const topTopic = p.category.split('&')[0].split('/')[0].trim();
-      const cur = topicMap.get(topTopic) ?? { solved: 0, total: 0, firstUnsolved: null };
+      const topTopic = normalizeTopic(p.category);
+      probTopicMap.set(p.id, topTopic);
+      const cur = topicMap.get(topTopic) ?? { solved: 0, total: 0, attempts: 0, acceptedAttempts: 0, firstUnsolved: null };
       cur.total++;
       if (isSolved) {
         cur.solved++;
@@ -1031,25 +1059,59 @@ class DatabaseService {
       topicMap.set(topTopic, cur);
     }
 
+    for (const s of recent) {
+      const topTopic = probTopicMap.get(s.problemId);
+      if (!topTopic) continue;
+      const cur = topicMap.get(topTopic);
+      if (cur) {
+        cur.attempts++;
+        if (s.accepted) cur.acceptedAttempts++;
+      }
+    }
+
     const topics = Array.from(topicMap.entries())
       .map(([topic, v]) => ({ topic, solved: v.solved, total: v.total }))
       .sort((a, b) => b.total - a.total);
 
+    const classifyMastery = (
+      solved: number,
+      total: number,
+      attempts: number,
+      acceptedAttempts: number
+    ): 'unattempted' | 'insufficient_data' | 'needs_improvement' | 'developing' | 'proficient' | 'mastered' => {
+      if (attempts === 0 && solved === 0) return 'unattempted';
+      if (solved >= total && total > 0) return 'mastered';
+      const solveRatio = total > 0 ? solved / total : 0;
+      const acc = attempts > 0 ? acceptedAttempts / attempts : 0;
+      if (attempts < 2) return 'insufficient_data';
+      if (acc < 0.35 || solveRatio < 0.2) return 'needs_improvement';
+      if (solveRatio < 0.5) return 'developing';
+      return 'proficient';
+    };
+
+    const hasAnyActivity = recent.length > 0;
     const weakTopics = Array.from(topicMap.entries())
-      .filter(([, v]) => v.solved < v.total)
+      .filter(([, v]) => v.solved < v.total && (hasAnyActivity ? v.attempts > 0 : true))
       .map(([topic, v]) => ({
         topic,
         solved: v.solved,
         total: v.total,
+        attempted: v.attempts,
+        masteryStatus: classifyMastery(v.solved, v.total, v.attempts, v.acceptedAttempts),
         recommendedProblemId: v.firstUnsolved,
         pct: v.total > 0 ? v.solved / v.total : 0,
       }))
-      .sort((a, b) => a.pct - b.pct || b.total - a.total)
+      .sort((a, b) => {
+        const rank = { needs_improvement: 0, developing: 1, insufficient_data: 2, unattempted: 3, proficient: 4, mastered: 5 };
+        return rank[a.masteryStatus] - rank[b.masteryStatus] || a.pct - b.pct || b.total - a.total;
+      })
       .slice(0, 5)
-      .map(({ topic, solved, total, recommendedProblemId }) => ({
+      .map(({ topic, solved, total, attempted, masteryStatus, recommendedProblemId }) => ({
         topic,
         solved,
         total,
+        attempted,
+        masteryStatus,
         recommendedProblemId,
       }));
 

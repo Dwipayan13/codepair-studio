@@ -413,30 +413,55 @@ export async function generateAiInterviewTurn(input: {
   }
 
   const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const modeLower = input.mode.toLowerCase();
+  const isBehavioral = modeLower.includes('behavioral') || modeLower.includes('hr');
+  const modeRules: string = isBehavioral
+    ? [
+        'STRICT MODE: BEHAVIORAL / HR INTERVIEW ONLY.',
+        '- Ask strictly behavioral, situational, teamwork, leadership, conflict resolution, failure/learning, pressure handling, or career goal questions.',
+        '- Use STAR (Situation, Task, Action, Result) follow-up questions.',
+        '- ABSOLUTELY FORBIDDEN: Do NOT ask coding problems, algorithms, data structures, arrays, Two Sum, Three Sum, Big-O complexity, SQL, or system design questions.',
+      ].join('\n')
+    : modeLower.includes('java')
+      ? 'STRICT MODE: JAVA & OOP. Focus on Java fundamentals, Collections (HashMap/ArrayDeque/PriorityQueue), OOP principles, exceptions, multithreading, memory model & JVM.'
+      : modeLower.includes('python')
+        ? 'STRICT MODE: PYTHON & BACKEND. Focus on Python internals, decorators/generators, REST APIs, backend architecture, frameworks, database integration, and performance.'
+        : modeLower.includes('dbms') || modeLower.includes('sql')
+          ? 'STRICT MODE: DBMS & SQL. Focus on SQL queries, JOINs, indexing, query plans, normalization, ACID transactions, isolation levels, and schema design.'
+          : modeLower.includes('system design')
+            ? 'STRICT MODE: SYSTEM DESIGN. Focus on requirements gathering, architecture, scalability, database choice, caching, queues, reliability, and trade-offs.'
+            : modeLower.includes('campus')
+              ? 'STRICT MODE: CAMPUS PLACEMENT. Mix introduction, academic fundamentals, project discussion, and light HR questions appropriately for a fresher.'
+              : modeLower.includes('resume')
+                ? 'STRICT MODE: RESUME-BASED INTERVIEW. Ground every question strictly in the candidate’s actual listed projects, skills, internships, and technical choices. Never invent unstated facts.'
+                : 'STRICT MODE: TECHNICAL DSA. Focus on algorithms, data structures, coding approach, edge cases, optimization, and Big-O time/space complexity.';
+
   const resumeBlock = input.resumeContext ? `\n${formatResumeForPrompt(input.resumeContext)}\n` : '';
   const systemPrompt = input.requestSummary
     ? [
         `You are wrapping up a ${input.difficulty} ${input.mode} mock interview for a ${input.targetRole || 'Software Engineer'} role.`,
         'Based strictly on the conversation above, provide a concise, constructive learning report with:',
         '1. Key Strengths observed',
-        '2. Specific Areas to Improve',
-        '3. Next 3 Concrete Study Actions',
-        'Keep it under 240 words. Stay encouraging and advisory (never make hiring decisions).',
+        '2. Specific Areas to Improve (missing concepts / communication / structure)',
+        '3. Suggested Stronger Answer & Next 3 Concrete Study Actions',
+        'Keep it under 280 words. Stay encouraging and advisory (never make hiring decisions).',
       ].join('\n')
     : [
         `You are a ${input.personality} ${input.mode} interviewer conducting a ${input.difficulty} mock interview for a ${input.targetRole || 'Software Engineer'} role.`,
+        modeRules,
         'Rules:',
         '- Keep every reply focused, realistic, and concise (under 130 words).',
         '- Ask ONE clear question or follow-up at a time.',
-        '- Encourage the candidate to explain reasoning, trade-offs, edge cases, and Big-O complexity.',
-        '- Give gentle progressive hints if stuck; do NOT immediately reveal complete solutions.',
+        !isBehavioral
+          ? '- Encourage the candidate to explain reasoning, trade-offs, edge cases, and Big-O complexity where relevant.'
+          : '- Encourage concrete real-world examples using the STAR method (Situation, Task, Action, Result).',
         input.resumeContext
           ? '- Ground your questions in the candidate\'s ACTUAL listed projects, experience, and technologies (architecture, tech choice, scalability, limitations, debugging, and individual contribution). Never invent projects or skills not listed.'
           : '',
         input.history.length === 0
           ? input.resumeContext
             ? '- Welcome the candidate warmly, reference ONE specific project or role from their resume, and ask your first targeted question.'
-            : '- Start by welcoming the candidate warmly and asking your first question.'
+            : '- Start by welcoming the candidate warmly and asking your first question strictly matching the selected mode.'
           : '- Respond naturally to their latest answer before moving to the next follow-up.',
       ]
         .filter(Boolean)
@@ -459,10 +484,24 @@ export async function generateAiInterviewTurn(input: {
     .filter(Boolean)
     .join('\n');
 
-  if (status.provider === 'gemini') {
-    return callGeminiWithFallback(apiKey, status.model, combinedPrompt);
+  const callOnce = (prompt: string) =>
+    status.provider === 'gemini'
+      ? callGeminiWithFallback(apiKey, status.model!, prompt)
+      : callOpenAi(apiKey, status.model!, prompt, 0.5);
+
+  const first = await callOnce(combinedPrompt);
+  if (
+    isBehavioral &&
+    !input.requestSummary &&
+    first.configured &&
+    first.review &&
+    /\b(two sum|three sum|3sum|big-?o|time complexity|binary tree|linked list|hash map|dynamic programming|leetcode|write a function|sliding window)\b/i.test(first.review)
+  ) {
+    return callOnce(
+      `${combinedPrompt}\n\nCORRECTION: Your previous draft asked a coding/algorithm question. This is a strict BEHAVIORAL / HR interview. Ask ONE workplace/behavioral STAR question ONLY (zero coding, zero algorithms, zero system design).`
+    );
   }
-  return callOpenAi(apiKey, status.model, combinedPrompt, 0.5);
+  return first;
 }
 
 /**

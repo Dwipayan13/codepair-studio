@@ -46,6 +46,8 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
   const [durationMin, setDurationMin] = useState(45);
+  const [timezone, setTimezone] = useState<string>(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata');
+  const [calView, setCalView] = useState<'upcoming' | 'today' | 'weekly' | 'past'>('upcoming');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ScheduledInterview | null>(null);
@@ -144,25 +146,58 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               Sign In to Continue
             </button>
           </div>
-        ) : (
+        ) : (() => {
+          const nowMs = Date.now();
+          const todayStr = new Date().toISOString().slice(0, 10);
+          const filteredSchedules = schedules.filter((sch) => {
+            const ts = Date.parse(sch.scheduledAt);
+            if (calView === 'today') return new Date(ts).toISOString().slice(0, 10) === todayStr;
+            if (calView === 'weekly') return ts >= nowMs - 3600_000 && ts <= nowMs + 7 * 86400_000;
+            if (calView === 'past') return ts < nowMs - 3600_000;
+            return ts >= nowMs - 3600_000;
+          });
+          const schedDateObj = new Date(scheduledAt);
+          const validPreview = !Number.isNaN(schedDateObj.getTime());
+          const lobbyOpenObj = validPreview ? new Date(schedDateObj.getTime() - 15 * 60_000) : null;
+          const finishObj = validPreview ? new Date(schedDateObj.getTime() + durationMin * 60_000) : null;
+          return (
+          <>
+          {/* Unified Scheduling Mode Strip (reuses existing engines without duplication!) */}
+          <div className="history-card" style={{ padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <strong style={{ fontSize: 13.5 }}>Unified Scheduler — Choose Format:</strong>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <span className="btn sm primary">1-to-1 Interview</span>
+              <button type="button" className="btn sm" onClick={() => { window.location.hash = '#/assessments'; }}>Multi-Question Assessment</button>
+              <button type="button" className="btn sm" onClick={() => { window.location.hash = '#/classroom'; }}>Classroom Examination</button>
+              <button type="button" className="btn sm" onClick={() => { window.location.hash = '#/create'; }}>All Room Modes</button>
+            </div>
+          </div>
+
           <div className="hero-grid">
             <div>
               <div className="section-head">
-                <h2>Upcoming Interviews ({schedules.length})</h2>
+                <h2>Scheduled Interviews ({filteredSchedules.length}/{schedules.length})</h2>
                 <p>Export a `.ics` calendar file or launch the live room right on time.</p>
+              </div>
+              <div className="cls-tabs" style={{ marginBottom: 12 }}>
+                {(['upcoming', 'today', 'weekly', 'past'] as const).map((v) => (
+                  <button key={v} type="button" className={`cls-tab ${calView === v ? 'active' : ''}`} onClick={() => setCalView(v)}>
+                    {v[0].toUpperCase() + v.slice(1)}
+                  </button>
+                ))}
               </div>
               {loading ? (
                 <div className="history-card"><div className="history-empty">Loading schedule...</div></div>
-              ) : schedules.length === 0 ? (
-                <div className="history-card"><div className="history-empty">No upcoming interviews scheduled yet.</div></div>
+              ) : filteredSchedules.length === 0 ? (
+                <div className="history-card"><div className="history-empty">No {calView} interviews in this view.</div></div>
               ) : (
                 <div className="mcq-list">
-                  {schedules.map((sch) => (
+                  {filteredSchedules.map((sch) => (
                     <div key={sch.id} className="history-card mcq-card">
                       <div className="mcq-meta">
                         <span className="room-code">
                           <Clock size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                          {new Date(sch.scheduledAt).toLocaleString()} · {sch.durationMin}m
+                          {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(new Date(sch.scheduledAt))} ({timezone}) · {sch.durationMin}m
                         </span>
                         <span className="lang-pill">{sch.language}</span>
                       </div>
@@ -258,11 +293,26 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 </label>
               </div>
               <label className="field">
+                <span>Timezone</span>
+                <select className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+                  {Array.from(new Set([Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata', 'Asia/Kolkata', 'UTC', 'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Asia/Singapore', 'Asia/Tokyo'])).map((tz) => (
+                    <option key={tz} value={tz}>{tz}</option>
+                  ))}
+                </select>
+              </label>
+              {validPreview && (
+                <div className="form-hint" style={{ fontSize: 12 }}>
+                  <div><strong>Local ({timezone}):</strong> {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: timezone }).format(schedDateObj)}</div>
+                  <div><strong>UTC:</strong> {schedDateObj.toISOString().replace('T', ' ').slice(0, 16)} UTC</div>
+                  <div><strong>Lobby Opens:</strong> {lobbyOpenObj ? new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: timezone }).format(lobbyOpenObj) : '—'} • <strong>Est. Finish:</strong> {finishObj ? new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: timezone }).format(finishObj) : '—'}</div>
+                </div>
+              )}
+              <label className="field">
                 <span>Language</span>
                 <select className="input" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
-                  <option value="javascript">JavaScript</option>
-                  <option value="java">Java</option>
-                  <option value="python">Python</option>
+                  <option value="javascript">JavaScript (Live Tests)</option>
+                  <option value="python">Python 3 (Live Pyodide)</option>
+                  <option value="java">Java (Remote Exec)</option>
                 </select>
               </label>
               {error && <div className="form-error">{error}</div>}
@@ -271,7 +321,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </button>
             </form>
           </div>
-        )}
+          </>
+          );
+        })()}
       </main>
 
       <ConfirmDialog

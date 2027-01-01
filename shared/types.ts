@@ -75,6 +75,8 @@ export interface DashboardStats {
     topic: string;
     solved: number;
     total: number;
+    attempted: number;
+    masteryStatus: 'unattempted' | 'insufficient_data' | 'needs_improvement' | 'developing' | 'proficient' | 'mastered';
     recommendedProblemId: string | null;
   }>;
   frequentMistakes: Array<{

@@ -459,18 +459,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="dash-two-col" style={{ marginTop: 14 }}>
               <div className="history-card dash-box">
                 <div className="dash-box-title">
-                  <TrendingUp size={15} /> Focus Areas (Weakest Topics)
+                  <TrendingUp size={15} /> {stats.totalAttempts === 0 ? 'Recommended Diagnostic Start' : 'Topic Mastery & Focus Areas'}
                 </div>
+                {stats.totalAttempts === 0 ? (
+                  <div className="form-hint" style={{ marginBottom: 8 }}>
+                    No submissions recorded yet — these are starter diagnostic topics, not weaknesses.
+                  </div>
+                ) : null}
                 {(stats.weakTopics ?? []).length === 0 ? (
-                  <div className="history-empty">All topics mastered!</div>
+                  <div className="history-empty">All attempted topics mastered!</div>
                 ) : (
                   <div className="dash-mini-list">
-                    {(stats.weakTopics ?? []).map((wt) => (
+                    {(stats.weakTopics ?? []).map((wt) => {
+                      const statusLabel: Record<string, string> = {
+                        unattempted: 'Unattempted',
+                        insufficient_data: 'Insufficient Data',
+                        needs_improvement: 'Needs Improvement',
+                        developing: 'Developing',
+                        proficient: 'Proficient',
+                        mastered: 'Mastered',
+                      };
+                      return (
                       <div key={wt.topic} className="dash-mini-row">
                         <div>
-                          <strong style={{ fontSize: 13 }}>{wt.topic}</strong>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13 }}>{wt.topic}</strong>
+                            <span className="lang-pill" style={{ fontSize: 10.5 }}>{statusLabel[wt.masteryStatus] ?? wt.masteryStatus}</span>
+                          </div>
                           <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                            {wt.solved}/{wt.total} solved
+                            {wt.solved}/{wt.total} solved{wt.attempted > 0 ? ` • ${wt.attempted} run(s)` : ''}
                           </div>
                         </div>
                         {wt.recommendedProblemId && (
@@ -486,7 +503,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </button>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

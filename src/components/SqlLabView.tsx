@@ -25,10 +25,39 @@ interface SqlLabViewProps {
   onBack: () => void;
 }
 
-function sameResults(a: QueryResult, b: QueryResult): boolean {
+function normalizeCell(v: unknown): string {
+  if (v === null || v === undefined) return '__NULL__';
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return `N:${Math.round(v * 1e6) / 1e6}`;
+  }
+  return `S:${String(v).trim()}`;
+}
+
+/**
+ * Compares SQL query results accurately:
+ * - Preserves column count & row count
+ * - Handles NULLs & numeric floating-point tolerances
+ * - Compares as an UNORDERED MULTISET (preserving duplicate row counts) when ordering
+ *   is not strictly mandated, so valid alternative tied-row orders are ACCEPTED!
+ */
+export function sameResults(a: QueryResult, b: QueryResult, exactOrder = false): boolean {
   if (a.columns.length !== b.columns.length) return false;
   if (a.values.length !== b.values.length) return false;
-  return JSON.stringify(a.values) === JSON.stringify(b.values);
+  const rowsA = a.values.map((r) => JSON.stringify(r.map(normalizeCell)));
+  const rowsB = b.values.map((r) => JSON.stringify(r.map(normalizeCell)));
+  if (exactOrder) {
+    return rowsA.every((row, i) => row === rowsB[i]);
+  }
+  // Unordered multiset equality (preserves duplicate counts!)
+  const counts = new Map<string, number>();
+  for (const r of rowsA) counts.set(r, (counts.get(r) ?? 0) + 1);
+  for (const r of rowsB) {
+    const c = counts.get(r);
+    if (!c) return false;
+    if (c === 1) counts.delete(r);
+    else counts.set(r, c - 1);
+  }
+  return counts.size === 0;
 }
 
 export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onBack }) => {
@@ -228,11 +257,11 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
               <div className={`mcq-exp ${passed ? 'ok' : 'bad'}`} style={{ marginTop: 8 }}>
                 {passed ? (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <CheckCircle2 size={14} /> <strong>Accepted!</strong> Your query matches the expected result set.
+                    <CheckCircle2 size={14} /> <strong>Accepted!</strong> Matches expected result set (order-flexible multiset comparison; preserves duplicates &amp; NULLs).
                   </span>
                 ) : (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <XCircle size={14} /> <strong>Mismatch:</strong> Compare your output rows and ordering with the expected output below.
+                    <XCircle size={14} /> <strong>Mismatch:</strong> Compare your output rows and columns with the expected result set below.
                   </span>
                 )}
               </div>
@@ -240,7 +269,32 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
 
             {result && (
               <div style={{ marginTop: 10 }}>
-                <div className="section-label">Your Output ({result.values.length} rows)</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                  <div className="section-label" style={{ margin: 0 }}>Your Output ({result.values.length} rows)</div>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      const esc = (v: unknown) => {
+                        const s = v === null || v === undefined ? '' : String(v);
+                        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                      };
+                      const csv = [
+                        result.columns.map(esc).join(','),
+                        ...result.values.map((r) => r.map(esc).join(',')),
+                      ].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${problem.id}-output.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    Export CSV
+                  </button>
+                </div>
                 <div className="history-table-wrap">
                   <table className="history-table">
                     <thead>

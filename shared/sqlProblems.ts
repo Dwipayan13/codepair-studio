@@ -130,7 +130,7 @@ export const SQL_PROBLEMS: SqlProblem[] = [
     title: 'Top Earner in Each Department',
     difficulty: 'Hard',
     topic: 'Window Functions',
-    prompt: 'Using a window function (RANK or DENSE_RANK), return department name, employee name, and salary for the highest-paid employee(s) in each department, ordered by department name.',
+    prompt: 'Using a window function (RANK or DENSE_RANK), return department name, employee name, and salary for the highest-paid employee(s) in each department, ordered by department name (ties may appear in any order).',
     schemaSummary: 'departments(id, name) | employees(id, name, dept_id, salary, manager_id)',
     seedSql: HR_SEED,
     starterQuery: 'WITH ranked AS (\n  SELECT d.name AS dept, e.name AS emp, e.salary\n  -- Add DENSE_RANK() window function partitioned by dept_id\n  FROM employees e\n  JOIN departments d ON d.id = e.dept_id\n)\nSELECT dept, emp, salary FROM ranked;\n',

@@ -1099,6 +1099,51 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Algorithm Comparison Mode (runs all 7 sorting algorithms on the exact same input!) */}
+        {!isGraph && (() => {
+          const cmpRows = [
+            { name: 'Bubble Sort', key: 'bubble' as AlgoKey, steps: buildBubbleSteps(numbers) },
+            { name: 'Cocktail Sort', key: 'cocktail' as AlgoKey, steps: buildCocktailSteps(numbers) },
+            { name: 'Selection Sort', key: 'selection' as AlgoKey, steps: buildSelectionSteps(numbers) },
+            { name: 'Insertion Sort', key: 'insertion' as AlgoKey, steps: buildInsertionSteps(numbers) },
+            { name: 'Merge Sort', key: 'merge' as AlgoKey, steps: buildMergeSteps(numbers) },
+            { name: 'Quick Sort', key: 'quick' as AlgoKey, steps: buildQuickSteps(numbers) },
+            { name: 'Heap Sort', key: 'heap' as AlgoKey, steps: buildHeapSteps(numbers) },
+          ];
+          return (
+            <div className="history-card" style={{ padding: 18, marginTop: 16 }}>
+              <div style={{ marginBottom: 10 }}>
+                <h3 style={{ margin: '0 0 4px', fontSize: 16 }}>Side-by-Side Sort Comparison (Same Input)</h3>
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>
+                  Actual operation counts measured on <code>[{numbers.join(', ')}]</code> — independent of animation speed.
+                </p>
+              </div>
+              <div className="history-table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr><th>Algorithm</th><th>Comparisons</th><th>Swaps / Writes</th><th>Steps</th><th>Time</th><th>Space</th></tr>
+                  </thead>
+                  <tbody>
+                    {cmpRows.map((row) => {
+                      const last = row.steps[row.steps.length - 1];
+                      return (
+                        <tr key={row.key} onClick={() => setAlgo(row.key)} style={{ cursor: 'pointer' }}>
+                          <td><strong>{row.name}</strong></td>
+                          <td className="mono">{last?.comparisons ?? 0}</td>
+                          <td className="mono">{last?.swaps ?? 0}</td>
+                          <td className="mono">{row.steps.length}</td>
+                          <td className="mono">{ALGO_META[row.key].time}</td>
+                          <td className="mono">{ALGO_META[row.key].space}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
       </main>
     </div>
   );

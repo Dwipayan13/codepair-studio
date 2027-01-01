@@ -607,8 +607,15 @@ async function start() {
           .slice(-20)
       : [];
     const safeResume = sanitizeResumeProfile(resumeContext);
+    const modeStr = String(mode ?? 'Technical DSA').slice(0, 60);
+    if (modeStr.toLowerCase().includes('resume') && !safeResume) {
+      res.status(400).json({
+        error: 'Resume-Based Interview requires attaching or pasting your resume first (or switch to a general interview mode).',
+      });
+      return;
+    }
     const result = await generateAiInterviewTurn({
-      mode: String(mode ?? 'Technical DSA').slice(0, 60),
+      mode: modeStr,
       personality: String(personality ?? 'Professional').slice(0, 40),
       difficulty: String(difficulty ?? 'Intermediate').slice(0, 30),
       targetRole: String(targetRole ?? 'Software Engineer').slice(0, 60),

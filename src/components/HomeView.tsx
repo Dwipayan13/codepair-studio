@@ -842,6 +842,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {/* Problem Bank */}
         <section id="problems" className="home-section">
+          {(() => {
+            const dayIdx = Math.floor(Date.now() / 86400_000) % PROBLEM_BANK.length;
+            const daily = PROBLEM_BANK[dayIdx];
+            return (
+              <div className="history-card" style={{ padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="chip-green">Daily Challenge</span>
+                  <strong>{daily.title}</strong>
+                  <span className={`diff-badge ${daily.difficulty.toLowerCase()}`}>{daily.difficulty}</span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{daily.category} • ~{daily.timeLimitMin}m</span>
+                </div>
+                <button type="button" className="btn primary sm" onClick={() => onOpenSoloPractice(daily.id)}>
+                  Solve Daily Challenge <ArrowRight size={13} />
+                </button>
+              </div>
+            );
+          })()}
           <div className="section-head">
             <div>
               <h2>Coding Challenge Library ({PROBLEM_BANK.length} Problems)</h2>

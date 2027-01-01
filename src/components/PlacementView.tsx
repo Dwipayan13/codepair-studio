@@ -19,9 +19,19 @@ interface PlacementViewProps {
   onBack: () => void;
 }
 
+interface QuizSnapshot {
+  questionIds: string[];
+  correct: number;
+  total: number;
+  pct: number;
+  bankVersion: number;
+}
+
 interface QuizAttempt {
   id: string;
   topic: string;
+  questionIds?: string[];
+  bankVersion?: number;
   correct: number;
   total: number;
   pct: number;
@@ -31,6 +41,7 @@ interface QuizAttempt {
 const STATE_KEY = 'codepair:quiz-state';
 const BM_KEY = 'codepair:quiz-bookmarks';
 const HIST_KEY = 'codepair:quiz-history';
+const QUIZ_BANK_VERSION = 2;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -54,6 +65,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
         submitted?: boolean;
         timerModeMin?: number;
         secondsLeft?: number;
+        snapshot?: QuizSnapshot | null;
       }>(STATE_KEY, {}),
     []
   );
@@ -61,6 +73,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   const [topic, setTopic] = useState<McqTopic | 'All' | 'Bookmarked'>(initialState.topic ?? 'All');
   const [answers, setAnswers] = useState<Record<string, number>>(initialState.answers ?? {});
   const [submitted, setSubmitted] = useState(Boolean(initialState.submitted));
+  const [snapshot, setSnapshot] = useState<QuizSnapshot | null>(initialState.snapshot ?? null);
   const [timerModeMin, setTimerModeMin] = useState<number>(initialState.timerModeMin ?? 0);
   const [secondsLeft, setSecondsLeft] = useState<number>(initialState.secondsLeft ?? 0);
   const [bookmarks, setBookmarks] = useState<string[]>(() => readJson<string[]>(BM_KEY, []));
@@ -71,17 +84,17 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     () => Object.keys(initialState.answers ?? {}).length > 0 && !initialState.submitted
   );
 
-  // Auto-save quiz progress & timer state to localStorage on every change!
+  // Auto-save quiz progress, immutable snapshot & timer state to localStorage on every change!
   useEffect(() => {
     try {
       localStorage.setItem(
         STATE_KEY,
-        JSON.stringify({ topic, answers, submitted, timerModeMin, secondsLeft })
+        JSON.stringify({ topic, answers, submitted, timerModeMin, secondsLeft, snapshot })
       );
     } catch {
       // ignore quota errors
     }
-  }, [topic, answers, submitted, timerModeMin, secondsLeft]);
+  }, [topic, answers, submitted, timerModeMin, secondsLeft, snapshot]);
 
   useEffect(() => {
     try {
@@ -91,11 +104,16 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     }
   }, [bookmarks]);
 
+  // When submitted, freeze questions to the original snapshot so expanding MCQ_BANK NEVER alters historical scores!
   const questions = useMemo(() => {
+    if (submitted && snapshot?.questionIds?.length) {
+      const idSet = new Set(snapshot.questionIds);
+      return MCQ_BANK.filter((q) => idSet.has(q.id));
+    }
     if (topic === 'Bookmarked') return MCQ_BANK.filter((q) => bookmarks.includes(q.id));
     if (topic === 'All') return MCQ_BANK;
     return MCQ_BANK.filter((q) => q.topic === topic);
-  }, [topic, bookmarks]);
+  }, [topic, bookmarks, submitted, snapshot]);
 
   const visibleQuestions = useMemo(() => {
     if (!submitted || !reviewIncorrectOnly) return questions;
@@ -116,9 +134,15 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   }, [submitted, timerModeMin, secondsLeft]);
 
   const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
-  const correctCount = questions.filter((q) => answers[q.id] === q.correctIndex).length;
+  const liveCorrectCount = questions.filter((q) => answers[q.id] === q.correctIndex).length;
+  const correctCount = submitted && snapshot ? snapshot.correct : liveCorrectCount;
+  const displayTotal = submitted && snapshot ? snapshot.total : questions.length;
   const scorePct =
-    questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
+    submitted && snapshot
+      ? snapshot.pct
+      : questions.length > 0
+        ? Math.round((liveCorrectCount / questions.length) * 100)
+        : 0;
 
   const topicBreakdown = useMemo(() => {
     const map = new Map<string, { correct: number; total: number }>();
@@ -137,14 +161,22 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   }, [questions, answers]);
 
   const finishQuiz = () => {
+    const qIds = questions.map((q) => q.id);
+    const total = qIds.length;
+    const correct = questions.filter((q) => answers[q.id] === q.correctIndex).length;
+    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const snap: QuizSnapshot = { questionIds: qIds, correct, total, pct, bankVersion: QUIZ_BANK_VERSION };
+    setSnapshot(snap);
     setSubmitted(true);
     setRestoredNotice(false);
     const attempt: QuizAttempt = {
       id: `qa-${Date.now().toString(36)}`,
       topic,
-      correct: correctCount,
-      total: questions.length,
-      pct: scorePct,
+      questionIds: qIds,
+      bankVersion: QUIZ_BANK_VERSION,
+      correct,
+      total,
+      pct,
       completedAt: new Date().toISOString(),
     };
     setHistory((prev) => {
@@ -164,6 +196,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     if (nextTimerMin !== undefined) setTimerModeMin(nextTimerMin);
     setSecondsLeft(chosenTimer * 60);
     setAnswers({});
+    setSnapshot(null);
     setSubmitted(false);
     setReviewIncorrectOnly(false);
     setRestoredNotice(false);
@@ -289,7 +322,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
             <div className="mcq-summary" style={{ padding: 0, border: 'none', background: 'transparent', margin: 0 }}>
               <div>
                 <h3 style={{ margin: '0 0 4px' }}>
-                  Score: {correctCount} / {questions.length} ({scorePct}%)
+                  Score: {correctCount} / {displayTotal} ({scorePct}%)
                 </h3>
                 <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
                   Saved to your attempt history. Review explanations below to strengthen weak topics.

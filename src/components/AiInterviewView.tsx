@@ -222,6 +222,11 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
 
   const handleStart = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'Resume-Based Interview' && !resumeProfile) {
+      setResumeOpen(true);
+      setError('Resume-Based Interview requires attaching or pasting your resume first (or switch to another mode like Technical DSA).');
+      return;
+    }
     setStarted(true);
     setMessages([]);
     setReport(null);
