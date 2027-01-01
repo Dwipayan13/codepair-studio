@@ -100,3 +100,27 @@
 [data-theme='light'] .asmt-rank-badge.r1 { color: #a16207; }
 [data-theme='light'] .asmt-rank-badge.r2 { color: #475569; }
 [data-theme='light'] .asmt-rank-badge.r3 { color: #c2410c; }
+
+/* ===== Loading Skeleton Shimmer (Dark & Light, Reduced-Motion Safe) ===== */
+.cp-skeleton {
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.1) 0%,
+    rgba(148, 163, 184, 0.22) 50%,
+    rgba(148, 163, 184, 0.1) 100%
+  );
+  background-size: 200% 100%;
+  animation: cp-shimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes cp-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-skeleton {
+    animation: none;
+  }
+}

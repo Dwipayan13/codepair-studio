@@ -3,6 +3,7 @@ import type { Express, Request } from 'express';
 import type { Server, Socket } from 'socket.io';
 import type { Language, UserProfile } from '../shared/types.js';
 import type { AssessmentSettings, QuestionAttemptRecord } from '../shared/assessmentTypes.js';
+import { db } from './db.js';
 import { verifyPassword } from './auth.js';
 import { generateAiCodeReview } from './ai.js';
 import { findProblem } from '../shared/problems.js';
@@ -73,6 +74,17 @@ export function registerAssessmentModule(
   getSessionUser: (req: Request) => UserProfile | null
 ): void {
   initAssessmentSchema();
+
+  // Persistent idempotency table to prevent duplicate assessment creation on double-clicks / retries
+  db.getRawDb().run(`
+    CREATE TABLE IF NOT EXISTS assessment_idempotency (
+      request_id TEXT PRIMARY KEY,
+      assessment_code TEXT NOT NULL,
+      host_key TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
+  db.flush();
 
   // Online socket presence: assessmentId -> Map<participantId, Set<socketId>>
   const onlinePresence = new Map<string, Map<string, Set<string>>>();
@@ -286,10 +298,32 @@ export function registerAssessmentModule(
     res.status(201).json({ template: tpl });
   });
 
-  // Create Assessment Room
+  // Create Assessment Room (idempotent via optional requestId to prevent duplicates!)
   app.post('/api/assessments', (req, res) => {
     const user = getSessionUser(req);
     const body = req.body ?? {};
+    const requestId = typeof body.requestId === 'string' ? body.requestId.trim().slice(0, 120) : '';
+    if (requestId) {
+      const stmt = db.getRawDb().prepare(
+        `SELECT assessment_code, host_key FROM assessment_idempotency WHERE request_id = ? LIMIT 1`
+      );
+      stmt.bind([requestId]);
+      if (stmt.step()) {
+        const r = stmt.get();
+        stmt.free();
+        const existing = getAssessmentByCode(String(r[0]));
+        if (existing) {
+          res.status(200).json({
+            assessment: toPublicAssessment(existing, true),
+            hostKey: String(r[1]),
+            deduplicated: true,
+          });
+          return;
+        }
+      } else {
+        stmt.free();
+      }
+    }
     const { assessment, hostKey } = createAssessment({
       ownerUserId: user?.id ?? null,
       title: String(body.title ?? 'Timed Coding Assessment'),
@@ -303,6 +337,13 @@ export function registerAssessmentModule(
       password: typeof body.password === 'string' ? body.password : undefined,
       scheduledStartAt: typeof body.scheduledStartAt === 'string' ? body.scheduledStartAt : null,
     });
+    if (requestId) {
+      db.getRawDb().run(
+        `INSERT OR IGNORE INTO assessment_idempotency (request_id, assessment_code, host_key, created_at) VALUES (?, ?, ?, ?)`,
+        [requestId, assessment.code, hostKey, new Date().toISOString()]
+      );
+      db.flush();
+    }
     addAuditLog(assessment.id, null, 'room_created', `Assessment created (${assessment.questions.length} questions)`);
     res.status(201).json({ assessment: toPublicAssessment(assessment, true), hostKey });
   });

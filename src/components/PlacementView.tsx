@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   CheckCircle2,
   Clock,
   Code2,
+  History,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
@@ -17,32 +19,100 @@ interface PlacementViewProps {
   onBack: () => void;
 }
 
+interface QuizAttempt {
+  id: string;
+  topic: string;
+  correct: number;
+  total: number;
+  pct: number;
+  completedAt: string;
+}
+
+const STATE_KEY = 'codepair:quiz-state';
+const BM_KEY = 'codepair:quiz-bookmarks';
+const HIST_KEY = 'codepair:quiz-history';
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export const PlacementView: React.FC<PlacementViewProps> = ({
   theme,
   onCycleTheme,
   onBack,
 }) => {
-  const [topic, setTopic] = useState<McqTopic | 'All'>('All');
-  const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [submitted, setSubmitted] = useState(false);
-  const [timerModeMin, setTimerModeMin] = useState<number>(0); // 0 = untimed
-  const [secondsLeft, setSecondsLeft] = useState<number>(0);
-
-  const questions = useMemo(
-    () => (topic === 'All' ? MCQ_BANK : MCQ_BANK.filter((q) => q.topic === topic)),
-    [topic]
+  const initialState = useMemo(
+    () =>
+      readJson<{
+        topic?: McqTopic | 'All' | 'Bookmarked';
+        answers?: Record<string, number>;
+        submitted?: boolean;
+        timerModeMin?: number;
+        secondsLeft?: number;
+      }>(STATE_KEY, {}),
+    []
   );
+
+  const [topic, setTopic] = useState<McqTopic | 'All' | 'Bookmarked'>(initialState.topic ?? 'All');
+  const [answers, setAnswers] = useState<Record<string, number>>(initialState.answers ?? {});
+  const [submitted, setSubmitted] = useState(Boolean(initialState.submitted));
+  const [timerModeMin, setTimerModeMin] = useState<number>(initialState.timerModeMin ?? 0);
+  const [secondsLeft, setSecondsLeft] = useState<number>(initialState.secondsLeft ?? 0);
+  const [bookmarks, setBookmarks] = useState<string[]>(() => readJson<string[]>(BM_KEY, []));
+  const [history, setHistory] = useState<QuizAttempt[]>(() => readJson<QuizAttempt[]>(HIST_KEY, []));
+  const [showHistory, setShowHistory] = useState(false);
+  const [reviewIncorrectOnly, setReviewIncorrectOnly] = useState(false);
+  const [restoredNotice, setRestoredNotice] = useState<boolean>(
+    () => Object.keys(initialState.answers ?? {}).length > 0 && !initialState.submitted
+  );
+
+  // Auto-save quiz progress & timer state to localStorage on every change!
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STATE_KEY,
+        JSON.stringify({ topic, answers, submitted, timerModeMin, secondsLeft })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [topic, answers, submitted, timerModeMin, secondsLeft]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BM_KEY, JSON.stringify(bookmarks));
+    } catch {
+      // ignore
+    }
+  }, [bookmarks]);
+
+  const questions = useMemo(() => {
+    if (topic === 'Bookmarked') return MCQ_BANK.filter((q) => bookmarks.includes(q.id));
+    if (topic === 'All') return MCQ_BANK;
+    return MCQ_BANK.filter((q) => q.topic === topic);
+  }, [topic, bookmarks]);
+
+  const visibleQuestions = useMemo(() => {
+    if (!submitted || !reviewIncorrectOnly) return questions;
+    return questions.filter((q) => answers[q.id] !== q.correctIndex);
+  }, [questions, submitted, reviewIncorrectOnly, answers]);
 
   useEffect(() => {
     if (submitted || timerModeMin <= 0) return;
     if (secondsLeft <= 0) {
-      setSubmitted(true);
+      finishQuiz();
       return;
     }
     const id = window.setInterval(() => {
       setSecondsLeft((s) => Math.max(0, s - 1));
     }, 1000);
     return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submitted, timerModeMin, secondsLeft]);
 
   const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
@@ -50,13 +120,57 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   const scorePct =
     questions.length > 0 ? Math.round((correctCount / questions.length) * 100) : 0;
 
-  const reset = (nextTopic?: McqTopic | 'All', nextTimerMin?: number) => {
+  const topicBreakdown = useMemo(() => {
+    const map = new Map<string, { correct: number; total: number }>();
+    for (const q of questions) {
+      const cur = map.get(q.topic) ?? { correct: 0, total: 0 };
+      cur.total++;
+      if (answers[q.id] === q.correctIndex) cur.correct++;
+      map.set(q.topic, cur);
+    }
+    return Array.from(map.entries()).map(([t, v]) => ({
+      topic: t,
+      correct: v.correct,
+      total: v.total,
+      pct: v.total > 0 ? Math.round((v.correct / v.total) * 100) : 0,
+    }));
+  }, [questions, answers]);
+
+  const finishQuiz = () => {
+    setSubmitted(true);
+    setRestoredNotice(false);
+    const attempt: QuizAttempt = {
+      id: `qa-${Date.now().toString(36)}`,
+      topic,
+      correct: correctCount,
+      total: questions.length,
+      pct: scorePct,
+      completedAt: new Date().toISOString(),
+    };
+    setHistory((prev) => {
+      const next = [attempt, ...prev].slice(0, 15);
+      try {
+        localStorage.setItem(HIST_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const reset = (nextTopic?: McqTopic | 'All' | 'Bookmarked', nextTimerMin?: number) => {
     if (nextTopic !== undefined) setTopic(nextTopic);
     const chosenTimer = nextTimerMin !== undefined ? nextTimerMin : timerModeMin;
     if (nextTimerMin !== undefined) setTimerModeMin(nextTimerMin);
     setSecondsLeft(chosenTimer * 60);
     setAnswers({});
     setSubmitted(false);
+    setReviewIncorrectOnly(false);
+    setRestoredNotice(false);
+  };
+
+  const toggleBookmark = (id: string) => {
+    setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const formatTimer = (sec: number) =>
@@ -77,6 +191,9 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button type="button" className="btn sm" onClick={() => setShowHistory((v) => !v)}>
+            <History size={13} /> History ({history.length})
+          </button>
           <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
           {timerModeMin > 0 && !submitted && (
             <span className={`nav-pill ${secondsLeft < 60 ? 'warn' : ''}`}>
@@ -93,9 +210,46 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
         <div className="section-head">
           <h2>Campus Placement &amp; CS Fundamentals Quiz ({MCQ_BANK.length} Questions)</h2>
           <p>
-            Original practice material covering DSA, DBMS/SQL, OS, Computer Networks, OOP, Java/Python, and Aptitude &amp; Reasoning — with instant explanations.
+            Progress, bookmarks, timer, and past attempts auto-save in your browser so refreshing never loses your work.
           </p>
         </div>
+
+        {restoredNotice && (
+          <div className="form-hint" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+            <span>Resumed your unfinished quiz attempt ({answeredCount} answer{answeredCount === 1 ? '' : 's'} saved locally).</span>
+            <button type="button" className="btn sm" onClick={() => reset()}>Start Fresh</button>
+          </div>
+        )}
+
+        {showHistory && (
+          <div className="history-card" style={{ padding: 16, marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong>Previous Quiz Attempts ({history.length})</strong>
+              <button type="button" className="btn sm" onClick={() => setShowHistory(false)}>Close</button>
+            </div>
+            {history.length === 0 ? (
+              <div className="history-empty">No completed attempts saved yet.</div>
+            ) : (
+              <div className="history-table-wrap">
+                <table className="history-table">
+                  <thead>
+                    <tr><th>Date</th><th>Topic</th><th>Score</th><th>Accuracy</th></tr>
+                  </thead>
+                  <tbody>
+                    {history.map((h) => (
+                      <tr key={h.id}>
+                        <td className="mono">{new Date(h.completedAt).toLocaleString()}</td>
+                        <td><span className="lang-pill">{h.topic}</span></td>
+                        <td className="mono">{h.correct}/{h.total}</td>
+                        <td className="mono">{h.pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="problem-filter-row" style={{ marginBottom: 18 }}>
           <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
@@ -109,6 +263,13 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
                 {t}
               </button>
             ))}
+            <button
+              type="button"
+              className={`filter-chip ${topic === 'Bookmarked' ? 'active' : ''}`}
+              onClick={() => setTopic('Bookmarked')}
+            >
+              Bookmarked ({bookmarks.length})
+            </button>
           </div>
           <select
             className="input sm-select"
@@ -124,90 +285,118 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
         </div>
 
         {submitted && (
-          <div className="history-card mcq-summary">
-            <div>
-              <h3 style={{ margin: '0 0 4px' }}>
-                Score: {correctCount} / {questions.length} ({scorePct}%)
-              </h3>
-              <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
-                Review the highlighted answers and explanations below to reinforce weak topics.
-              </p>
+          <div className="history-card" style={{ padding: 18, marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="mcq-summary" style={{ padding: 0, border: 'none', background: 'transparent', margin: 0 }}>
+              <div>
+                <h3 style={{ margin: '0 0 4px' }}>
+                  Score: {correctCount} / {questions.length} ({scorePct}%)
+                </h3>
+                <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13 }}>
+                  Saved to your attempt history. Review explanations below to strengthen weak topics.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn sm ${reviewIncorrectOnly ? 'primary' : ''}`}
+                  onClick={() => setReviewIncorrectOnly((v) => !v)}
+                >
+                  {reviewIncorrectOnly ? 'Showing Incorrect Only' : 'Review Incorrect Only'}
+                </button>
+                <button type="button" className="btn sm" onClick={() => reset()}>
+                  <RotateCcw size={13} /> Retake Quiz
+                </button>
+              </div>
             </div>
-            <button type="button" className="btn sm" onClick={() => reset()}>
-              <RotateCcw size={13} /> Retake Quiz
-            </button>
+            <div className="cls-kpi-strip">
+              {topicBreakdown.map((tb) => (
+                <div key={tb.topic} className={`cls-kpi ${tb.pct >= 70 ? 'ok' : tb.pct < 40 ? 'danger' : 'warn'}`}>
+                  <strong>{tb.pct}%</strong>
+                  <span>{tb.topic} ({tb.correct}/{tb.total})</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
         <div className="mcq-list">
-          {questions.map((q, idx) => {
-            const picked = answers[q.id];
-            const isCorrect = picked === q.correctIndex;
-            return (
-              <div key={q.id} className="history-card mcq-card">
-                <div className="mcq-meta">
-                  <span className="lang-pill">
-                    Q{idx + 1} · {q.topic}
-                  </span>
-                  <span className={`diff-badge ${q.difficulty.toLowerCase()}`}>
-                    {q.difficulty}
-                  </span>
-                </div>
-                <h3 className="mcq-q">{q.question}</h3>
-                <div className="mcq-options">
-                  {q.options.map((opt, optIdx) => {
-                    const selected = picked === optIdx;
-                    let stateCls = selected ? 'selected' : '';
-                    if (submitted) {
-                      if (optIdx === q.correctIndex) stateCls = 'correct';
-                      else if (selected && optIdx !== q.correctIndex) stateCls = 'wrong';
-                    }
-                    return (
-                      <button
-                        key={optIdx}
-                        type="button"
-                        className={`mcq-opt ${stateCls}`}
-                        disabled={submitted}
-                        onClick={() =>
-                          setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
-                        }
-                      >
-                        <span className="mcq-letter">
-                          {String.fromCharCode(65 + optIdx)}
-                        </span>
-                        <span>{opt}</span>
-                        {submitted && optIdx === q.correctIndex && (
-                          <CheckCircle2 size={15} style={{ marginLeft: 'auto' }} />
-                        )}
-                        {submitted && selected && optIdx !== q.correctIndex && (
-                          <XCircle size={15} style={{ marginLeft: 'auto' }} />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                {submitted && (
-                  <div className={`mcq-exp ${isCorrect ? 'ok' : 'bad'}`}>
-                    <strong>{isCorrect ? 'Correct!' : 'Explanation:'}</strong> {q.explanation}
-                  </div>
-                )}
+          {visibleQuestions.length === 0 ? (
+            <div className="history-card">
+              <div className="history-empty">
+                {topic === 'Bookmarked'
+                  ? 'No bookmarked questions yet. Click the bookmark icon on any question to save it.'
+                  : 'All questions answered correctly!'}
               </div>
-            );
-          })}
+            </div>
+          ) : (
+            visibleQuestions.map((q, idx) => {
+              const picked = answers[q.id];
+              const isCorrect = picked === q.correctIndex;
+              const isBm = bookmarks.includes(q.id);
+              return (
+                <div key={q.id} className="history-card mcq-card">
+                  <div className="mcq-meta" style={{ justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <span className="lang-pill">
+                        Q{idx + 1} · {q.topic}
+                      </span>
+                      <span className={`diff-badge ${q.difficulty.toLowerCase()}`}>
+                        {q.difficulty}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`bookmark-btn ${isBm ? 'active' : ''}`}
+                      onClick={() => toggleBookmark(q.id)}
+                      aria-label={isBm ? 'Remove bookmark' : 'Bookmark question'}
+                      title={isBm ? 'Bookmarked' : 'Bookmark question'}
+                    >
+                      <Bookmark size={14} fill={isBm ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
+                  <h3 className="mcq-q">{q.question}</h3>
+                  <div className="mcq-options">
+                    {q.options.map((opt, optIdx) => {
+                      const selected = picked === optIdx;
+                      let stateCls = selected ? 'selected' : '';
+                      if (submitted) {
+                        if (optIdx === q.correctIndex) stateCls = 'correct';
+                        else if (selected) stateCls = 'wrong';
+                      }
+                      return (
+                        <button
+                          key={optIdx}
+                          type="button"
+                          className={`mcq-opt ${stateCls}`}
+                          disabled={submitted}
+                          onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                        >
+                          <span className="mcq-letter">{String.fromCharCode(65 + optIdx)}</span>
+                          <span>{opt}</span>
+                          {submitted && optIdx === q.correctIndex && <CheckCircle2 size={14} />}
+                          {submitted && selected && optIdx !== q.correctIndex && <XCircle size={14} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {submitted && (
+                    <div className={`mcq-exp ${isCorrect ? 'ok' : 'bad'}`}>
+                      <strong>{isCorrect ? 'Correct!' : 'Explanation:'}</strong> {q.explanation}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
 
-        {!submitted && (
-          <div style={{ marginTop: 18, display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-            <button
-              type="button"
-              className="btn primary lg"
-              disabled={answeredCount === 0}
-              onClick={() => {
-                setSubmitted(true);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            >
-              Submit Quiz ({answeredCount}/{questions.length})
+        {!submitted && questions.length > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 22, flexWrap: 'wrap', gap: 10 }}>
+            <button type="button" className="btn" onClick={() => reset()}>
+              <RotateCcw size={14} /> Clear Progress
+            </button>
+            <button type="button" className="btn primary lg" onClick={finishQuiz}>
+              Submit Quiz ({answeredCount}/{questions.length} Answered)
             </button>
           </div>
         )}

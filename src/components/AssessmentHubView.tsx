@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   ArrowDown,
@@ -77,10 +77,13 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
 }) => {
   const [creating, setCreating] = useState(false);
   const [list, setList] = useState<OwnedAssessment[]>([]);
+  const [loadingList, setLoadingList] = useState(true);
   const [templates, setTemplates] = useState<AssessmentTemplate[]>([]);
   const [myHistory, setMyHistory] = useState<Array<{ code: string; title: string; companyName: string; status: string; totalScore: number; maxScore: number }>>([]);
   const [joinCode, setJoinCode] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<OwnedAssessment | null>(null);
+  const createLockRef = useRef(false);
+  const reqIdRef = useRef<string>(`req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 
   // Create form state
   const [title, setTitle] = useState('Technical Round 1');
@@ -110,7 +113,8 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
     })
       .then((r) => (r.ok ? r.json() : { assessments: [] }))
       .then((d) => setList(d.assessments ?? []))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingList(false));
     if (user) {
       fetch('/api/assessments/templates', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : { templates: [] }))
@@ -156,10 +160,12 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   };
 
   const handleCreate = async () => {
+    if (createLockRef.current) return;
     if (questions.length === 0) {
       setMsg('Please add at least one question.');
       return;
     }
+    createLockRef.current = true;
     setBusy(true);
     setMsg(null);
     try {
@@ -168,6 +174,7 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
+          requestId: reqIdRef.current,
           title,
           companyName,
           roundName,
@@ -180,12 +187,14 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create assessment.');
+      reqIdRef.current = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       setAsmtHostKey(data.assessment.code, data.hostKey);
       onOpenHost(data.assessment.code);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Failed.');
     } finally {
       setBusy(false);
+      createLockRef.current = false;
     }
   };
 
@@ -486,7 +495,13 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
         <section>
           <div className="section-head"><h2>Your Assessment Rooms (Room History)</h2></div>
           <div className="history-card">
-            {list.length === 0 ? (
+            {loadingList ? (
+              <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Loading assessments">
+                <div className="cp-skeleton" style={{ height: 34 }} />
+                <div className="cp-skeleton" style={{ height: 34 }} />
+                <div className="cp-skeleton" style={{ height: 34 }} />
+              </div>
+            ) : list.length === 0 ? (
               <div className="history-empty">No assessment rooms created yet.</div>
             ) : (
               <div className="history-table-wrap">

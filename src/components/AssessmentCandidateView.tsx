@@ -764,9 +764,13 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
 
       <ConfirmDialog
         open={confirmSkip}
-        title={`Skip Question ${participant.currentQuestionIndex + 1}?`}
-        message="Skipping will lock your current answer and immediately start the next question. You will not be able to return."
-        confirmLabel="Skip & Next"
+        title={isLastQ ? 'Skip Final Question?' : `Skip Question ${participant.currentQuestionIndex + 1}?`}
+        message={
+          isLastQ
+            ? 'Skip this question and finish the assessment?'
+            : 'Skipping will lock your current answer and immediately start the next question. You will not be able to return.'
+        }
+        confirmLabel={isLastQ ? 'Skip & Finish' : 'Skip & Next'}
         danger
         onConfirm={() => { setConfirmSkip(false); doSubmitOrSkip('skip'); }}
         onCancel={() => setConfirmSkip(false)}
