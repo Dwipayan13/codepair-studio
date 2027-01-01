@@ -97,6 +97,8 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
   const [evaluation, setEvaluation] = useState<EvaluationState | null>(null);
   const [evalSavedAt, setEvalSavedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [passwordRequired, setPasswordRequired] = useState<boolean>(false);
+  const [passwordInput, setPasswordInput] = useState<string>('');
   const [connected, setConnected] = useState<boolean>(false);
 
   // UI tabs
@@ -158,8 +160,9 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
 
     socket.on('disconnect', () => setConnected(false));
 
-    socket.on('room:error', (payload: { message: string }) => {
+    socket.on('room:error', (payload: { message: string; code?: string }) => {
       setError(payload.message);
+      setPasswordRequired(payload.code === 'password_required');
     });
 
     socket.on(
@@ -637,6 +640,48 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
       flash('Failed to end round');
     }
   };
+
+  const handleUnlockRoom = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordInput.trim() || !socketRef.current) return;
+    setError(null);
+    setPasswordRequired(false);
+    socketRef.current.emit('room:join', {
+      roomId,
+      name: userName,
+      role: (interviewerKey ? 'interviewer' : 'candidate') as Role,
+      interviewerKey: interviewerKey ?? undefined,
+      candidateId: candidateId ?? undefined,
+      roomPassword: passwordInput.trim(),
+    });
+  };
+
+  if (passwordRequired) {
+    return (
+      <div className="room-error">
+        <Lock size={28} style={{ color: 'var(--accent)', marginBottom: 6 }} />
+        <h2>Password Required</h2>
+        <p>{error || 'Enter the interview room password to join.'}</p>
+        <form onSubmit={handleUnlockRoom} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <input
+            type="password"
+            className="input"
+            placeholder="Room password"
+            value={passwordInput}
+            onChange={(e) => setPasswordInput(e.target.value)}
+            autoFocus
+            required
+          />
+          <button type="submit" className="btn primary">
+            Unlock
+          </button>
+        </form>
+        <button className="btn sm" onClick={onExit} style={{ marginTop: 8 }}>
+          <ArrowLeft size={14} /> Back to Home
+        </button>
+      </div>
+    );
+  }
 
   if (error) {
     return (

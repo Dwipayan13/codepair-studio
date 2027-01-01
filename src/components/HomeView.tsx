@@ -38,6 +38,8 @@ interface HomeViewProps {
     problemId: string;
     language: Language;
     durationMin: number;
+    roomPassword?: string;
+    expiresInHours?: number;
   }) => Promise<void>;
   onJoinRoom: (roomId: string, name: string) => void;
   onOpenRoom: (roomId: string) => void;
@@ -84,6 +86,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [problemId, setProblemId] = useState(PROBLEM_BANK[0].id);
   const [language, setLanguage] = useState<Language>('javascript');
   const [durationMin, setDurationMin] = useState<number>(PROBLEM_BANK[0].timeLimitMin);
+  const [roomPassword, setRoomPassword] = useState('');
+  const [expiresInHours, setExpiresInHours] = useState<number>(0);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const createLockRef = useRef(false);
@@ -189,6 +193,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         problemId,
         language,
         durationMin: Math.max(5, Math.min(180, Number(durationMin) || 30)),
+        roomPassword: roomPassword.trim() || undefined,
+        expiresInHours: expiresInHours > 0 ? expiresInHours : undefined,
       });
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Unable to create room.');
@@ -460,6 +466,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onChange={(e) => setDurationMin(Number(e.target.value))}
                   required
                 />
+              </label>
+            </div>
+
+            <div className="field-row">
+              <label className="field">
+                <span>Room Password (optional)</span>
+                <input
+                  type="password"
+                  className="input"
+                  placeholder="Leave blank for open invite"
+                  value={roomPassword}
+                  onChange={(e) => setRoomPassword(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Invite Link Expiry</span>
+                <select
+                  className="input"
+                  value={expiresInHours}
+                  onChange={(e) => setExpiresInHours(Number(e.target.value))}
+                >
+                  <option value={0}>Never expires</option>
+                  <option value={24}>24 hours</option>
+                  <option value={72}>72 hours</option>
+                  <option value={168}>7 days</option>
+                </select>
               </label>
             </div>
 

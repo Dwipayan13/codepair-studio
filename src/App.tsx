@@ -268,6 +268,8 @@ export default function App() {
     problemId: string;
     language: Language;
     durationMin: number;
+    roomPassword?: string;
+    expiresInHours?: number;
   }) => {
     const hostName = user?.name || payload.interviewerName.trim() || 'Interviewer';
     const res = await fetch('/api/rooms', {

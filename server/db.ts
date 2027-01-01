@@ -35,6 +35,8 @@ export interface RoomRecord {
   interviewerKey: string;
   ownerUserId: string | null;
   isSample: boolean;
+  passwordHash: string | null;
+  expiresAt: string | null;
   evaluation: EvaluationState;
 }
 
@@ -199,6 +201,8 @@ class DatabaseService {
       `ALTER TABLE rooms ADD COLUMN messages_json TEXT NOT NULL DEFAULT '[]'`,
       `ALTER TABLE rooms ADD COLUMN owner_user_id TEXT`,
       `ALTER TABLE rooms ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE rooms ADD COLUMN password_hash TEXT`,
+      `ALTER TABLE rooms ADD COLUMN expires_at TEXT`,
     ];
     for (const sql of migrations) {
       try {
@@ -369,6 +373,8 @@ class DatabaseService {
     interviewerKey: string;
     ownerUserId: string | null;
     isSample: boolean;
+    passwordHash?: string | null;
+    expiresAt?: string | null;
     title: string;
     candidateName: string;
     interviewerName: string;
@@ -387,15 +393,18 @@ class DatabaseService {
   }): void {
     this.db.run(
       `INSERT INTO rooms (
-        id, interviewer_key, owner_user_id, is_sample, title, candidate_name, interviewer_name,
+        id, interviewer_key, owner_user_id, is_sample, password_hash, expires_at,
+        title, candidate_name, interviewer_name,
         problem_id, custom_prompt, language, code, status,
         timer_json, strokes_json, messages_json, last_output_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.id,
         data.interviewerKey,
         data.ownerUserId,
         data.isSample ? 1 : 0,
+        data.passwordHash ?? null,
+        data.expiresAt ?? null,
         data.title,
         data.candidateName,
         data.interviewerName,
@@ -435,6 +444,8 @@ class DatabaseService {
     language?: Language;
     durationMin?: number;
     ownerUserId?: string | null;
+    passwordHash?: string | null;
+    expiresAt?: string | null;
   }): RoomRecord {
     const id = this.generateRoomId();
     const interviewerKey = crypto.randomBytes(16).toString('hex');
@@ -453,6 +464,8 @@ class DatabaseService {
       interviewerKey,
       ownerUserId: input.ownerUserId ?? null,
       isSample: false,
+      passwordHash: input.passwordHash ?? null,
+      expiresAt: input.expiresAt ?? null,
       title: input.title?.trim() || `${problem.title} Interview`,
       candidateName: input.candidateName?.trim() || 'Candidate',
       interviewerName: input.interviewerName?.trim() || 'Interviewer',
@@ -494,6 +507,8 @@ class DatabaseService {
       interviewerKey,
       ownerUserId: record.ownerUserId,
       isSample: false,
+      passwordHash: record.passwordHash,
+      expiresAt: record.expiresAt,
       evaluation,
     };
   }
@@ -504,7 +519,7 @@ class DatabaseService {
              r.problem_id, r.custom_prompt, r.language, r.code, r.status,
              r.timer_json, r.strokes_json, r.last_output_json, r.created_at, r.updated_at,
              e.scores_json, e.verdict, e.summary, e.notes_json, e.updated_at,
-             r.messages_json, r.owner_user_id, r.is_sample
+             r.messages_json, r.owner_user_id, r.is_sample, r.password_hash, r.expires_at
       FROM rooms r
       LEFT JOIN evaluations e ON e.room_id = r.id
       WHERE r.id = ?
@@ -548,6 +563,8 @@ class DatabaseService {
       interviewerKey: String(row[1]),
       ownerUserId: row[21] ? String(row[21]) : null,
       isSample: Number(row[22] ?? 0) === 1,
+      passwordHash: row[23] ? String(row[23]) : null,
+      expiresAt: row[24] ? String(row[24]) : null,
       evaluation: evalObj,
     };
   }

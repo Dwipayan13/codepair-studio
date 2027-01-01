@@ -132,10 +132,23 @@ async function start() {
 
   // --- REST API ---
   app.get('/api/health', (_req, res) => {
+    const ai = getAiStatus();
+    const exec = getExecutionStatus();
+    const turnConfigured = Boolean(
+      (process.env.TURN_URL ?? '').trim() &&
+        (process.env.TURN_USERNAME ?? '').trim() &&
+        (process.env.TURN_CREDENTIAL ?? '').trim()
+    );
     res.json({
       ok: true,
       service: 'codepair-studio',
-      execution: getExecutionStatus(),
+      uptimeSec: Math.floor(process.uptime()),
+      problemCount: PROBLEM_BANK.length,
+      dbReady: true,
+      aiConfigured: ai.configured,
+      executionConfigured: exec.configured,
+      turnConfigured,
+      execution: exec,
       timestamp: new Date().toISOString(),
     });
   });
@@ -594,7 +607,23 @@ async function start() {
 
   app.post('/api/rooms', (req, res) => {
     const user = getSessionUserFromReq(req);
-    const { title, candidateName, interviewerName, problemId, language, durationMin } = req.body ?? {};
+    const {
+      title,
+      candidateName,
+      interviewerName,
+      problemId,
+      language,
+      durationMin,
+      roomPassword,
+      expiresInHours,
+    } = req.body ?? {};
+    const trimmedPw = typeof roomPassword === 'string' ? roomPassword.trim() : '';
+    const passwordHash = trimmedPw ? hashPassword(trimmedPw.slice(0, 100)) : null;
+    const hours = Number(expiresInHours);
+    const expiresAt =
+      Number.isFinite(hours) && hours > 0
+        ? new Date(Date.now() + Math.min(720, Math.max(1, hours)) * 3_600_000).toISOString()
+        : null;
     const record = db.createRoom({
       title,
       candidateName,
@@ -603,9 +632,16 @@ async function start() {
       language,
       durationMin,
       ownerUserId: user?.id ?? null,
+      passwordHash,
+      expiresAt,
     });
     res.status(201).json({
-      room: { ...record.publicState, participants: [] },
+      room: {
+        ...record.publicState,
+        participants: [],
+        passwordProtected: Boolean(passwordHash),
+        expiresAt,
+      },
       interviewerKey: record.interviewerKey,
     });
   });
@@ -796,12 +832,45 @@ async function start() {
         role?: Role;
         interviewerKey?: string;
         candidateId?: string;
+        roomPassword?: string;
       }) => {
         const roomId = String(payload?.roomId ?? '').toUpperCase();
         const record = db.getRoom(roomId);
         if (!record) {
-          socket.emit('room:error', { message: 'Room not found' });
+          socket.emit('room:error', { message: 'Room not found', code: 'not_found' });
           return;
+        }
+
+        const verifiedHost =
+          payload.role === 'interviewer' &&
+          Boolean(payload.interviewerKey) &&
+          payload.interviewerKey === record.interviewerKey;
+
+        if (!verifiedHost) {
+          if (record.expiresAt && Date.parse(record.expiresAt) < Date.now()) {
+            socket.emit('room:error', {
+              message: 'This interview invite link has expired.',
+              code: 'expired',
+            });
+            return;
+          }
+          if (record.passwordHash) {
+            const supplied = typeof payload.roomPassword === 'string' ? payload.roomPassword.trim() : '';
+            if (!supplied) {
+              socket.emit('room:error', {
+                message: 'This room is password-protected. Enter the room password to join.',
+                code: 'password_required',
+              });
+              return;
+            }
+            if (!verifyPassword(supplied, record.passwordHash)) {
+              socket.emit('room:error', {
+                message: 'Incorrect room password. Please try again.',
+                code: 'password_required',
+              });
+              return;
+            }
+          }
         }
 
         if (joinedRoomId) {
