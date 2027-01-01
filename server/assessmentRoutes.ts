@@ -83,6 +83,14 @@ export function registerAssessmentModule(
       host_key TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS assessment_invites (
+      id TEXT PRIMARY KEY,
+      assessment_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      roll_no TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
   db.flush();
 
@@ -734,6 +742,171 @@ export function registerAssessmentModule(
       remaining: Math.max(0, targets.length - batch.length),
       model: lastModel,
     });
+  });
+
+  // --- Phase 6: Bulk CSV Candidate Invite List (host only) ---
+  app.get('/api/assessments/:code/invites', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const stmt = db.getRawDb().prepare(
+      `SELECT id, display_name, email, roll_no, created_at FROM assessment_invites WHERE assessment_id = ? ORDER BY created_at DESC`
+    );
+    stmt.bind([a.id]);
+    const invites: Array<{ id: string; displayName: string; email: string; rollNo: string; createdAt: string; joined: boolean }> = [];
+    const joinedNames = new Set(listParticipantRows(a.id).map((p) => p.displayName.trim().toLowerCase()));
+    while (stmt.step()) {
+      const r = stmt.get();
+      const displayName = String(r[1]);
+      invites.push({
+        id: String(r[0]),
+        displayName,
+        email: String(r[2] ?? ''),
+        rollNo: String(r[3] ?? ''),
+        createdAt: String(r[4]),
+        joined: joinedNames.has(displayName.trim().toLowerCase()),
+      });
+    }
+    stmt.free();
+    res.json({ invites });
+  });
+
+  app.post('/api/assessments/:code/invites/import', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
+    const lines = csvText
+      .split(/\r?\n/)
+      .map((l: string) => l.trim())
+      .filter(Boolean)
+      .slice(0, 200);
+    if (lines.length === 0) {
+      res.status(400).json({ error: 'Provide at least one CSV row (name,email,rollNo).' });
+      return;
+    }
+    const existingKeys = new Set<string>();
+    const q = db.getRawDb().prepare(`SELECT display_name, email FROM assessment_invites WHERE assessment_id = ?`);
+    q.bind([a.id]);
+    while (q.step()) {
+      const r = q.get();
+      existingKeys.add(`${String(r[0]).trim().toLowerCase()}|${String(r[1] ?? '').trim().toLowerCase()}`);
+    }
+    q.free();
+
+    let added = 0;
+    const now = new Date().toISOString();
+    for (let idx = 0; idx < lines.length; idx++) {
+      const parts = lines[idx].split(',').map((s: string) => s.trim().replace(/^["']|["']$/g, ''));
+      const displayName = (parts[0] ?? '').slice(0, 80);
+      const email = (parts[1] ?? '').slice(0, 120);
+      const rollNo = (parts[2] ?? '').slice(0, 40);
+      if (idx === 0 && /^(name|display_name|student|candidate)$/i.test(displayName)) continue;
+      if (!displayName) continue;
+      const key = `${displayName.toLowerCase()}|${email.toLowerCase()}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      const id = `inv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      db.getRawDb().run(
+        `INSERT INTO assessment_invites (id, assessment_id, display_name, email, roll_no, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, a.id, displayName, email, rollNo, now]
+      );
+      added++;
+    }
+    db.flush();
+    res.json({ ok: true, added });
+  });
+
+  app.delete('/api/assessments/:code/invites/:invId', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    db.getRawDb().run(`DELETE FROM assessment_invites WHERE id = ? AND assessment_id = ?`, [req.params.invId, a.id]);
+    db.flush();
+    res.json({ ok: true });
+  });
+
+  // --- Phase 6: Jaccard Code Similarity Review Indicator (host only, human review required!) ---
+  app.get('/api/assessments/:code/similarity', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const tokenize = (code: string): Set<string> => {
+      const stripped = code
+        .replace(/\/\/.*$/gm, '')
+        .replace(/#.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .toLowerCase();
+      const tokens = stripped.match(/[a-z_][a-z0-9_]{1,}/g) ?? [];
+      const common = new Set(['var', 'let', 'const', 'function', 'return', 'def', 'for', 'if', 'else', 'in', 'of', 'new', 'true', 'false', 'none', 'null']);
+      return new Set(tokens.filter((t) => !common.has(t)));
+    };
+    const rows = listParticipantRows(a.id);
+    const pairs: Array<{
+      questionId: string;
+      questionTitle: string;
+      aName: string;
+      bName: string;
+      aLang: string;
+      bLang: string;
+      aCode: string;
+      bCode: string;
+      similarityPct: number;
+    }> = [];
+
+    for (const q of a.questions) {
+      const entries: Array<{ name: string; lang: string; code: string; set: Set<string> }> = [];
+      for (const p of rows) {
+        const att = p.attempts.find((x) => x.questionId === q.id);
+        const code = att?.code ?? '';
+        if (code.trim().length < 30) continue;
+        const set = tokenize(code);
+        if (set.size < 4) continue;
+        entries.push({ name: p.displayName, lang: att?.language ?? 'javascript', code, set });
+      }
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          const x = entries[i];
+          const y = entries[j];
+          let intersect = 0;
+          for (const t of x.set) if (y.set.has(t)) intersect++;
+          const union = x.set.size + y.set.size - intersect;
+          if (!union) continue;
+          const pct = Math.round((intersect / union) * 100);
+          if (pct >= 40) {
+            pairs.push({
+              questionId: q.id,
+              questionTitle: q.title,
+              aName: x.name,
+              bName: y.name,
+              aLang: x.lang,
+              bLang: y.lang,
+              aCode: x.code,
+              bCode: y.code,
+              similarityPct: pct,
+            });
+          }
+        }
+      }
+    }
+    pairs.sort((x, y) => y.similarityPct - x.similarityPct);
+    res.json({ pairs: pairs.slice(0, 50) });
   });
 
   // Secure CSV Export (header or HttpOnly cookie ONLY — rejects ?hostKey=!)

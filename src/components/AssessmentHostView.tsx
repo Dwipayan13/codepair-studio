@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import { io, type Socket } from 'socket.io-client';
 import {
   ArrowLeft,
@@ -8,12 +9,15 @@ import {
   Lock,
   Play,
   Plus,
+  QrCode,
   Send,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
   Trophy,
   Unlock,
+  Upload,
 } from 'lucide-react';
 import { PROBLEM_BANK } from '../../shared/problems';
 import type {
@@ -53,7 +57,15 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
   const [participants, setParticipants] = useState<AssessmentParticipantPublic[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<'lobby' | 'monitor' | 'grid' | 'leaderboard' | 'analytics'>('lobby');
+  const [tab, setTab] = useState<'lobby' | 'monitor' | 'grid' | 'leaderboard' | 'analytics' | 'invites' | 'similarity'>('lobby');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [invites, setInvites] = useState<Array<{ id: string; displayName: string; email: string; rollNo: string; createdAt: string; joined: boolean }>>([]);
+  const [csvInput, setCsvInput] = useState('');
+  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [simPairs, setSimPairs] = useState<Array<{ questionId: string; questionTitle: string; aName: string; bName: string; aLang: string; bLang: string; aCode: string; bCode: string; similarityPct: number }>>([]);
+  const [simBusy, setSimBusy] = useState(false);
+  const [diffPair, setDiffPair] = useState<{ questionTitle: string; aName: string; bName: string; aLang: string; bLang: string; aCode: string; bCode: string; similarityPct: number } | null>(null);
   const [lobbyAddPid, setLobbyAddPid] = useState(PROBLEM_BANK[0].id);
   const [nowMs, setNowMs] = useState(Date.now());
   const [copied, setCopied] = useState(false);
@@ -261,6 +273,21 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
           >
             {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Invite Link'}
           </button>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={async () => {
+              setQrOpen(true);
+              try {
+                const url = await QRCode.toDataURL(inviteUrl, { width: 260, margin: 2 });
+                setQrDataUrl(url);
+              } catch {
+                setQrDataUrl('');
+              }
+            }}
+          >
+            <QrCode size={13} /> QR
+          </button>
           {(asmt?.status === 'lobby' || asmt?.status === 'draft') && (
             <>
               <button
@@ -444,6 +471,45 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
               <button type="button" className={`cls-tab ${tab === 'grid' ? 'active' : ''}`} onClick={() => setTab('grid')}>Grid View</button>
               <button type="button" className={`cls-tab ${tab === 'leaderboard' ? 'active' : ''}`} onClick={() => setTab('leaderboard')}><Trophy size={13} /> Leaderboard</button>
               <button type="button" className={`cls-tab ${tab === 'analytics' ? 'active' : ''}`} onClick={() => setTab('analytics')}>Analytics</button>
+              <button
+                type="button"
+                className={`cls-tab ${tab === 'invites' ? 'active' : ''}`}
+                onClick={async () => {
+                  setTab('invites');
+                  const res = await fetch(`/api/assessments/${code}/invites`, {
+                    credentials: 'include',
+                    headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+                  });
+                  if (res.ok) {
+                    const d = await res.json();
+                    setInvites(d.invites ?? []);
+                  }
+                }}
+              >
+                <Upload size={13} /> Invites CSV
+              </button>
+              <button
+                type="button"
+                className={`cls-tab ${tab === 'similarity' ? 'active' : ''}`}
+                onClick={async () => {
+                  setTab('similarity');
+                  setSimBusy(true);
+                  try {
+                    const res = await fetch(`/api/assessments/${code}/similarity`, {
+                      credentials: 'include',
+                      headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+                    });
+                    if (res.ok) {
+                      const d = await res.json();
+                      setSimPairs(d.pairs ?? []);
+                    }
+                  } finally {
+                    setSimBusy(false);
+                  }
+                }}
+              >
+                <ShieldAlert size={13} /> Similarity
+              </button>
             </div>
 
             {tab === 'lobby' && (
@@ -825,9 +891,204 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
               </div>
               );
             })()}
+
+            {tab === 'invites' && (
+              <div className="history-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div>
+                  <h3 style={{ margin: '0 0 4px' }}>Bulk Candidate Invite List (CSV)</h3>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>
+                    Paste or upload CSV rows formatted as <code>name,email,rollNo</code>. Track who has joined the room live.
+                  </p>
+                </div>
+                <textarea
+                  className="input mono"
+                  rows={4}
+                  placeholder={`name,email,rollNo\nAarav Sharma,aarav@example.com,CS101\nPriya Nair,priya@example.com,CS102`}
+                  value={csvInput}
+                  onChange={(e) => setCsvInput(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label className="btn sm" style={{ cursor: 'pointer' }}>
+                    <Upload size={12} /> Upload .csv
+                    <input
+                      type="file"
+                      accept=".csv,text/csv,text/plain"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setCsvInput(await f.text());
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn primary sm"
+                    onClick={async () => {
+                      setInviteMsg(null);
+                      const res = await fetch(`/api/assessments/${code}/invites/import`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+                        credentials: 'include',
+                        body: JSON.stringify({ csvText: csvInput }),
+                      });
+                      const d = await res.json();
+                      if (!res.ok) { setInviteMsg(d.error || 'Import failed.'); return; }
+                      setInviteMsg(`Imported ${d.added} new invite(s).`);
+                      setCsvInput('');
+                      const listRes = await fetch(`/api/assessments/${code}/invites`, {
+                        credentials: 'include',
+                        headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+                      });
+                      if (listRes.ok) setInvites((await listRes.json()).invites ?? []);
+                    }}
+                  >
+                    Import Candidates
+                  </button>
+                  {inviteMsg && <span style={{ fontSize: 12.5, color: 'var(--accent)' }}>{inviteMsg}</span>}
+                </div>
+                {invites.length === 0 ? (
+                  <div className="history-empty">No invited candidates imported yet.</div>
+                ) : (
+                  <div className="history-table-wrap">
+                    <table className="history-table">
+                      <thead><tr><th>Name</th><th>Email</th><th>Roll No</th><th>Status</th><th /></tr></thead>
+                      <tbody>
+                        {invites.map((inv) => (
+                          <tr key={inv.id}>
+                            <td><strong>{inv.displayName}</strong></td>
+                            <td className="mono">{inv.email || '—'}</td>
+                            <td className="mono">{inv.rollNo || '—'}</td>
+                            <td><span className={`cls-status-pill ${inv.joined ? 'active' : ''}`}>{inv.joined ? 'Joined' : 'Pending'}</span></td>
+                            <td>
+                              <button
+                                type="button"
+                                className="icon-pill danger"
+                                onClick={async () => {
+                                  await fetch(`/api/assessments/${code}/invites/${inv.id}`, {
+                                    method: 'DELETE',
+                                    credentials: 'include',
+                                    headers: hostKey ? { 'x-host-key': hostKey } : undefined,
+                                  });
+                                  setInvites((prev) => prev.filter((x) => x.id !== inv.id));
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'similarity' && (
+              <div className="history-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div>
+                  <h3 style={{ margin: '0 0 4px' }}>Code Similarity Check (Jaccard Token Overlap)</h3>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>
+                    Human review indicator only — standard algorithms naturally share syntax. Never auto-penalizes candidates.
+                  </p>
+                </div>
+                {simBusy ? (
+                  <div className="history-empty">Scanning candidate code snapshots...</div>
+                ) : simPairs.length === 0 ? (
+                  <div className="history-empty">No candidate pairs above 40% token overlap found yet.</div>
+                ) : (
+                  <div className="history-table-wrap">
+                    <table className="history-table">
+                      <thead><tr><th>Question</th><th>Candidate A</th><th>Candidate B</th><th>Overlap</th><th /></tr></thead>
+                      <tbody>
+                        {simPairs.map((pair, idx) => (
+                          <tr key={idx}>
+                            <td><strong>{pair.questionTitle}</strong></td>
+                            <td>{pair.aName} ({pair.aLang})</td>
+                            <td>{pair.bName} ({pair.bLang})</td>
+                            <td className="mono"><strong>{pair.similarityPct}%</strong></td>
+                            <td>
+                              <button type="button" className="btn sm" onClick={() => setDiffPair(pair)}>
+                                Compare Side-by-Side
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </main>
+
+      {qrOpen && (
+        <div className="modal-backdrop" onClick={() => setQrOpen(false)}>
+          <div className="modal-card" style={{ maxWidth: 380, textAlign: 'center', gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: 0 }}>Scan to Join {code}</h3>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>{asmt?.title}</p>
+            {qrDataUrl ? (
+              <img src={qrDataUrl} alt={`QR code for ${code}`} style={{ width: 220, height: 220, margin: '8px auto', borderRadius: 10, background: '#fff', padding: 6 }} />
+            ) : (
+              <div className="history-empty">Generating QR code...</div>
+            )}
+            <div className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all', color: 'var(--muted)' }}>{inviteUrl}</div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn sm" onClick={() => { navigator.clipboard?.writeText(inviteUrl); setCopied(true); setTimeout(() => setCopied(false), 1800); }}>
+                <Copy size={12} /> Copy Link
+              </button>
+              {qrDataUrl && (
+                <a className="btn primary sm" href={qrDataUrl} download={`codepair-${code}-qr.png`}>
+                  <Download size={12} /> Download PNG
+                </a>
+              )}
+              <button type="button" className="btn sm" onClick={() => setQrOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {diffPair && (() => {
+        const bLinesSet = new Set(diffPair.bCode.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 2));
+        const aLinesSet = new Set(diffPair.aCode.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 2));
+        return (
+          <div className="modal-backdrop" onClick={() => setDiffPair(null)}>
+            <div className="modal-card" style={{ maxWidth: 960, width: '94vw', gap: 12 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <strong>{diffPair.questionTitle} — {diffPair.similarityPct}% Token Overlap</strong>
+                <button type="button" className="btn sm" onClick={() => setDiffPair(null)}>Close</button>
+              </div>
+              <div className="dash-two-col">
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{diffPair.aName} ({diffPair.aLang})</div>
+                  <pre className="console-body" style={{ maxHeight: 380, overflow: 'auto', fontSize: 12 }}>
+                    {diffPair.aCode.split(/\r?\n/).map((line, i) => (
+                      <div key={i} style={{ background: bLinesSet.has(line.trim()) && line.trim().length > 2 ? 'rgba(250, 204, 21, 0.16)' : undefined, padding: '0 4px' }}>
+                        {String(i + 1).padStart(2, '0')} | {line}
+                      </div>
+                    ))}
+                  </pre>
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{diffPair.bName} ({diffPair.bLang})</div>
+                  <pre className="console-body" style={{ maxHeight: 380, overflow: 'auto', fontSize: 12 }}>
+                    {diffPair.bCode.split(/\r?\n/).map((line, i) => (
+                      <div key={i} style={{ background: aLinesSet.has(line.trim()) && line.trim().length > 2 ? 'rgba(250, 204, 21, 0.16)' : undefined, padding: '0 4px' }}>
+                        {String(i + 1).padStart(2, '0')} | {line}
+                      </div>
+                    ))}
+                  </pre>
+                </div>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                Highlighted lines appear verbatim in both submissions. Use human judgment — boilerplate and textbook solutions often overlap.
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <ConfirmDialog
         open={confirmEnd}
