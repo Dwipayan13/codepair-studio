@@ -39,6 +39,7 @@ import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 import { VisualizerStructures } from './VisualizerStructures';
 import { VisualizerCodeLab } from './VisualizerCodeLab';
+import { VisualizerPathfinding } from './VisualizerPathfinding';
 import { CustomInputEditor } from './CustomInputEditor';
 import {
   ARRAY_PRESETS,
@@ -105,7 +106,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [showRight, setShowRight] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [learningMode, setLearningMode] = useState<LearningMode>('standard');
-  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'code'>('core');
+  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'pathfinding' | 'code'>('core');
   const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
 
   // Input state
@@ -505,7 +506,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
         <div className="vz2-top-right">
           <div className="vz2-mode-pills" role="group" aria-label="Visualizer section">
             <button type="button" className={viewMode === 'core' ? 'active' : ''} onClick={() => { setViewMode('core'); }}>Core (30)</button>
-            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (12)</button>
+            <button type="button" className={viewMode === 'labs' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('labs'); }}>DS / DP / Trees (16)</button>
+            <button type="button" className={viewMode === 'pathfinding' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('pathfinding'); }}>Pathfinding</button>
             <button type="button" className={viewMode === 'code' ? 'active' : ''} onClick={() => { setPlaying(false); setViewMode('code'); }}>My Code</button>
           </div>
           {viewMode === 'core' && (
@@ -536,6 +538,8 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
 
       {viewMode === 'labs' ? (
         <VisualizerStructures />
+      ) : viewMode === 'pathfinding' ? (
+        <VisualizerPathfinding />
       ) : viewMode === 'code' ? (
         <VisualizerCodeLab />
       ) : (

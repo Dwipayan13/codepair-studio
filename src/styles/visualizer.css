@@ -1105,3 +1105,209 @@
     opacity: 0.9;
   }
 }
+
+/* ============================================================
+ * Phase 3 — Pathfinding Grid, DP Table, N-Queens & KMP Tiles
+ * ============================================================ */
+.vz2-mycode-alert.ok-note {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #86efac;
+}
+
+[data-theme='light'] .vz2-mycode-alert.ok-note {
+  color: #15803d;
+}
+
+.vz2-pf-wrap {
+  max-width: 1380px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 16px 32px;
+}
+
+.vz2-pf-scroll {
+  overflow-x: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.vz2-pf-grid {
+  display: grid;
+  gap: 2px;
+  user-select: none;
+  touch-action: none;
+}
+
+.vz2-pf-cell {
+  aspect-ratio: 1;
+  min-width: 20px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: background-color 0.1s ease, transform 0.1s ease;
+}
+
+.vz2-pf-cell.pf-wall {
+  background: #1e293b;
+  border-color: #0f172a;
+}
+
+[data-theme='light'] .vz2-pf-cell.pf-wall {
+  background: #334155;
+  border-color: #1e293b;
+}
+
+.vz2-pf-cell.pf-weight {
+  background: rgba(245, 158, 11, 0.25);
+  color: #f59e0b;
+  border-color: #f59e0b;
+}
+
+.vz2-pf-cell.pf-start {
+  background: #22c55e;
+  color: #fff;
+  border-color: #16a34a;
+}
+
+.vz2-pf-cell.pf-end {
+  background: #ef4444;
+  color: #fff;
+  border-color: #dc2626;
+}
+
+.vz2-pf-cell.pf-vis {
+  background: rgba(6, 182, 212, 0.45);
+  border-color: rgba(6, 182, 212, 0.65);
+}
+
+.vz2-pf-cell.pf-path {
+  background: #a855f7;
+  color: #fff;
+  border-color: #9333ea;
+}
+
+/* DP Table */
+.vz2-dp-wrap {
+  overflow-x: auto;
+}
+
+.vz2-dp-table {
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+  min-width: 360px;
+}
+
+.vz2-dp-table th,
+.vz2-dp-table td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: center;
+}
+
+.vz2-dp-table th {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.vz2-dp-table td.dp-active {
+  background: rgba(168, 85, 247, 0.35);
+  border-color: #a855f7;
+  font-weight: 800;
+}
+
+.vz2-dp-table td.dp-dep {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #f59e0b;
+  font-weight: 700;
+}
+
+.vz2-dp-table td.dp-ans {
+  outline: 2px solid #22c55e;
+  outline-offset: -2px;
+  font-weight: 800;
+}
+
+/* N-Queens Board */
+.vz2-nq-board {
+  display: grid;
+  width: fit-content;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.vz2-nq-cell {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+}
+
+.vz2-nq-cell.light {
+  background: rgba(241, 245, 249, 0.85);
+  color: #0f172a;
+}
+
+.vz2-nq-cell.dark {
+  background: rgba(51, 65, 85, 0.85);
+  color: #f8fafc;
+}
+
+.vz2-nq-cell.has-q {
+  color: #a855f7;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* KMP String Tiles */
+.vz2-str-row {
+  display: flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.vz2-str-tile {
+  min-width: 28px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.vz2-str-tile span {
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.vz2-str-tile.ok {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.2);
+}
+
+.vz2-str-tile.bad {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.vz2-str-tile.match {
+  border-color: #a855f7;
+  background: rgba(168, 85, 247, 0.2);
+}

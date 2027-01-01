@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { VisualizerPhase2Labs, type Phase2LabKey } from './VisualizerPhase2Labs';
+import { VisualizerPhase3Labs, type Phase3LabKey } from './VisualizerPhase3Labs';
 
-type LabKey = 'stack' | 'queue' | 'linked-list' | 'bst' | 'dp-coin' | 'dp-lcs' | 'recursion-fib' | 'dijkstra' | Phase2LabKey;
+type LabKey = 'stack' | 'queue' | 'linked-list' | 'bst' | 'dp-coin' | 'dp-lcs' | 'recursion-fib' | 'dijkstra' | Phase2LabKey | Phase3LabKey;
 
 interface BstNode {
   val: number;
@@ -201,7 +202,11 @@ export const VisualizerStructures: React.FC = () => {
     { id: 'lru-cache', label: 'LRU Cache', group: 'Hash' },
     { id: 'dp-coin', label: 'Coin Change (1D DP)', group: 'DP' },
     { id: 'dp-lcs', label: 'LCS (2D DP Table)', group: 'DP' },
+    { id: 'dp-knapsack', label: '0/1 Knapsack (2D DP)', group: 'DP' },
+    { id: 'dp-edit', label: 'Edit Distance (DP)', group: 'DP' },
     { id: 'recursion-fib', label: 'Recursion Tree (Fib)', group: 'Rec' },
+    { id: 'bt-nqueens', label: 'N-Queens (Backtracking)', group: 'BT' },
+    { id: 'str-kmp', label: 'KMP Pattern Match', group: 'Str' },
     { id: 'dijkstra', label: 'Dijkstra Shortest Path', group: 'Graph' },
   ];
 
@@ -448,6 +453,9 @@ export const VisualizerStructures: React.FC = () => {
 
       {(lab === 'hash-table' || lab === 'lru-cache' || lab === 'avl-tree' || lab === 'trie') && (
         <VisualizerPhase2Labs lab={lab} />
+      )}
+      {(lab === 'dp-knapsack' || lab === 'dp-edit' || lab === 'bt-nqueens' || lab === 'str-kmp') && (
+        <VisualizerPhase3Labs lab={lab} />
       )}
     </div>
   );
