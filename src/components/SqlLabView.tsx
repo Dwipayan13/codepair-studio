@@ -70,6 +70,9 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
   const [passed, setPassed] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSolution, setShowSolution] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const [sqlSearch, setSqlSearch] = useState('');
+  const [sqlDiff, setSqlDiff] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [schemaTables, setSchemaTables] = useState<Array<{ name: string; columns: Array<{ name: string; type: string; pk: boolean }> }>>([]);
@@ -263,15 +266,49 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
 
         <div className="sql-lab-grid">
           <aside className="history-card sql-sidebar">
-            {SQL_PROBLEMS.map((p) => (
+            <div style={{ padding: '10px 10px 8px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input
+                className="input"
+                style={{ fontSize: 12.5 }}
+                placeholder="Search SQL challenges…"
+                value={sqlSearch}
+                onChange={(e) => setSqlSearch(e.target.value)}
+                aria-label="Search SQL challenges"
+              />
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {(['All', 'Easy', 'Medium', 'Hard'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`filter-chip ${sqlDiff === lvl ? 'active' : ''}`}
+                    style={{ fontSize: 10.5, padding: '2px 7px' }}
+                    onClick={() => setSqlDiff(lvl)}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {SQL_PROBLEMS.filter((p) => {
+              if (sqlDiff !== 'All' && p.difficulty !== sqlDiff) return false;
+              const q = sqlSearch.trim().toLowerCase();
+              if (!q) return true;
+              return `${p.title} ${p.topic}`.toLowerCase().includes(q);
+            }).map((p) => (
               <button
                 key={p.id}
                 type="button"
                 className={`sql-prob-btn ${p.id === selectedId ? 'active' : ''}`}
-                onClick={() => selectProblem(p)}
+                onClick={() => {
+                  setShowHint(false);
+                  selectProblem(p);
+                }}
               >
                 <div>
-                  <div className="cell-title">{p.title}</div>
+                  <div className="cell-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {solvedSqlIds.includes(p.id) && <CheckCircle2 size={12} color="#10b981" />}
+                    {p.title}
+                  </div>
                   <div className="cell-sub">{p.topic}</div>
                 </div>
                 <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
@@ -308,8 +345,15 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
                 </div>
               )}
             </div>
-            <div className="resume-hint" style={{ marginTop: 6 }}>
-              <strong>Hint:</strong> {problem.hint}
+            <div style={{ marginTop: 8 }}>
+              <button type="button" className="btn sm" onClick={() => setShowHint((v) => !v)}>
+                {showHint ? 'Hide Hint' : 'Reveal Hint'}
+              </button>
+              {showHint && (
+                <div className="resume-hint" style={{ marginTop: 6 }}>
+                  <strong>Hint:</strong> {problem.hint}
+                </div>
+              )}
             </div>
 
             {engineError && <div className="form-error">{engineError}</div>}

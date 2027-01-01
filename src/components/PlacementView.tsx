@@ -84,6 +84,10 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   const [reviewIncorrectOnly, setReviewIncorrectOnly] = useState(false);
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
   const [shuffledOrder, setShuffledOrder] = useState<string[] | null>(null);
+  const [quizSize, setQuizSize] = useState<number>(0); // 0 = Full bank
+  const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
+  const [currentIdx, setCurrentIdx] = useState<number>(0);
+  const [showPalette, setShowPalette] = useState<boolean>(false);
   const [restoredNotice, setRestoredNotice] = useState<boolean>(
     () => Object.keys(initialState.answers ?? {}).length > 0 && !initialState.submitted
   );
@@ -146,10 +150,11 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
           : MCQ_BANK.filter((q) => q.topic === topic);
     if (shuffledOrder && shuffledOrder.length > 0) {
       const orderMap = new Map(shuffledOrder.map((id, idx) => [id, idx]));
-      return [...base].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+      const sorted = [...base].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+      return quizSize > 0 ? sorted.slice(0, quizSize) : sorted;
     }
-    return base;
-  }, [topic, bookmarks, submitted, snapshot, shuffledOrder]);
+    return quizSize > 0 ? base.slice(0, quizSize) : base;
+  }, [topic, bookmarks, submitted, snapshot, shuffledOrder, quizSize]);
 
   const visibleQuestions = useMemo(() => {
     if (!submitted || !reviewIncorrectOnly) return questions;
@@ -243,6 +248,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     setReviewIncorrectOnly(false);
     setFlaggedIds([]);
     setShuffledOrder(null);
+    setCurrentIdx(0);
     setRestoredNotice(false);
   };
 
@@ -348,17 +354,39 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
               Bookmarked ({bookmarks.length})
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="vz2-mode-pills" role="group" aria-label="Quick quiz size">
+              {([[5, '5'], [10, '10'], [20, '20'], [40, '40'], [0, 'All']] as Array<[number, string]>).map(([n, lbl]) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={quizSize === n ? 'active' : ''}
+                  onClick={() => { setQuizSize(n); setCurrentIdx(0); }}
+                  title={n === 0 ? 'Full quiz bank' : `First ${n} questions`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div className="vz2-mode-pills" role="group" aria-label="Quiz layout">
+              <button type="button" className={viewMode === 'single' ? 'active' : ''} onClick={() => setViewMode('single')}>
+                One by One
+              </button>
+              <button type="button" className={viewMode === 'all' ? 'active' : ''} onClick={() => setViewMode('all')}>
+                All
+              </button>
+            </div>
             <button
               type="button"
               className="btn sm"
               onClick={() => {
-                const ids = questions.map((q) => q.id);
+                const ids = MCQ_BANK.map((q) => q.id);
                 for (let i = ids.length - 1; i > 0; i--) {
                   const j = Math.floor(Math.random() * (i + 1));
                   [ids[i], ids[j]] = [ids[j], ids[i]];
                 }
                 setShuffledOrder(ids);
+                setCurrentIdx(0);
               }}
               title="Randomize question order"
             >
@@ -378,43 +406,59 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
           </div>
         </div>
 
-        {/* Question Navigation Palette */}
+        {/* Collapsible Question Navigation Palette */}
         {visibleQuestions.length > 0 && (
           <div className="history-card" style={{ padding: 12, marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--muted)', flexWrap: 'wrap', gap: 6 }}>
-              <strong>Question Palette ({answeredCount}/{questions.length} answered{flaggedIds.length ? ` • ${flaggedIds.length} flagged` : ''})</strong>
-              <span>Click any number to jump</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--muted)', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong>Progress: {answeredCount}/{questions.length} answered</strong>
+                {flaggedIds.length > 0 && <span style={{ color: '#f59e0b' }}>• {flaggedIds.length} flagged</span>}
+              </div>
+              <button type="button" className="btn sm" onClick={() => setShowPalette((v) => !v)}>
+                {showPalette ? 'Hide Navigator' : `Navigator (${visibleQuestions.length})`}
+              </button>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-              {visibleQuestions.map((q, idx) => {
-                const isAns = answers[q.id] !== undefined;
-                const isFlag = flaggedIds.includes(q.id);
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => document.getElementById(`mcq-card-${q.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                    style={{
-                      width: 28,
-                      height: 26,
-                      borderRadius: 6,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      border: '1px solid var(--border)',
-                      background: isFlag
-                        ? 'rgba(251, 191, 36, 0.25)'
-                        : isAns
-                          ? 'rgba(16, 185, 129, 0.24)'
-                          : 'var(--surface-2)',
-                      color: 'var(--text)',
-                    }}
-                  >
-                    {idx + 1}
-                  </button>
-                );
-              })}
+            <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden' }}>
+              <div style={{ width: `${questions.length ? Math.round((answeredCount / questions.length) * 100) : 0}%`, height: '100%', background: 'var(--accent)', transition: 'width 0.2s ease' }} />
             </div>
+            {showPalette && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingTop: 4 }}>
+                {visibleQuestions.map((q, idx) => {
+                  const isAns = answers[q.id] !== undefined;
+                  const isFlag = flaggedIds.includes(q.id);
+                  const isCur = viewMode === 'single' && idx === Math.min(currentIdx, visibleQuestions.length - 1);
+                  return (
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => {
+                        setCurrentIdx(idx);
+                        if (viewMode === 'all') {
+                          document.getElementById(`mcq-card-${q.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                      }}
+                      style={{
+                        width: 32,
+                        height: 28,
+                        borderRadius: 6,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: isCur ? '2px solid var(--accent)' : '1px solid var(--border)',
+                        background: isFlag
+                          ? 'rgba(251, 191, 36, 0.25)'
+                          : isAns
+                            ? 'rgba(16, 185, 129, 0.24)'
+                            : 'var(--surface-2)',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -463,7 +507,11 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
               </div>
             </div>
           ) : (
-            visibleQuestions.map((q, idx) => {
+            (viewMode === 'single'
+              ? [visibleQuestions[Math.min(currentIdx, Math.max(0, visibleQuestions.length - 1))]].filter(Boolean)
+              : visibleQuestions
+            ).map((q, renderIdx) => {
+              const idx = viewMode === 'single' ? Math.min(currentIdx, Math.max(0, visibleQuestions.length - 1)) : renderIdx;
               const picked = answers[q.id];
               const isCorrect = picked === q.correctIndex;
               const isBm = bookmarks.includes(q.id);
@@ -535,6 +583,30 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
             })
           )}
         </div>
+
+        {viewMode === 'single' && visibleQuestions.length > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 10 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={currentIdx <= 0}
+              onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+            >
+              ← Previous
+            </button>
+            <span className="mono muted" style={{ fontSize: 13 }}>
+              Question {Math.min(currentIdx + 1, visibleQuestions.length)} of {visibleQuestions.length}
+            </span>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={currentIdx >= visibleQuestions.length - 1}
+              onClick={() => setCurrentIdx((i) => Math.min(visibleQuestions.length - 1, i + 1))}
+            >
+              Next →
+            </button>
+          </div>
+        )}
 
         {!submitted && questions.length > 0 && (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 22, flexWrap: 'wrap', gap: 10 }}>

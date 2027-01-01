@@ -373,20 +373,45 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
               Real multi-turn conversation powered by your connected AI provider. Optionally attach
               your resume to get tailored project, architecture, and technology follow-up questions.
             </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Choose Interview Mode</span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 8 }}>
+                {(
+                  [
+                    ['Technical DSA', 'Arrays, trees, graphs, DP & complexity'],
+                    ['Resume-Based Interview', 'Tailored questions from your uploaded resume'],
+                    ['Java & OOP Fundamentals', 'Collections, JVM, OOP & multithreading'],
+                    ['Python & Backend', 'APIs, backend design, async & databases'],
+                    ['DBMS & SQL', 'Joins, indexing, ACID & normalization'],
+                    ['System Design', 'Scaling, caching, trade-offs & reliability'],
+                    ['Behavioral / HR', 'STAR teamwork, conflict & leadership'],
+                    ['Campus Placement Round', 'Intro, core CS, project & HR mix'],
+                  ] as Array<[string, string]>
+                ).map(([m, desc]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '10px 12px',
+                      borderRadius: 11,
+                      border: mode === m ? '2px solid var(--accent)' : '1px solid var(--border)',
+                      background: mode === m ? 'rgba(129, 140, 248, 0.14)' : 'var(--surface-2)',
+                      color: 'var(--text)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 3,
+                    }}
+                  >
+                    <strong style={{ fontSize: 12.5 }}>{m}</strong>
+                    <span style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.35 }}>{desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="field-row">
-              <label className="field">
-                <span>Interview Mode</span>
-                <select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
-                  <option>Technical DSA</option>
-                  <option>Resume-Based Interview</option>
-                  <option>Java &amp; OOP Fundamentals</option>
-                  <option>Python &amp; Backend</option>
-                  <option>DBMS &amp; SQL</option>
-                  <option>System Design</option>
-                  <option>Behavioral / HR</option>
-                  <option>Campus Placement Round</option>
-                </select>
-              </label>
               <label className="field">
                 <span>Interviewer Style</span>
                 <select
