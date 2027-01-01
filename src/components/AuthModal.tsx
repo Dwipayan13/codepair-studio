@@ -21,7 +21,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState(user?.name ?? '');
-  const [role, setRole] = useState<AuthRole>(user?.role ?? 'interviewer');
+  const [role, setRole] = useState<AuthRole>(user?.role ?? 'candidate');
   const [rememberMe, setRememberMe] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,14 +135,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               />
             </label>
             <label className="field">
-              <span>Primary Role</span>
+              <span>Preferred Workspace</span>
               <select
                 className="input"
                 value={role}
                 onChange={(e) => setRole(e.target.value as AuthRole)}
               >
+                <option value="candidate">Candidate (Recommended for students)</option>
                 <option value="interviewer">Interviewer</option>
-                <option value="candidate">Candidate</option>
+                <option value="both">Both (Candidate &amp; Interviewer)</option>
               </select>
             </label>
             {error && <div className="form-error">{error}</div>}
@@ -194,17 +195,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                   />
                 </label>
-                <label className="field">
-                  <span>Primary Role</span>
-                  <select
-                    className="input"
-                    value={role}
-                    onChange={(e) => setRole(e.target.value as AuthRole)}
-                  >
-                    <option value="interviewer">Interviewer</option>
-                    <option value="candidate">Candidate</option>
-                  </select>
-                </label>
+                <div className="field">
+                  <span>How would you like to use CodePair Studio?</span>
+                  <div className="role-choice-grid">
+                    {(
+                      [
+                        {
+                          id: 'candidate' as AuthRole,
+                          title: 'Candidate (Recommended)',
+                          desc: 'Practice coding solo, prepare for placements, attend interviews & get AI mentoring.',
+                        },
+                        {
+                          id: 'interviewer' as AuthRole,
+                          title: 'Interviewer',
+                          desc: 'Conduct live technical interviews, create custom problems & evaluate candidates.',
+                        },
+                        {
+                          id: 'both' as AuthRole,
+                          title: 'Both',
+                          desc: 'Practice independently and also conduct interviews — switch anytime.',
+                        },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`role-choice-card ${role === opt.id ? 'active' : ''}`}
+                        onClick={() => setRole(opt.id)}
+                      >
+                        <strong>{opt.title}</strong>
+                        <span>{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </>
             )}
 

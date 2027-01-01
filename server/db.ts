@@ -206,6 +206,40 @@ class DatabaseService {
         created_at TEXT NOT NULL,
         FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS practice_sessions (
+        user_id TEXT NOT NULL,
+        problem_id TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'javascript',
+        drafts_json TEXT NOT NULL DEFAULT '{}',
+        notes TEXT NOT NULL DEFAULT '',
+        timer_mode TEXT NOT NULL DEFAULT 'none',
+        timer_duration_sec INTEGER NOT NULL DEFAULT 1800,
+        elapsed_sec INTEGER NOT NULL DEFAULT 0,
+        hints_used INTEGER NOT NULL DEFAULT 0,
+        ai_assisted INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, problem_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS practice_history (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        problem_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        code TEXT NOT NULL,
+        passed_count INTEGER NOT NULL,
+        total_count INTEGER NOT NULL,
+        accepted INTEGER NOT NULL,
+        status_label TEXT NOT NULL,
+        duration_ms REAL NOT NULL,
+        active_sec INTEGER NOT NULL DEFAULT 0,
+        hints_used INTEGER NOT NULL DEFAULT 0,
+        ai_assisted INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
     `);
 
     // Safe migrations for pre-existing SQLite files
@@ -1641,6 +1675,231 @@ class DatabaseService {
     this.db.run('DELETE FROM custom_problems WHERE id = ? AND owner_user_id = ?', [id, ownerUserId]);
     this.scheduleSave();
     return true;
+  }
+
+  // --- Independent Solo Practice Sessions & Immutable Submissions (Separate from Rooms!) ---
+  getPracticeSession(userId: string, problemId: string) {
+    const stmt = this.db.prepare(
+      `SELECT problem_id, language, drafts_json, notes, timer_mode, timer_duration_sec,
+              elapsed_sec, hints_used, ai_assisted, updated_at
+       FROM practice_sessions WHERE user_id = ? AND problem_id = ?`
+    );
+    stmt.bind([userId, problemId]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const r = stmt.get();
+    stmt.free();
+    let drafts: Record<string, string> = {};
+    try {
+      const parsed = JSON.parse(String(r[2] ?? '{}'));
+      if (parsed && typeof parsed === 'object') drafts = parsed;
+    } catch {
+      drafts = {};
+    }
+    return {
+      problemId: String(r[0]),
+      language: (String(r[1]) === 'python' || String(r[1]) === 'java'
+        ? String(r[1])
+        : 'javascript') as Language,
+      drafts,
+      notes: String(r[3] ?? ''),
+      timerMode: (String(r[4]) === 'stopwatch' || String(r[4]) === 'countdown'
+        ? String(r[4])
+        : 'none') as 'none' | 'stopwatch' | 'countdown',
+      timerDurationSec: Number(r[5] ?? 1800),
+      elapsedSec: Number(r[6] ?? 0),
+      hintsUsed: Number(r[7] ?? 0),
+      aiAssisted: Number(r[8] ?? 0) === 1,
+      updatedAt: String(r[9]),
+    };
+  }
+
+  upsertPracticeSession(
+    userId: string,
+    problemId: string,
+    patch: {
+      language?: Language;
+      drafts?: Record<string, string>;
+      notes?: string;
+      timerMode?: 'none' | 'stopwatch' | 'countdown';
+      timerDurationSec?: number;
+      elapsedSec?: number;
+      hintsUsed?: number;
+      aiAssisted?: boolean;
+    }
+  ) {
+    const existing = this.getPracticeSession(userId, problemId);
+    const problem = findProblem(problemId);
+    const now = new Date().toISOString();
+    const next = {
+      problemId: problem.id,
+      language: patch.language ?? existing?.language ?? 'javascript',
+      drafts: patch.drafts ?? existing?.drafts ?? {},
+      notes: typeof patch.notes === 'string' ? patch.notes.slice(0, 8000) : existing?.notes ?? '',
+      timerMode: patch.timerMode ?? existing?.timerMode ?? 'none',
+      timerDurationSec: Math.max(
+        60,
+        Math.min(10800, Math.round(Number(patch.timerDurationSec ?? existing?.timerDurationSec ?? problem.timeLimitMin * 60)))
+      ),
+      elapsedSec: Math.max(0, Math.round(Number(patch.elapsedSec ?? existing?.elapsedSec ?? 0))),
+      hintsUsed: Math.max(0, Math.round(Number(patch.hintsUsed ?? existing?.hintsUsed ?? 0))),
+      aiAssisted: patch.aiAssisted !== undefined ? Boolean(patch.aiAssisted) : existing?.aiAssisted ?? false,
+      updatedAt: now,
+    };
+
+    if (existing) {
+      this.db.run(
+        `UPDATE practice_sessions
+         SET language = ?, drafts_json = ?, notes = ?, timer_mode = ?,
+             timer_duration_sec = ?, elapsed_sec = ?, hints_used = ?, ai_assisted = ?, updated_at = ?
+         WHERE user_id = ? AND problem_id = ?`,
+        [
+          next.language,
+          JSON.stringify(next.drafts),
+          next.notes,
+          next.timerMode,
+          next.timerDurationSec,
+          next.elapsedSec,
+          next.hintsUsed,
+          next.aiAssisted ? 1 : 0,
+          now,
+          userId,
+          problem.id,
+        ]
+      );
+    } else {
+      this.db.run(
+        `INSERT INTO practice_sessions (
+          user_id, problem_id, language, drafts_json, notes, timer_mode,
+          timer_duration_sec, elapsed_sec, hints_used, ai_assisted, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          problem.id,
+          next.language,
+          JSON.stringify(next.drafts),
+          next.notes,
+          next.timerMode,
+          next.timerDurationSec,
+          next.elapsedSec,
+          next.hintsUsed,
+          next.aiAssisted ? 1 : 0,
+          now,
+        ]
+      );
+    }
+    this.flush();
+    return next;
+  }
+
+  recordPracticeHistory(input: {
+    userId: string;
+    problemId: string;
+    language: Language;
+    code: string;
+    passedCount: number;
+    totalCount: number;
+    statusLabel: string;
+    durationMs: number;
+    activeSec: number;
+    hintsUsed: number;
+    aiAssisted: boolean;
+  }) {
+    const id = `sub-${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    const accepted = input.totalCount > 0 && input.passedCount === input.totalCount;
+    this.db.run(
+      `INSERT INTO practice_history (
+        id, user_id, problem_id, language, code, passed_count, total_count,
+        accepted, status_label, duration_ms, active_sec, hints_used, ai_assisted, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.userId,
+        input.problemId,
+        input.language,
+        input.code.slice(0, 50_000),
+        input.passedCount,
+        input.totalCount,
+        accepted ? 1 : 0,
+        input.statusLabel,
+        input.durationMs,
+        Math.max(0, Math.round(input.activeSec)),
+        Math.max(0, Math.round(input.hintsUsed)),
+        input.aiAssisted ? 1 : 0,
+        now,
+      ]
+    );
+    this.flush();
+    return {
+      id,
+      problemId: input.problemId,
+      language: input.language,
+      code: input.code,
+      passedCount: input.passedCount,
+      totalCount: input.totalCount,
+      accepted,
+      statusLabel: input.statusLabel,
+      durationMs: input.durationMs,
+      activeSec: Math.max(0, Math.round(input.activeSec)),
+      hintsUsed: Math.max(0, Math.round(input.hintsUsed)),
+      aiAssisted: input.aiAssisted,
+      createdAt: now,
+    };
+  }
+
+  listPracticeHistory(userId: string, problemId?: string) {
+    const stmt = problemId
+      ? this.db.prepare(
+          `SELECT id, problem_id, language, code, passed_count, total_count,
+                  accepted, status_label, duration_ms, active_sec, hints_used, ai_assisted, created_at
+           FROM practice_history WHERE user_id = ? AND problem_id = ?
+           ORDER BY created_at DESC LIMIT 40`
+        )
+      : this.db.prepare(
+          `SELECT id, problem_id, language, code, passed_count, total_count,
+                  accepted, status_label, duration_ms, active_sec, hints_used, ai_assisted, created_at
+           FROM practice_history WHERE user_id = ?
+           ORDER BY created_at DESC LIMIT 50`
+        );
+    stmt.bind(problemId ? [userId, problemId] : [userId]);
+    const list: Array<{
+      id: string;
+      problemId: string;
+      language: Language;
+      code: string;
+      passedCount: number;
+      totalCount: number;
+      accepted: boolean;
+      statusLabel: string;
+      durationMs: number;
+      activeSec: number;
+      hintsUsed: number;
+      aiAssisted: boolean;
+      createdAt: string;
+    }> = [];
+    while (stmt.step()) {
+      const r = stmt.get();
+      list.push({
+        id: String(r[0]),
+        problemId: String(r[1]),
+        language: String(r[2]) as Language,
+        code: String(r[3]),
+        passedCount: Number(r[4]),
+        totalCount: Number(r[5]),
+        accepted: Number(r[6]) === 1,
+        statusLabel: String(r[7]),
+        durationMs: Number(r[8]),
+        activeSec: Number(r[9]),
+        hintsUsed: Number(r[10]),
+        aiAssisted: Number(r[11]) === 1,
+        createdAt: String(r[12]),
+      });
+    }
+    stmt.free();
+    return list;
   }
 }
 

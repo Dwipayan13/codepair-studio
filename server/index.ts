@@ -36,6 +36,7 @@ import {
   generateAiCodeReview,
   generateAiInterviewTurn,
   generateCommunicationFeedback,
+  generatePracticeMentorReply,
   getAiStatus,
   listAvailableAiModels,
   sanitizeResumeProfile,
@@ -164,7 +165,8 @@ async function start() {
     const cleanEmail = String(email ?? '').trim().toLowerCase();
     const cleanName = String(name ?? '').trim();
     const rawPw = String(password ?? '');
-    const cleanRole: AuthRole = role === 'candidate' ? 'candidate' : 'interviewer';
+    const cleanRole: AuthRole =
+      role === 'interviewer' || role === 'both' ? role : 'candidate';
 
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -235,7 +237,7 @@ async function start() {
     }
     const { name, role } = req.body ?? {};
     const cleanRole: AuthRole | undefined =
-      role === 'candidate' || role === 'interviewer' ? role : undefined;
+      role === 'candidate' || role === 'interviewer' || role === 'both' ? role : undefined;
     const updated = db.updateUserProfile(user.id, String(name ?? user.name), cleanRole);
     res.json({ user: updated });
   });
@@ -372,6 +374,163 @@ async function start() {
       wordCount: typeof wordCount === 'number' && wordCount >= 0 ? Math.floor(wordCount) : answer.trim().split(/\s+/).length,
     });
     res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/mentor', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const {
+      problemId,
+      language,
+      code,
+      question,
+      helpLevel,
+      personality,
+      explanationLanguage,
+      lastError,
+      failedTests,
+    } = req.body ?? {};
+    if (typeof question !== 'string' || !question.trim()) {
+      res.status(400).json({ error: 'Ask a question or pick a quick action.' });
+      return;
+    }
+    const problem = findProblem(String(problemId ?? 'two-sum'));
+    const result = await generatePracticeMentorReply({
+      problemTitle: problem.title,
+      problemPrompt: problem.prompt,
+      language: String(language ?? 'javascript').slice(0, 30),
+      code: typeof code === 'string' ? code.slice(0, 10_000) : '',
+      question: question.trim().slice(0, 800),
+      helpLevel: Number(helpLevel) || 1,
+      personality: String(personality ?? 'Friendly Senior Developer').slice(0, 60),
+      explanationLanguage: String(explanationLanguage ?? 'English').slice(0, 40),
+      lastError: typeof lastError === 'string' ? lastError.slice(0, 1000) : undefined,
+      failedTests: typeof failedTests === 'string' ? failedTests.slice(0, 1000) : undefined,
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  // --- Independent Solo Practice Sessions & Submissions (Zero Room Creation!) ---
+  app.get('/api/practice/:problemId', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to sync your solo practice session.' });
+      return;
+    }
+    const problem = findProblem(req.params.problemId);
+    const session = db.getPracticeSession(user.id, problem.id);
+    res.json({ session });
+  });
+
+  app.put('/api/practice/:problemId', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to save your solo practice session.' });
+      return;
+    }
+    const problem = findProblem(req.params.problemId);
+    const {
+      language,
+      drafts,
+      notes,
+      timerMode,
+      timerDurationSec,
+      elapsedSec,
+      hintsUsed,
+      aiAssisted,
+    } = req.body ?? {};
+    const safeLang: Language | undefined =
+      language === 'javascript' || language === 'python' || language === 'java'
+        ? language
+        : undefined;
+    const safeDrafts =
+      drafts && typeof drafts === 'object'
+        ? (Object.fromEntries(
+            Object.entries(drafts as Record<string, unknown>)
+              .filter(([, v]) => typeof v === 'string')
+              .slice(0, 20)
+              .map(([k, v]) => [k.slice(0, 80), String(v).slice(0, 50_000)])
+          ) as Record<string, string>)
+        : undefined;
+    const safeTimerMode =
+      timerMode === 'stopwatch' || timerMode === 'countdown' || timerMode === 'none'
+        ? timerMode
+        : undefined;
+    const session = db.upsertPracticeSession(user.id, problem.id, {
+      language: safeLang,
+      drafts: safeDrafts,
+      notes: typeof notes === 'string' ? notes : undefined,
+      timerMode: safeTimerMode,
+      timerDurationSec: typeof timerDurationSec === 'number' ? timerDurationSec : undefined,
+      elapsedSec: typeof elapsedSec === 'number' ? elapsedSec : undefined,
+      hintsUsed: typeof hintsUsed === 'number' ? hintsUsed : undefined,
+      aiAssisted: typeof aiAssisted === 'boolean' ? aiAssisted : undefined,
+    });
+    res.json({ session });
+  });
+
+  app.post('/api/practice/:problemId/submit', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to submit and save your solution.' });
+      return;
+    }
+    const problem = findProblem(req.params.problemId);
+    const {
+      language,
+      code,
+      passedCount,
+      totalCount,
+      statusLabel,
+      durationMs,
+      activeSec,
+      hintsUsed,
+      aiAssisted,
+    } = req.body ?? {};
+    const lang: Language =
+      language === 'python' || language === 'java' ? language : 'javascript';
+    const safeCode = typeof code === 'string' ? code : '';
+    const passed = Math.max(0, Math.floor(Number(passedCount) || 0));
+    const total = Math.max(0, Math.floor(Number(totalCount) || 0));
+    const dur = Math.max(0, Number(durationMs) || 0);
+    const sub = db.recordPracticeHistory({
+      userId: user.id,
+      problemId: problem.id,
+      language: lang,
+      code: safeCode,
+      passedCount: passed,
+      totalCount: total,
+      statusLabel: String(statusLabel ?? (total > 0 && passed === total ? 'Accepted' : 'Needs Review')).slice(0, 40),
+      durationMs: dur,
+      activeSec: Number(activeSec) || 0,
+      hintsUsed: Number(hintsUsed) || 0,
+      aiAssisted: Boolean(aiAssisted),
+    });
+    // Also update dashboard stats (never counts duplicates toward unique solved)
+    if (total > 0) {
+      db.recordPracticeSubmission({
+        userId: user.id,
+        problemId: problem.id,
+        language: lang,
+        passedCount: passed,
+        totalCount: total,
+        durationMs: dur,
+      });
+    }
+    res.status(201).json({ submission: sub });
+  });
+
+  app.get('/api/practice/:problemId/submissions', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to view your submissions.' });
+      return;
+    }
+    const problem = findProblem(req.params.problemId);
+    res.json({ submissions: db.listPracticeHistory(user.id, problem.id) });
   });
 
   app.post('/api/ai/interview', async (req, res) => {

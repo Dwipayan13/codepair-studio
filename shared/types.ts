@@ -1,6 +1,7 @@
 export type Language = 'java' | 'python' | 'javascript';
 export type Role = 'interviewer' | 'candidate';
-export type AuthRole = 'candidate' | 'interviewer';
+export type AuthRole = 'candidate' | 'interviewer' | 'both';
+export type WorkspaceMode = 'candidate' | 'interviewer';
 export type Verdict = 'strong_hire' | 'hire' | 'lean_hire' | 'no_hire' | 'pending';
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 export type RoomStatus = 'active' | 'completed';
@@ -10,6 +11,35 @@ export interface UserProfile {
   email: string;
   name: string;
   role: AuthRole;
+  createdAt: string;
+}
+
+export interface PracticeSessionState {
+  problemId: string;
+  language: Language;
+  drafts: Record<string, string>;
+  notes: string;
+  timerMode: 'none' | 'stopwatch' | 'countdown';
+  timerDurationSec: number;
+  elapsedSec: number;
+  hintsUsed: number;
+  aiAssisted: boolean;
+  updatedAt: string;
+}
+
+export interface PracticeSubmissionRecord {
+  id: string;
+  problemId: string;
+  language: Language;
+  code: string;
+  passedCount: number;
+  totalCount: number;
+  accepted: boolean;
+  statusLabel: string;
+  durationMs: number;
+  activeSec: number;
+  hintsUsed: number;
+  aiAssisted: boolean;
   createdAt: string;
 }
 

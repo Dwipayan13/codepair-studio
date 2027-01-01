@@ -3581,3 +3581,189 @@ body,
 [data-theme='light'] .section-head p {
   color: var(--muted);
 }
+
+/* ===== Role Choice Cards (Registration) ===== */
+.role-choice-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.role-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.role-choice-card:hover {
+  border-color: var(--accent);
+}
+
+.role-choice-card.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.role-choice-card strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.role-choice-card span {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+[data-theme='light'] .role-choice-card.active {
+  background: rgba(2, 132, 199, 0.08);
+  box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.3);
+}
+
+/* ===== Workspace Switcher (Candidate / Interviewer) ===== */
+.workspace-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  gap: 2px;
+}
+
+.ws-switch-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ws-switch-btn:hover {
+  color: var(--text);
+}
+
+.ws-switch-btn.active {
+  background: var(--accent);
+  color: #0b1120;
+}
+
+[data-theme='light'] .workspace-switcher {
+  background: var(--surface-2);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+[data-theme='light'] .ws-switch-btn.active {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+/* ===== Candidate Solo Launch Card ===== */
+.solo-launch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.solo-launch-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.solo-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.solo-quick-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.solo-quick-btn:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+  transform: translateY(-1px);
+}
+
+.solo-quick-btn strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.solo-quick-btn span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+[data-theme='light'] .solo-quick-btn:hover {
+  background: rgba(2, 132, 199, 0.06);
+}
+
+/* ===== Problem Card Footer & Mini Practice Pill ===== */
+.problem-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.card-practice-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.card-practice-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.card-practice-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+@media (max-width: 680px) {
+  .solo-quick-grid {
+    grid-template-columns: 1fr;
+  }
+  .workspace-switcher {
+    order: 3;
+  }
+}

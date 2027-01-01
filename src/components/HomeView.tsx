@@ -16,7 +16,13 @@ import {
   Users,
 } from 'lucide-react';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
-import { Language, RoomSummary, UserProfile, VERDICT_META } from '../../shared/types';
+import {
+  Language,
+  RoomSummary,
+  UserProfile,
+  VERDICT_META,
+  WorkspaceMode,
+} from '../../shared/types';
 import { getAllStoredKeys, getStoredKey, type ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CustomProblemsPanel } from './CustomProblemsPanel';
@@ -24,11 +30,14 @@ import { CustomProblemsPanel } from './CustomProblemsPanel';
 interface HomeViewProps {
   user: UserProfile | null;
   theme: ThemeMode;
+  workspaceMode: WorkspaceMode;
+  onSwitchWorkspace: (mode: WorkspaceMode) => void;
   onCycleTheme: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onOpenDashboard: () => void;
   onOpenVisualizer: () => void;
   onOpenPractice: () => void;
+  onOpenSoloPractice: (problemId: string) => void;
   onOpenSchedule: () => void;
   onOpenSql: () => void;
   onOpenAiInterview: () => void;
@@ -58,11 +67,14 @@ function formatDurationShort(sec: number | null): string {
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
   theme,
+  workspaceMode,
+  onSwitchWorkspace,
   onCycleTheme,
   onOpenAuth,
   onOpenDashboard,
   onOpenVisualizer,
   onOpenPractice,
+  onOpenSoloPractice,
   onOpenSchedule,
   onOpenSql,
   onOpenAiInterview,
@@ -271,6 +283,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const sampleRooms = rooms.filter((r) => r.isSample);
   const myRooms = rooms.filter((r) => !r.isSample);
   const selectedProblem = findProblem(problemId);
+  const isCandidateMode = workspaceMode === 'candidate';
+  const lastSoloProblemId = (() => {
+    try {
+      const saved = localStorage.getItem('codepair:lastSoloProblem');
+      if (saved && PROBLEM_BANK.some((p) => p.id === saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return null;
+  })();
+  const lastSoloProblem = lastSoloProblemId ? findProblem(lastSoloProblemId) : null;
 
   const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
 
@@ -294,11 +317,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button type="button" className="nav-link-btn" onClick={onOpenSql}>SQL Lab</button>
           <button type="button" className="nav-link-btn" onClick={onOpenPractice}>Quiz</button>
           <button type="button" className="nav-link-btn" onClick={onOpenVisualizer}>Visualizer</button>
-          <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
+          {!isCandidateMode && (
+            <button type="button" className="nav-link-btn" onClick={onOpenSchedule}>Schedule</button>
+          )}
           <button type="button" className="nav-link-btn" onClick={onOpenDashboard}>Dashboard</button>
         </nav>
 
         <div className="nav-actions">
+          <div className="workspace-switcher" role="group" aria-label="Active workspace">
+            <button
+              type="button"
+              className={`ws-switch-btn ${isCandidateMode ? 'active' : ''}`}
+              onClick={() => onSwitchWorkspace('candidate')}
+              title="Practice coding privately without creating interview rooms"
+            >
+              Candidate
+            </button>
+            <button
+              type="button"
+              className={`ws-switch-btn ${!isCandidateMode ? 'active' : ''}`}
+              onClick={() => onSwitchWorkspace('interviewer')}
+              title="Create live interview rooms and manage evaluations"
+            >
+              Interviewer
+            </button>
+          </div>
           <button
             type="button"
             className="icon-pill"
@@ -327,49 +370,100 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </header>
 
       <main className="home-main">
-        {/* Hero + Quick Create */}
+        {/* Hero + Workspace Card */}
         <section className="hero-grid">
           <div className="hero-copy">
             <div className="hero-badge">
               <Sparkles size={13} />
-              Code Together. Practice Smarter. Interview Better.
+              {isCandidateMode
+                ? 'Candidate Workspace — Private Solo Practice'
+                : 'Interviewer Workspace — Live Technical Rooms'}
             </div>
             <h1>
-              Practice smarter.
-              <br />
-              Interview better.
-              <br />
-              <span className="grad-text">Get hired.</span>
+              {isCandidateMode ? (
+                <>
+                  Practice coding.
+                  <br />
+                  Improve your skills.
+                  <br />
+                  <span className="grad-text">Get interview-ready.</span>
+                </>
+              ) : (
+                <>
+                  Practice smarter.
+                  <br />
+                  Interview better.
+                  <br />
+                  <span className="grad-text">Get hired.</span>
+                </>
+              )}
             </h1>
             <p className="hero-sub">
-              Run real-time coding interviews with isolated candidate workspaces,
-              collaborative whiteboards, room chat, automated JavaScript test grading,
-              and private interview scorecards — all in one clean workspace.
+              {isCandidateMode
+                ? 'Solve coding problems privately, run automated tests in JavaScript & Python, get guided hints from an AI mentor, and track your real progress — no interview room required.'
+                : 'Run real-time coding interviews with isolated candidate workspaces, collaborative whiteboards, room chat, automated JavaScript & Python test grading, and private interview scorecards.'}
             </p>
 
             <div className="hero-cta-row">
-              <button
-                type="button"
-                className="btn primary lg"
-                onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
-              >
-                <Plus size={15} /> Start Free Interview
-              </button>
-              <button
-                type="button"
-                className="btn lg"
-                onClick={onOpenAiInterview}
-              >
-                <Sparkles size={15} /> Practice with AI
-              </button>
-              {sampleRooms[0] && (
-                <button
-                  type="button"
-                  className="btn lg"
-                  onClick={() => onOpenRoom(sampleRooms[0].id)}
-                >
-                  Try Live Demo
-                </button>
+              {isCandidateMode ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn primary lg"
+                    onClick={() => onOpenSoloPractice(PROBLEM_BANK[0].id)}
+                  >
+                    <Code2 size={15} /> Start Solo Practice
+                  </button>
+                  {lastSoloProblem && (
+                    <button
+                      type="button"
+                      className="btn lg"
+                      onClick={() => onOpenSoloPractice(lastSoloProblem.id)}
+                    >
+                      <ArrowRight size={15} /> Continue: {lastSoloProblem.title}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn lg"
+                    onClick={onOpenAiInterview}
+                  >
+                    <Sparkles size={15} /> Practice with AI
+                  </button>
+                  <button
+                    type="button"
+                    className="btn lg"
+                    onClick={() => document.getElementById('join-room-code')?.focus()}
+                  >
+                    <Users size={15} /> Join Interview
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn primary lg"
+                    onClick={() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' })}
+                  >
+                    <Plus size={15} /> Start Free Interview
+                  </button>
+                  <button
+                    type="button"
+                    className="btn lg"
+                    onClick={onOpenAiInterview}
+                  >
+                    <Sparkles size={15} /> Practice with AI
+                  </button>
+                  {sampleRooms[0] && (
+                    <button
+                      type="button"
+                      className="btn lg"
+                      onClick={() => onOpenRoom(sampleRooms[0].id)}
+                    >
+                      Try Live Demo
+                    </button>
+                  )}
+                </>
               )}
             </div>
 
@@ -380,6 +474,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
               <div className="join-row">
                 <input
+                  id="join-room-code"
                   type="text"
                   placeholder="Room code (e.g. DEMO42)"
                   value={joinCode}
@@ -403,8 +498,68 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </form>
           </div>
 
-          {/* Create Interview Form */}
-          <form id="create-room-form" onSubmit={handleCreate} className="create-card">
+          {/* Right Column: Candidate Solo Practice Hub OR Interviewer Room Creator */}
+          {isCandidateMode ? (
+            <div className="create-card solo-launch-card">
+              <div className="create-head">
+                <h2>{user ? `Welcome, ${user.name.split(' ')[0]}` : 'Solo Practice Workspace'}</h2>
+                <span className="chip-green">Private &amp; Room-Free</span>
+              </div>
+              <p className="solo-launch-desc">
+                Jump directly into any of our <strong>{PROBLEM_BANK.length}</strong> coding challenges.
+                No room codes, no second participant, and no hiring verdicts — just focused learning.
+              </p>
+
+              <div className="solo-quick-grid">
+                <button
+                  type="button"
+                  className="solo-quick-btn"
+                  onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}
+                >
+                  <strong>{lastSoloProblem ? 'Continue Practice' : 'Start First Problem'}</strong>
+                  <span>{lastSoloProblem ? lastSoloProblem.title : PROBLEM_BANK[0].title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="solo-quick-btn"
+                  onClick={() => onOpenSoloPractice(PROBLEM_BANK[Math.floor(Math.random() * PROBLEM_BANK.length)].id)}
+                >
+                  <strong>Random Challenge</strong>
+                  <span>Pick a surprise DSA problem</span>
+                </button>
+                <button type="button" className="solo-quick-btn" onClick={onOpenSql}>
+                  <strong>SQL Practice Lab</strong>
+                  <span>In-browser SQLite challenges</span>
+                </button>
+                <button type="button" className="solo-quick-btn" onClick={onOpenPractice}>
+                  <strong>Placement Quiz</strong>
+                  <span>40 timed CS &amp; aptitude MCQs</span>
+                </button>
+                <button type="button" className="solo-quick-btn" onClick={onOpenVisualizer}>
+                  <strong>Algorithm Visualizer</strong>
+                  <span>Step through 10 algorithms</span>
+                </button>
+                <button type="button" className="solo-quick-btn" onClick={onOpenDashboard}>
+                  <strong>Progress Dashboard</strong>
+                  <span>Real streaks, submissions &amp; notes</span>
+                </button>
+              </div>
+
+              <div className="create-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <ShieldCheck size={13} /> Need to conduct a live interview?
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => onSwitchWorkspace('interviewer')}
+                >
+                  Switch to Interviewer
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form id="create-room-form" onSubmit={handleCreate} className="create-card">
             <div className="create-head">
               <h2>Create Interview Room</h2>
               <span className="chip-green">Private Host</span>
@@ -535,6 +690,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               Every candidate gets an isolated workspace. Only you can change problems, control the timer, or view private scorecards.
             </div>
           </form>
+          )}
         </section>
 
         {/* Problem Bank */}
@@ -542,7 +698,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="section-head">
             <div>
               <h2>Coding Challenge Library ({PROBLEM_BANK.length} Problems)</h2>
-              <p>Filter by difficulty or pattern. Click any challenge to launch a timed practice or interview room.</p>
+              <p>
+                {isCandidateMode
+                  ? 'Filter by difficulty or pattern. Click any challenge to open your private Solo Practice workspace — no interview room created.'
+                  : 'Filter by difficulty or pattern. Click any challenge to create a live interview room, or use Solo Practice.'}
+              </p>
             </div>
           </div>
           <div className="problem-filter-row">
@@ -617,11 +777,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     role="button"
                     tabIndex={0}
                     className="problem-card"
-                    onClick={() => !creating && handleCreateProblemRoom(p.id, p.title, p.timeLimitMin)}
+                    onClick={() => {
+                      if (isCandidateMode) {
+                        onOpenSoloPractice(p.id);
+                      } else if (!creating) {
+                        handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        if (!creating) handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
+                        if (isCandidateMode) {
+                          onOpenSoloPractice(p.id);
+                        } else if (!creating) {
+                          handleCreateProblemRoom(p.id, p.title, p.timeLimitMin);
+                        }
                       }
                     }}
                   >
@@ -645,7 +815,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </div>
                     </div>
                     <h3>{p.title}</h3>
-                    <div className="problem-cat">{p.category}</div>
+                    <div className="problem-card-foot">
+                      <span className="problem-cat">{p.category}</span>
+                      {!isCandidateMode ? (
+                        <button
+                          type="button"
+                          className="card-practice-pill"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSoloPractice(p.id);
+                          }}
+                          title="Open in private Solo Practice instead of creating a room"
+                        >
+                          Solo
+                        </button>
+                      ) : (
+                        <span className="card-practice-hint">Practice</span>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -653,12 +840,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </section>
 
-        {/* Private Custom Question Bank (Owner-scoped) */}
-        <CustomProblemsPanel
-          user={user}
-          onOpenAuth={onOpenAuth}
-          onLaunchRoom={onLaunchCreatedRoom}
-        />
+        {/* Private Custom Question Bank (Owner-scoped — Interviewer Workspace) */}
+        {!isCandidateMode && (
+          <CustomProblemsPanel
+            user={user}
+            onOpenAuth={onOpenAuth}
+            onLaunchRoom={onLaunchCreatedRoom}
+          />
+        )}
 
         {/* Sample Scorecards (Clearly separated from real user sessions) */}
         {sampleRooms.length > 0 && (
@@ -704,7 +893,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
         )}
 
-        {/* Private User Interview History */}
+        {/* Private User Interview History (Always shown in Interviewer mode; shown in Candidate mode only when rooms exist) */}
+        {(!isCandidateMode || myRooms.length > 0) && (
         <section id="history" className="home-section">
           <div className="section-head">
             <div>
@@ -803,6 +993,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         <footer className="home-footer">
           <FileText size={13} />

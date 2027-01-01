@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
-import type { Language, UserProfile } from '../shared/types';
+import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
 import { AiInterviewView } from './components/AiInterviewView';
 import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -10,6 +10,7 @@ import { HomeView } from './components/HomeView';
 import { InterviewRoom } from './components/InterviewRoom';
 import { PlacementView } from './components/PlacementView';
 import { ScheduleView } from './components/ScheduleView';
+import { SoloPracticeView } from './components/SoloPracticeView';
 import { SqlLabView } from './components/SqlLabView';
 import { VisualizerView } from './components/VisualizerView';
 
@@ -20,6 +21,7 @@ type AppRoute =
   | { page: 'dashboard' }
   | { page: 'visualizer' }
   | { page: 'practice' }
+  | { page: 'solo-practice'; problemId: string }
   | { page: 'schedule' }
   | { page: 'sql' }
   | { page: 'coach' }
@@ -29,6 +31,8 @@ type AppRoute =
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  const pm = hash.match(/^#\/practice\/([A-Za-z0-9_-]+)/);
+  if (pm) return { page: 'solo-practice', problemId: decodeURIComponent(pm[1]) };
   if (hash.startsWith('#/practice')) return { page: 'practice' };
   if (hash.startsWith('#/schedule')) return { page: 'schedule' };
   if (hash.startsWith('#/sql')) return { page: 'sql' };
@@ -44,6 +48,24 @@ function parseRouteFromHash(hash: string): AppRoute {
     };
   }
   return { page: 'home' };
+}
+
+function getStoredWorkspace(): WorkspaceMode {
+  try {
+    const v = localStorage.getItem('codepair:workspace');
+    if (v === 'interviewer' || v === 'candidate') return v;
+  } catch {
+    // ignore
+  }
+  return 'candidate';
+}
+
+function setStoredWorkspace(mode: WorkspaceMode): void {
+  try {
+    localStorage.setItem('codepair:workspace', mode);
+  } catch {
+    // ignore
+  }
 }
 
 function getOrCreateCandidateId(roomId: string): string {
@@ -183,9 +205,27 @@ export default function App() {
   }, []);
 
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => getStoredWorkspace());
   const [userName, setUserName] = useState<string>(() => getStoredHostName());
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState<string>('');
+
+  const switchWorkspace = (mode: WorkspaceMode) => {
+    setWorkspaceMode(mode);
+    setStoredWorkspace(mode);
+  };
+
+  const handleAuthChange = (next: UserProfile | null) => {
+    setUser(next);
+    if (next) {
+      setUserName(next.name);
+      if (next.role === 'interviewer') {
+        switchWorkspace('interviewer');
+      } else if (next.role === 'candidate') {
+        switchWorkspace('candidate');
+      }
+    }
+  };
 
   useEffect(() => {
     applyTheme(theme);
@@ -209,6 +249,15 @@ export default function App() {
         if (d.user) {
           setUser(d.user);
           setUserName(d.user.name);
+          try {
+            if (!localStorage.getItem('codepair:workspace')) {
+              const preferred: WorkspaceMode = d.user.role === 'interviewer' ? 'interviewer' : 'candidate';
+              setWorkspaceMode(preferred);
+              setStoredWorkspace(preferred);
+            }
+          } catch {
+            // ignore
+          }
         }
       })
       .catch(() => {});
@@ -278,6 +327,16 @@ export default function App() {
   const navigatePractice = () => {
     window.location.hash = '#/practice';
     setRoute({ page: 'practice' });
+  };
+
+  const navigateSoloPractice = (problemId: string) => {
+    try {
+      localStorage.setItem('codepair:lastSoloProblem', problemId);
+    } catch {
+      // ignore
+    }
+    window.location.hash = `#/practice/${encodeURIComponent(problemId)}`;
+    setRoute({ page: 'solo-practice', problemId });
   };
 
   const navigateSchedule = () => {
@@ -425,10 +484,7 @@ export default function App() {
           initialMode={authMode}
           user={user}
           onClose={() => setAuthOpen(false)}
-          onAuthChange={(next) => {
-            setUser(next);
-            if (next) setUserName(next.name);
-          }}
+          onAuthChange={handleAuthChange}
         />
       </>
     );
@@ -443,26 +499,14 @@ export default function App() {
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenAuth={openAuth}
-          onPracticeProblem={(pId, title, durationMin) =>
-            handleCreateRoom({
-              title: `${title} Practice`,
-              candidateName: 'Candidate',
-              interviewerName: user?.name || userName || 'Interviewer',
-              problemId: pId,
-              language: 'javascript',
-              durationMin,
-            })
-          }
+          onPracticeProblem={(pId) => navigateSoloPractice(pId)}
         />
         <AuthModal
           open={authOpen}
           initialMode={authMode}
           user={user}
           onClose={() => setAuthOpen(false)}
-          onAuthChange={(next) => {
-            setUser(next);
-            if (next) setUserName(next.name);
-          }}
+          onAuthChange={handleAuthChange}
         />
       </>
     );
@@ -470,6 +514,29 @@ export default function App() {
 
   if (route.page === 'visualizer') {
     return <VisualizerView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
+  }
+
+  if (route.page === 'solo-practice') {
+    return (
+      <>
+        <SoloPracticeView
+          problemId={route.problemId}
+          user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onOpenAuth={openAuth}
+          onSelectProblem={navigateSoloPractice}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={handleAuthChange}
+        />
+      </>
+    );
   }
 
   if (route.page === 'practice') {
@@ -496,10 +563,7 @@ export default function App() {
           initialMode={authMode}
           user={user}
           onClose={() => setAuthOpen(false)}
-          onAuthChange={(next) => {
-            setUser(next);
-            if (next) setUserName(next.name);
-          }}
+          onAuthChange={handleAuthChange}
         />
       </>
     );
@@ -529,11 +593,14 @@ export default function App() {
       <HomeView
         user={user}
         theme={theme}
+        workspaceMode={workspaceMode}
+        onSwitchWorkspace={switchWorkspace}
         onCycleTheme={cycleTheme}
         onOpenAuth={openAuth}
         onOpenDashboard={navigateDashboard}
         onOpenVisualizer={navigateVisualizer}
         onOpenPractice={navigatePractice}
+        onOpenSoloPractice={navigateSoloPractice}
         onOpenSchedule={navigateSchedule}
         onOpenSql={navigateSql}
         onOpenAiInterview={navigateAiInterview}
@@ -551,10 +618,7 @@ export default function App() {
         initialMode={authMode}
         user={user}
         onClose={() => setAuthOpen(false)}
-        onAuthChange={(next) => {
-          setUser(next);
-          if (next) setUserName(next.name);
-        }}
+        onAuthChange={handleAuthChange}
       />
       <CommandPalette
         open={cmdOpen}
@@ -570,16 +634,20 @@ export default function App() {
           else navigateSchedule();
         }}
         onCycleTheme={cycleTheme}
-        onLaunchProblem={(pId, pTitle, durationMin) =>
-          handleCreateRoom({
-            title: `${pTitle} Practice`,
-            candidateName: 'Candidate',
-            interviewerName: user?.name || userName || 'Interviewer',
-            problemId: pId,
-            language: 'javascript',
-            durationMin,
-          }).catch(() => {})
-        }
+        onLaunchProblem={(pId, pTitle, durationMin) => {
+          if (workspaceMode === 'candidate') {
+            navigateSoloPractice(pId);
+          } else {
+            handleCreateRoom({
+              title: `${pTitle} Interview`,
+              candidateName: 'Candidate',
+              interviewerName: user?.name || userName || 'Interviewer',
+              problemId: pId,
+              language: 'javascript',
+              durationMin,
+            }).catch(() => {});
+          }
+        }}
       />
     </>
   );

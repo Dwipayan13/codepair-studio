@@ -603,3 +603,63 @@ export async function generateCommunicationFeedback(input: {
   }
   return callOpenAi(apiKey, status.model, promptText, 0.4);
 }
+
+export async function generatePracticeMentorReply(input: {
+  problemTitle: string;
+  problemPrompt: string;
+  language: string;
+  code: string;
+  question: string;
+  helpLevel: number;
+  personality: string;
+  explanationLanguage: string;
+  lastError?: string;
+  failedTests?: string;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message:
+        'AI Coding Mentor is not configured on this server. You can continue practicing freely without AI.',
+    };
+  }
+
+  const levelGuide: Record<number, string> = {
+    1: 'LEVEL 1 (Small Hint): Give ONLY one concise conceptual nudge. Do NOT reveal the algorithm name, pseudocode, or code solution.',
+    2: 'LEVEL 2 (Guided Thinking): Ask 1-2 targeted Socratic questions to help the student discover the next step themselves. No code solution.',
+    3: 'LEVEL 3 (Algorithm Guidance): Explain the high-level algorithm and data structure choice clearly, without writing the full implementation.',
+    4: 'LEVEL 4 (Pseudocode): Provide clear step-by-step pseudocode and complexity analysis, leaving the actual coding to the student.',
+    5: 'LEVEL 5 (Complete Solution): Provide a clean, complete solution in the requested language with explanation and Big-O time/space complexity.',
+  };
+
+  const clampedLevel = Math.max(1, Math.min(5, Math.floor(Number(input.helpLevel) || 1)));
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+
+  const promptText = [
+    `You are a ${input.personality || 'Friendly Senior Developer'} helping a student in Solo Coding Practice.`,
+    `Explanation Language: ${input.explanationLanguage || 'English'} (always keep programming keywords, identifiers, and code blocks in valid ${input.language}).`,
+    levelGuide[clampedLevel],
+    'Keep the response crisp, encouraging, well-formatted in Markdown, and under 280 words.',
+    '',
+    `Problem: ${input.problemTitle}`,
+    `Summary: ${input.problemPrompt.slice(0, 600)}`,
+    `Language: ${input.language}`,
+    input.lastError ? `Latest Error:\n${input.lastError.slice(0, 800)}` : '',
+    input.failedTests ? `Failed Test Info:\n${input.failedTests.slice(0, 800)}` : '',
+    '',
+    'Student Code:',
+    `\`\`\`${input.language}\n${input.code.slice(0, 6000)}\n\`\`\``,
+    '',
+    `Student Question: ${input.question.slice(0, 600)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.4);
+}
