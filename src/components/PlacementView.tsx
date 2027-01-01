@@ -8,12 +8,20 @@ import {
   XCircle,
 } from 'lucide-react';
 import { MCQ_BANK, MCQ_TOPICS, type McqTopic } from '../../shared/mcqs';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface PlacementViewProps {
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
 }
 
-export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
+export const PlacementView: React.FC<PlacementViewProps> = ({
+  theme,
+  onCycleTheme,
+  onBack,
+}) => {
   const [topic, setTopic] = useState<McqTopic | 'All'>('All');
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [submitted, setSubmitted] = useState(false);
@@ -69,6 +77,7 @@ export const PlacementView: React.FC<PlacementViewProps> = ({ onBack }) => {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
           {timerModeMin > 0 && !submitted && (
             <span className={`nav-pill ${secondsLeft < 60 ? 'warn' : ''}`}>
               <Clock size={12} /> {formatTimer(secondsLeft)}

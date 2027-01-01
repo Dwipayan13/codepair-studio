@@ -12,9 +12,13 @@ import {
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import type { Language, ScheduledInterview, UserProfile } from '../../shared/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface ScheduleViewProps {
   user: UserProfile | null;
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onLaunchRoom: (roomId: string, interviewerKey: string) => void;
@@ -22,6 +26,8 @@ interface ScheduleViewProps {
 
 export const ScheduleView: React.FC<ScheduleViewProps> = ({
   user,
+  theme,
+  onCycleTheme,
   onBack,
   onOpenAuth,
   onLaunchRoom,
@@ -122,6 +128,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           </div>
           <span className="brand-name">Schedule</span>
         </div>
+        <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
       </header>
 
       <main className="home-main">

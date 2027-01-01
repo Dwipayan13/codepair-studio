@@ -8,6 +8,8 @@ import {
   Play,
   RotateCcw,
 } from 'lucide-react';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 type AlgoKey =
   | 'bubble'
@@ -676,10 +678,16 @@ function buildDfsSteps(): GraphStep[] {
 }
 
 interface VisualizerViewProps {
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
 }
 
-export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
+export const VisualizerView: React.FC<VisualizerViewProps> = ({
+  theme,
+  onCycleTheme,
+  onBack,
+}) => {
   const [algo, setAlgo] = useState<AlgoKey>('quick');
   const [rawInput, setRawInput] = useState('38, 27, 43, 3, 9, 82, 10, 54');
   const [target, setTarget] = useState(43);
@@ -755,7 +763,11 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
             <span className="brand-name">Algorithm Visualizer</span>
           </div>
         </div>
-        <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
+        <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+      </header>
+
+      <main className="home-main">
+        <div className="filter-chips" style={{ flexWrap: 'wrap', marginBottom: 14 }}>
           {(Object.keys(ALGO_META) as AlgoKey[]).map((k) => (
             <button
               key={k}
@@ -767,9 +779,6 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
             </button>
           ))}
         </div>
-      </header>
-
-      <main className="home-main">
         <div className="history-card" style={{ padding: 20 }}>
           <div className="viz-head">
             <div>
@@ -808,28 +817,20 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({ onBack }) => {
                   const isCur = curGraph.current === node.id;
                   const isVis = curGraph.visited.includes(node.id);
                   const isFront = curGraph.frontier.includes(node.id);
-                  const fill = isCur
-                    ? '#38bdf8'
+                  const stateCls = isCur
+                    ? 'current'
                     : isVis
-                      ? '#10b981'
+                      ? 'visited'
                       : isFront
-                        ? '#a78bfa'
-                        : '#1e293b';
+                        ? 'frontier'
+                        : 'idle';
                   return (
-                    <g key={node.id}>
-                      <circle
-                        cx={node.x}
-                        cy={node.y}
-                        r={22}
-                        fill={fill}
-                        stroke="rgba(255,255,255,0.28)"
-                        strokeWidth={2}
-                      />
+                    <g key={node.id} className={`viz-node ${stateCls}`}>
+                      <circle cx={node.x} cy={node.y} r={22} strokeWidth={2} />
                       <text
                         x={node.x}
                         y={node.y + 5}
                         textAnchor="middle"
-                        fill="#f8fafc"
                         fontWeight={700}
                         fontSize={14}
                       >

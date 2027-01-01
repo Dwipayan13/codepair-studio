@@ -11,6 +11,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { SQL_PROBLEMS, type SqlProblem } from '../../shared/sqlProblems';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface QueryResult {
   columns: string[];
@@ -18,6 +20,8 @@ interface QueryResult {
 }
 
 interface SqlLabViewProps {
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
 }
 
@@ -27,7 +31,7 @@ function sameResults(a: QueryResult, b: QueryResult): boolean {
   return JSON.stringify(a.values) === JSON.stringify(b.values);
 }
 
-export const SqlLabView: React.FC<SqlLabViewProps> = ({ onBack }) => {
+export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onBack }) => {
   const [selectedId, setSelectedId] = useState(SQL_PROBLEMS[0].id);
   const [query, setQuery] = useState(SQL_PROBLEMS[0].starterQuery);
   const [result, setResult] = useState<QueryResult | null>(null);
@@ -116,9 +120,12 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ onBack }) => {
           </div>
           <span className="brand-name">SQL Practice Lab</span>
         </div>
-        <span className="nav-pill">
-          <DbIcon size={12} /> {engineReady ? 'SQLite WASM Ready (In-Browser)' : 'Loading SQLite...'}
-        </span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+          <span className="nav-pill">
+            <DbIcon size={12} /> {engineReady ? 'SQLite WASM Ready (In-Browser)' : 'Loading SQLite...'}
+          </span>
+        </div>
       </header>
 
       <main className="home-main">

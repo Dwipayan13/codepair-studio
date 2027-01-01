@@ -439,6 +439,8 @@ export default function App() {
       <>
         <DashboardView
           user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenAuth={openAuth}
           onPracticeProblem={(pId, title, durationMin) =>
@@ -467,11 +469,11 @@ export default function App() {
   }
 
   if (route.page === 'visualizer') {
-    return <VisualizerView onBack={navigateHome} />;
+    return <VisualizerView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
   if (route.page === 'practice') {
-    return <PlacementView onBack={navigateHome} />;
+    return <PlacementView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
   if (route.page === 'schedule') {
@@ -479,6 +481,8 @@ export default function App() {
       <>
         <ScheduleView
           user={user}
+          theme={theme}
+          onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenAuth={openAuth}
           onLaunchRoom={(id, key) => {
@@ -502,15 +506,22 @@ export default function App() {
   }
 
   if (route.page === 'sql') {
-    return <SqlLabView onBack={navigateHome} />;
+    return <SqlLabView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
   if (route.page === 'coach') {
-    return <CommunicationCoachView onBack={navigateHome} />;
+    return <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
   if (route.page === 'ai-interview') {
-    return <AiInterviewView onBack={navigateHome} onOpenCoach={navigateCoach} />;
+    return (
+      <AiInterviewView
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onOpenCoach={navigateCoach}
+      />
+    );
   }
 
   return (

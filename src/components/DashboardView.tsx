@@ -13,9 +13,13 @@ import {
 } from 'lucide-react';
 import { findProblem } from '../../shared/problems';
 import type { DashboardStats, UserProfile } from '../../shared/types';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface DashboardViewProps {
   user: UserProfile | null;
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onPracticeProblem: (problemId: string, title: string, durationMin: number) => void;
@@ -23,6 +27,8 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   user,
+  theme,
+  onCycleTheme,
   onBack,
   onOpenAuth,
   onPracticeProblem,
@@ -62,15 +68,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="brand-name">Dashboard</span>
           </div>
         </div>
-        {user ? (
-          <span className="nav-pill">
-            <User size={12} /> {user.name}
-          </span>
-        ) : (
-          <button type="button" className="btn primary sm" onClick={() => onOpenAuth('login')}>
-            Sign In
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+          {user ? (
+            <span className="nav-pill">
+              <User size={12} /> {user.name}
+            </span>
+          ) : (
+            <button type="button" className="btn primary sm" onClick={() => onOpenAuth('login')}>
+              Sign In
+            </button>
+          )}
+        </div>
       </header>
 
       <main className="home-main">

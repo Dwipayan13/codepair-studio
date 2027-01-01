@@ -9,8 +9,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MarkdownText } from './MarkdownText';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface CommunicationCoachViewProps {
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
 }
 
@@ -55,7 +59,11 @@ function getSpeechRecognitionCtor(): SpeechRecCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export const CommunicationCoachView: React.FC<CommunicationCoachViewProps> = ({ onBack }) => {
+export const CommunicationCoachView: React.FC<CommunicationCoachViewProps> = ({
+  theme,
+  onCycleTheme,
+  onBack,
+}) => {
   const [mode, setMode] = useState('Behavioral (STAR Method)');
   const [question, setQuestion] = useState(SAMPLE_QUESTIONS['Behavioral (STAR Method)']);
   const [answer, setAnswer] = useState('');
@@ -229,11 +237,14 @@ export const CommunicationCoachView: React.FC<CommunicationCoachViewProps> = ({ 
           </div>
           <span className="brand-name">Communication Coach</span>
         </div>
-        {modelTag && (
-          <span className="nav-pill">
-            <Sparkles size={12} /> {modelTag}
-          </span>
-        )}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+          {modelTag && (
+            <span className="nav-pill">
+              <Sparkles size={12} /> {modelTag}
+            </span>
+          )}
+        </div>
       </header>
 
       <main className="home-main">

@@ -12,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MarkdownText } from './MarkdownText';
+import type { ThemeMode } from '../App';
+import { ThemeToggle } from './ThemeToggle';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -30,6 +32,8 @@ interface ResumeProfile {
 }
 
 interface AiInterviewViewProps {
+  theme: ThemeMode;
+  onCycleTheme: () => void;
   onBack: () => void;
   onOpenCoach?: () => void;
 }
@@ -68,7 +72,12 @@ function splitLines(val: string): string[] {
     .filter(Boolean);
 }
 
-export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack, onOpenCoach }) => {
+export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
+  theme,
+  onCycleTheme,
+  onBack,
+  onOpenCoach,
+}) => {
   const [mode, setMode] = useState('Technical DSA');
   const [personality, setPersonality] = useState('Professional');
   const [difficulty, setDifficulty] = useState('Intermediate');
@@ -254,6 +263,7 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({ onBack, onOpen
           <span className="brand-name">AI Mock Interview</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
           {onOpenCoach && (
             <button type="button" className="btn sm" onClick={onOpenCoach}>
               <Sparkles size={13} /> STAR Coach

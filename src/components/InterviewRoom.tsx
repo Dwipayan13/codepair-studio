@@ -1401,7 +1401,7 @@ export const InterviewRoom: React.FC<InterviewRoomProps> = ({
               + File
             </button>
             {room.status === 'completed' && (
-              <span className="cursor-pill" style={{ color: '#86efac', borderColor: 'rgba(16,185,129,0.4)', background: 'rgba(16,185,129,0.12)' }}>
+              <span className="cursor-pill locked">
                 Read-Only Final Submission
               </span>
             )}
