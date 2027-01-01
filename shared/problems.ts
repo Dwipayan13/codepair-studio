@@ -1,6 +1,7 @@
 import { ADVANCED_PROBLEMS } from './advancedProblems.js';
 import { EXTRA_PROBLEMS } from './extraProblems.js';
 import { MORE_PROBLEMS } from './moreProblems.js';
+import { PHASE4_PROBLEMS } from './phase4Problems.js';
 import type { Problem } from './types';
 
 const CORE_PROBLEMS: Problem[] = [
@@ -681,6 +682,7 @@ export const PROBLEM_BANK: Problem[] = [
   ...EXTRA_PROBLEMS,
   ...MORE_PROBLEMS,
   ...ADVANCED_PROBLEMS,
+  ...PHASE4_PROBLEMS,
 ];
 
 export function findProblem(id: string): Problem {

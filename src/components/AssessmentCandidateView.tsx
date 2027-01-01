@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   Clock,
   Lock,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Play,
+  RotateCcw,
   Send,
   SkipForward,
   Trophy,
@@ -100,6 +103,16 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   const [removedMsg, setRemovedMsg] = useState<string | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [confirmSkip, setConfirmSkip] = useState(false);
+  const [editorFontSize, setEditorFontSize] = useState<number>(13.5);
+  const [wordWrap, setWordWrap] = useState<boolean>(false);
+  const [editorFullscreen, setEditorFullscreen] = useState<boolean>(false);
+  const [consoleTab, setConsoleTab] = useState<'tests' | 'custom' | 'console' | 'history'>('tests');
+  const [customArgsInput, setCustomArgsInput] = useState<string>('');
+  const [customExpectedInput, setCustomExpectedInput] = useState<string>('');
+  const [customErr, setCustomErr] = useState<string | null>(null);
+  const [customResult, setCustomResult] = useState<RunOutput | null>(null);
+  const [savedCases, setSavedCases] = useState<Array<{ id: string; argsJson: string; expectedJson: string }>>([]);
+  const [execHistory, setExecHistory] = useState<Array<{ id: string; mode: string; lang: Language; passed: number; total: number; durationMs: number; at: string }>>([]);
 
   useEffect(() => {
     const iv = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -297,10 +310,93 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
     }, 300);
   };
 
+  const currentProblemId = currentAttempt?.problemId ?? '';
+  useEffect(() => {
+    if (!currentProblemId) return;
+    const p = findProblem(currentProblemId);
+    const seed = p.testCases[0]?.args ?? [];
+    setCustomArgsInput(JSON.stringify(seed));
+    setCustomExpectedInput(p.testCases[0]?.expected !== undefined ? JSON.stringify(p.testCases[0].expected) : '');
+    setCustomErr(null);
+    setCustomResult(null);
+    try {
+      const raw = localStorage.getItem(`codepair:asmt-cases:${currentProblemId}`);
+      setSavedCases(raw ? JSON.parse(raw) : []);
+    } catch {
+      setSavedCases([]);
+    }
+  }, [currentProblemId]);
+
+  const executeCustomCase = async () => {
+    if (!currentAttempt) return;
+    setCustomErr(null);
+    let parsedArgs: unknown[];
+    try {
+      const val = JSON.parse(customArgsInput || '[]');
+      if (!Array.isArray(val)) throw new Error('Arguments must be a JSON array, e.g. [[2,7,11,15], 9].');
+      parsedArgs = val;
+    } catch (e) {
+      setCustomErr(e instanceof Error ? e.message : 'Invalid JSON arguments.');
+      return;
+    }
+    let hasExpected = false;
+    let parsedExpected: unknown = undefined;
+    if (customExpectedInput.trim()) {
+      try {
+        parsedExpected = JSON.parse(customExpectedInput);
+        hasExpected = true;
+      } catch {
+        setCustomErr('Expected output must be valid JSON (or leave blank to inspect output).');
+        return;
+      }
+    }
+    const baseProb = findProblem(currentAttempt.problemId);
+    const customProb = {
+      ...baseProb,
+      testCases: [{ label: 'Custom', args: parsedArgs, expected: hasExpected ? parsedExpected : null }],
+    };
+    setRunning(true);
+    try {
+      const res =
+        lang === 'javascript'
+          ? await runCodeLocally('javascript', localCode, participant?.displayName ?? 'Candidate', customProb)
+          : lang === 'python'
+            ? await runPythonInBrowser(localCode, participant?.displayName ?? 'Candidate', customProb)
+            : {
+                language: lang,
+                status: 'info' as const,
+                stdout: 'Remote Java execution runs when configured on the server.',
+                stderr: '',
+                durationMs: 0,
+                ranBy: participant?.displayName ?? 'Candidate',
+                ranAt: new Date().toISOString(),
+                passedCount: 0,
+                totalCount: 0,
+                tests: [],
+              };
+      setCustomResult(res);
+      setExecHistory((prev) => [
+        {
+          id: `${Date.now()}`,
+          mode: 'Custom',
+          lang,
+          passed: hasExpected ? (res.passedCount ?? 0) : 0,
+          total: hasExpected ? 1 : 0,
+          durationMs: Math.round((res.durationMs ?? 0) * 10) / 10,
+          at: new Date().toLocaleTimeString(),
+        },
+        ...prev.slice(0, 19),
+      ]);
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const executeCandidate = async (mode: 'run' | 'tests') => {
     if (!currentAttempt) return;
     setRunning(true);
     setOutput(null);
+    setConsoleTab(mode === 'run' ? 'console' : 'tests');
     const problem = mode === 'tests' ? findProblem(currentAttempt.problemId) : undefined;
     const codeSnapshot = localCode;
     try {
@@ -323,6 +419,18 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               };
       setOutput(res);
       setOutputFromCode(codeSnapshot);
+      setExecHistory((prev) => [
+        {
+          id: `${Date.now()}`,
+          mode: mode === 'tests' ? 'Tests' : 'Run',
+          lang,
+          passed: res.passedCount ?? 0,
+          total: res.totalCount ?? 0,
+          durationMs: Math.round((res.durationMs ?? 0) * 10) / 10,
+          at: new Date().toLocaleTimeString(),
+        },
+        ...prev.slice(0, 19),
+      ]);
       if (mode === 'tests') {
         sockRef.current?.emit('asmt:cand_code', {
           language: lang,
@@ -657,9 +765,9 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
           </div>
         </section>
 
-        <section className="pane editor-pane">
-          <div className="editor-toolbar">
-            <div className="editor-toolbar-left">
+        <section className={`pane editor-pane ${editorFullscreen ? 'editor-fullscreen' : ''}`}>
+          <div className="editor-toolbar" style={{ flexWrap: 'wrap', gap: 6 }}>
+            <div className="editor-toolbar-left" style={{ flexWrap: 'wrap', gap: 6 }}>
               <select
                 className="input sm-select"
                 value={lang}
@@ -674,7 +782,47 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               >
                 {asmt.settings.allowedLanguages.map((l) => <option key={l} value={l}>{l}</option>)}
               </select>
+              <span className="lang-pill" title="Execution engine mode">
+                {lang === 'javascript' ? 'Live JS' : lang === 'python' ? 'Live Pyodide' : 'Remote Exec'}
+              </span>
               <span className="lang-pill">{currentAttempt.marks} Marks</span>
+              <select
+                className="input sm-select"
+                value={editorFontSize}
+                onChange={(e) => setEditorFontSize(Number(e.target.value))}
+                aria-label="Editor font size"
+                title="Font size"
+              >
+                {[12, 13.5, 15, 17, 19].map((sz) => <option key={sz} value={sz}>{sz}px</option>)}
+              </select>
+              <button
+                type="button"
+                className={`btn sm ${wordWrap ? 'primary' : ''}`}
+                onClick={() => setWordWrap((v) => !v)}
+                title="Toggle word wrap"
+              >
+                Wrap
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  const starter = problem.starterCode[lang] ?? '';
+                  setLocalCode(starter);
+                  syncCode(lang, starter);
+                }}
+                title="Reset current language starter code"
+              >
+                <RotateCcw size={12} />
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => setEditorFullscreen((v) => !v)}
+                title={editorFullscreen ? 'Exit editor fullscreen' : 'Expand editor'}
+              >
+                {editorFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              </button>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" className="btn sm" disabled={running} onClick={() => executeCandidate('run')}>
@@ -689,6 +837,9 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
             <CodeEditor
               value={localCode}
               language={lang}
+              fontSize={editorFontSize}
+              wordWrap={wordWrap}
+              onRunShortcut={() => executeCandidate('tests')}
               onChange={(next) => {
                 setLocalCode(next);
                 syncCode(lang, next);
@@ -696,39 +847,137 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
             />
           </div>
           <div className="console-pane">
-            <div className="console-head">
-              <strong>Sample Test Results</strong>
-              {output && (output.totalCount ?? 0) > 0 && (
+            <div className="console-head" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className={`btn sm ${consoleTab === 'tests' ? 'primary' : ''}`} onClick={() => setConsoleTab('tests')}>
+                  Tests
+                </button>
+                <button type="button" className={`btn sm ${consoleTab === 'custom' ? 'primary' : ''}`} onClick={() => setConsoleTab('custom')}>
+                  Custom Input
+                </button>
+                <button type="button" className={`btn sm ${consoleTab === 'console' ? 'primary' : ''}`} onClick={() => setConsoleTab('console')}>
+                  Console
+                </button>
+                <button type="button" className={`btn sm ${consoleTab === 'history' ? 'primary' : ''}`} onClick={() => setConsoleTab('history')}>
+                  History ({execHistory.length})
+                </button>
+              </div>
+              {output && (output.totalCount ?? 0) > 0 && consoleTab === 'tests' && (
                 <span className={`test-summary-pill ${(output.passedCount ?? 0) === (output.totalCount ?? 0) ? 'pass' : 'fail'}`}>
-                  {output.passedCount ?? 0}/{output.totalCount ?? 0} Passed
+                  {output.passedCount ?? 0}/{output.totalCount ?? 0} Passed • {Math.round(output.durationMs)}ms
                 </span>
               )}
             </div>
             <div className="console-scroll">
-              {output && outputFromCode !== null && outputFromCode !== localCode && (
-                <div className="form-hint" style={{ marginBottom: 8 }}>
-                  Code modified since last test run — results below are from an earlier version.
-                </div>
-              )}
-              {output && output.tests && output.tests.length > 0 ? (
+              {consoleTab === 'tests' && (
                 <>
-                  {(output.passedCount ?? 0) === (output.totalCount ?? 0) && (
+                  {output && outputFromCode !== null && outputFromCode !== localCode && (
                     <div className="form-hint" style={{ marginBottom: 8 }}>
-                      All sample test cases passed! You can submit your solution or continue improving it.
+                      Code modified since last test run — results below are from an earlier version.
                     </div>
                   )}
-                  <div className="test-grid">
-                    {output.tests.map((tc, i) => (
-                      <div key={i} className={`test-card ${tc.passed ? 'pass' : 'fail'}`}>
-                        <div className="test-card-head"><span>Test {i + 1}</span><span>{tc.passed ? 'PASS' : 'FAIL'}</span></div>
-                        <div className="test-kv"><strong>Exp:</strong> {tc.expectedText}</div>
-                        <div className="test-kv"><strong>Got:</strong> {tc.actualText}</div>
+                  {output && output.tests && output.tests.length > 0 ? (
+                    <>
+                      {(output.passedCount ?? 0) === (output.totalCount ?? 0) && (
+                        <div className="form-hint" style={{ marginBottom: 8 }}>
+                          All sample test cases passed! You can submit your solution or continue improving it.
+                        </div>
+                      )}
+                      <div className="test-grid">
+                        {output.tests.map((tc, i) => (
+                          <div key={i} className={`test-card ${tc.passed ? 'pass' : 'fail'}`}>
+                            <div className="test-card-head"><span>Test {i + 1}</span><span>{tc.passed ? 'PASS' : 'FAIL'}</span></div>
+                            <div className="test-kv"><strong>Exp:</strong> <span className={!tc.passed ? 'diff-exp' : ''}>{tc.expectedText}</span></div>
+                            <div className="test-kv"><strong>Got:</strong> <span className={!tc.passed ? 'diff-got' : ''}>{tc.actualText}</span></div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <pre className="console-body">{output ? (output.stderr || output.stdout) : 'Run Tests as many times as you like before submitting.'}</pre>
+                  )}
+                </>
+              )}
+
+              {consoleTab === 'custom' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="field-row">
+                    <label className="field" style={{ flex: 2 }}>
+                      <span>Arguments JSON (array passed to {problem.entryFunction})</span>
+                      <input className="input mono" value={customArgsInput} onChange={(e) => setCustomArgsInput(e.target.value)} placeholder="[[2,7,11,15], 9]" />
+                    </label>
+                    <label className="field" style={{ flex: 1 }}>
+                      <span>Expected JSON (optional)</span>
+                      <input className="input mono" value={customExpectedInput} onChange={(e) => setCustomExpectedInput(e.target.value)} placeholder="[0,1]" />
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn primary sm" disabled={running} onClick={executeCustomCase}>
+                      <Play size={12} /> Run Custom Case
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => {
+                        const next = [{ id: `${Date.now()}`, argsJson: customArgsInput, expectedJson: customExpectedInput }, ...savedCases.slice(0, 7)];
+                        setSavedCases(next);
+                        try { localStorage.setItem(`codepair:asmt-cases:${currentAttempt.problemId}`, JSON.stringify(next)); } catch { /* ignore */ }
+                      }}
+                    >
+                      Save Case Locally
+                    </button>
+                  </div>
+                  {customErr && <div className="form-error">{customErr}</div>}
+                  {customResult && (
+                    <div className={`test-card ${customExpectedInput.trim() ? ((customResult.passedCount ?? 0) === 1 ? 'pass' : 'fail') : ''}`}>
+                      <div className="test-card-head">
+                        <span>Custom Output ({Math.round(customResult.durationMs)}ms)</span>
+                        {customExpectedInput.trim() && <span>{(customResult.passedCount ?? 0) === 1 ? 'PASS' : 'FAIL'}</span>}
+                      </div>
+                      {customResult.tests?.[0] && (
+                        <>
+                          {customExpectedInput.trim() && <div className="test-kv"><strong>Exp:</strong> <span className={(customResult.passedCount ?? 0) === 0 ? 'diff-exp' : ''}>{customResult.tests[0].expectedText}</span></div>}
+                          <div className="test-kv"><strong>Got:</strong> <span className={customExpectedInput.trim() && (customResult.passedCount ?? 0) === 0 ? 'diff-got' : ''}>{customResult.tests[0].actualText}</span></div>
+                        </>
+                      )}
+                      {customResult.stderr && <pre className="console-body" style={{ color: 'var(--bad)', marginTop: 6 }}>{customResult.stderr}</pre>}
+                    </div>
+                  )}
+                  {savedCases.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Saved Personal Test Cases (private to your browser):</div>
+                      {savedCases.map((sc) => (
+                        <div key={sc.id} className="dash-mini-row">
+                          <span className="mono" style={{ fontSize: 11.5 }}>{sc.argsJson}{sc.expectedJson ? ` -> ${sc.expectedJson}` : ''}</span>
+                          <button type="button" className="btn sm" onClick={() => { setCustomArgsInput(sc.argsJson); setCustomExpectedInput(sc.expectedJson); }}>Load</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {consoleTab === 'console' && (
+                <pre className="console-body">
+                  {output ? (output.stderr ? `STDERR:\n${output.stderr}\n\n${output.stdout}` : output.stdout || '(no console output)') : 'Press Run Code to inspect stdout / stderr.'}
+                </pre>
+              )}
+
+              {consoleTab === 'history' && (
+                execHistory.length === 0 ? (
+                  <div className="notes-empty">No runs yet in this session.</div>
+                ) : (
+                  <div className="dash-mini-list">
+                    {execHistory.map((h) => (
+                      <div key={h.id} className="dash-mini-row">
+                        <span className="mono" style={{ fontSize: 12 }}>
+                          <strong>{h.mode}</strong> • {h.lang} • {h.total > 0 ? `${h.passed}/${h.total}` : 'console'} • {h.durationMs}ms
+                        </span>
+                        <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{h.at}</span>
                       </div>
                     ))}
                   </div>
-                </>
-              ) : (
-                <pre className="console-body">{output ? (output.stderr || output.stdout) : 'Run Tests as many times as you like before submitting.'}</pre>
+                )
               )}
             </div>
           </div>

@@ -335,3 +335,26 @@
   border: 1px solid var(--border);
   background: var(--surface-2);
 }
+
+/* Phase 4: Editor fullscreen & test output diff highlighting */
+.editor-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg);
+  height: 100vh !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+}
+
+.diff-exp {
+  background: rgba(16, 185, 129, 0.18);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.diff-got {
+  background: rgba(239, 68, 68, 0.22);
+  padding: 1px 4px;
+  border-radius: 4px;
+}

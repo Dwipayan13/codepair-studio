@@ -104,15 +104,13 @@ process.stdin.on('end', () => {
         if (isLru) {
           const LruCls = vm.runInContext('typeof LRUCache === "function" ? LRUCache : null', ctx, { timeout: 200 });
           if (!LruCls) throw new Error('Class LRUCache is not defined.');
-          const [ops, argsList] = tc.args;
+          const [capacity, ops] = tc.args;
           const out = [];
-          let obj = null;
-          for (let i = 0; i < ops.length; i++) {
-            const op = ops[i];
-            const a = argsList[i];
-            if (op === 'LRUCache') { obj = new LruCls(...a); out.push(null); }
-            else if (op === 'put') { obj.put(...a); out.push(null); }
-            else if (op === 'get') { out.push(obj.get(...a)); }
+          const obj = new LruCls(capacity);
+          for (const step of ops) {
+            const op = step[0];
+            if (op === 'put') { obj.put(step[1], step[2]); out.push(null); }
+            else if (op === 'get') { out.push(obj.get(step[1])); }
           }
           actual = out;
         } else {
