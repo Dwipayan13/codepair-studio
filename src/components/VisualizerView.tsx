@@ -13,11 +13,15 @@ import { ThemeToggle } from './ThemeToggle';
 
 type AlgoKey =
   | 'bubble'
+  | 'cocktail'
   | 'selection'
   | 'insertion'
   | 'merge'
   | 'quick'
+  | 'heap'
+  | 'linear'
   | 'binary'
+  | 'kadane'
   | 'sliding'
   | 'twopointer'
   | 'bfs'
@@ -136,7 +140,122 @@ const ALGO_META: Record<
     space: 'O(V)',
     desc: 'Explores deeply along each branch from A before backtracking using a Stack.',
   },
+  heap: {
+    name: 'Heap Sort',
+    time: 'O(n log n)',
+    space: 'O(1)',
+    desc: 'Builds a max-heap in place and repeatedly extracts the largest root to the sorted suffix.',
+  },
+  cocktail: {
+    name: 'Cocktail Sort',
+    time: 'O(n²)',
+    space: 'O(1)',
+    desc: 'Bidirectional Bubble Sort that sweeps left-to-right then right-to-left each pass.',
+  },
+  kadane: {
+    name: 'Kadane Max Subarray',
+    time: 'O(n)',
+    space: 'O(1)',
+    desc: 'Scans once to track the contiguous subarray achieving the maximum running sum.',
+  },
+  linear: {
+    name: 'Linear Search',
+    time: 'O(n)',
+    space: 'O(1)',
+    desc: 'Checks each element sequentially until the target value is found or the array ends.',
+  },
 };
+
+function buildHeapSteps(input: number[]): AlgoStep[] {
+  const arr = input.slice();
+  const n = arr.length;
+  const steps: AlgoStep[] = [];
+  const sorted: number[] = [];
+  let comparisons = 0, swaps = 0;
+  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons, swaps, message: 'Starting Heap Sort (build max-heap).' });
+  const heapify = (size: number, i: number) => {
+    let largest = i;
+    const l = 2 * i + 1, r = 2 * i + 2;
+    if (l < size) { comparisons++; if (arr[l] > arr[largest]) largest = l; }
+    if (r < size) { comparisons++; if (arr[r] > arr[largest]) largest = r; }
+    if (largest !== i) {
+      [arr[i], arr[largest]] = [arr[largest], arr[i]]; swaps++;
+      steps.push({ array: arr.slice(), active: [i, largest], sorted: sorted.slice(), comparisons, swaps, message: `Sifted down: swapped index ${i} and ${largest}.` });
+      heapify(size, largest);
+    }
+  };
+  for (let i = Math.floor(n / 2) - 1; i >= 0; i--) heapify(n, i);
+  for (let end = n - 1; end > 0; end--) {
+    [arr[0], arr[end]] = [arr[end], arr[0]]; swaps++;
+    sorted.push(end);
+    steps.push({ array: arr.slice(), active: [0, end], sorted: sorted.slice(), comparisons, swaps, message: `Extracted max ${arr[end]} to index ${end}.` });
+    heapify(end, 0);
+  }
+  sorted.push(0);
+  steps.push({ array: arr.slice(), active: [], sorted, comparisons, swaps, message: `Heap Sort complete: [${arr.join(', ')}].` });
+  return steps;
+}
+
+function buildCocktailSteps(input: number[]): AlgoStep[] {
+  const arr = input.slice();
+  const steps: AlgoStep[] = [];
+  const sorted: number[] = [];
+  let comparisons = 0, swaps = 0, start = 0, end = arr.length - 1, swapped = true;
+  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons, swaps, message: 'Starting Cocktail Shaker Sort.' });
+  while (swapped && start < end) {
+    swapped = false;
+    for (let i = start; i < end; i++) {
+      comparisons++;
+      if (arr[i] > arr[i + 1]) {
+        [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]; swaps++; swapped = true;
+        steps.push({ array: arr.slice(), active: [i, i + 1], sorted: sorted.slice(), comparisons, swaps, message: `Forward swap at ${i} & ${i + 1}.` });
+      }
+    }
+    sorted.push(end--);
+    if (!swapped) break;
+    swapped = false;
+    for (let i = end; i > start; i--) {
+      comparisons++;
+      if (arr[i - 1] > arr[i]) {
+        [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; swaps++; swapped = true;
+        steps.push({ array: arr.slice(), active: [i - 1, i], sorted: sorted.slice(), comparisons, swaps, message: `Backward swap at ${i - 1} & ${i}.` });
+      }
+    }
+    sorted.push(start++);
+  }
+  steps.push({ array: arr.slice(), active: [], sorted: arr.map((_, i) => i), comparisons, swaps, message: `Cocktail Sort complete: [${arr.join(', ')}].` });
+  return steps;
+}
+
+function buildKadaneSteps(input: number[]): AlgoStep[] {
+  const arr = input.slice();
+  const steps: AlgoStep[] = [];
+  let cur = arr[0], best = arr[0], curStart = 0, bestL = 0, bestR = 0;
+  steps.push({ array: arr.slice(), active: [0], sorted: [0], comparisons: 0, swaps: 0, message: `Init cur=${cur}, best=${best} at index 0.` });
+  for (let i = 1; i < arr.length; i++) {
+    if (cur + arr[i] < arr[i]) { cur = arr[i]; curStart = i; } else { cur += arr[i]; }
+    if (cur > best) { best = cur; bestL = curStart; bestR = i; }
+    const active = Array.from({ length: i - curStart + 1 }, (_, k) => curStart + k);
+    const sorted = Array.from({ length: bestR - bestL + 1 }, (_, k) => bestL + k);
+    steps.push({ array: arr.slice(), active, sorted, comparisons: i, swaps: 0, message: `i=${i} (val=${arr[i]}): cur=${cur}, best=${best} ([${bestL}..${bestR}]).` });
+  }
+  return steps;
+}
+
+function buildLinearSteps(input: number[], target: number): AlgoStep[] {
+  const arr = input.slice();
+  const steps: AlgoStep[] = [];
+  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons: 0, swaps: 0, message: `Searching for ${target} linearly.` });
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] === target) {
+      steps.push({ array: arr.slice(), active: [i], sorted: [i], found: i, comparisons: i + 1, swaps: 0, message: `Found ${target} at index ${i}!` });
+      return steps;
+    }
+    steps.push({ array: arr.slice(), active: [i], sorted: [], comparisons: i + 1, swaps: 0, message: `arr[${i}] = ${arr[i]} != ${target}.` });
+  }
+  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons: arr.length, swaps: 0, message: `${target} not found in array.` });
+  return steps;
+}
 
 function buildBubbleSteps(input: number[]): AlgoStep[] {
   const arr = input.slice();
@@ -709,11 +828,15 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
 
   const arraySteps = useMemo(() => {
     if (algo === 'bubble') return buildBubbleSteps(numbers);
+    if (algo === 'cocktail') return buildCocktailSteps(numbers);
     if (algo === 'selection') return buildSelectionSteps(numbers);
     if (algo === 'insertion') return buildInsertionSteps(numbers);
     if (algo === 'merge') return buildMergeSteps(numbers);
     if (algo === 'quick') return buildQuickSteps(numbers);
+    if (algo === 'heap') return buildHeapSteps(numbers);
+    if (algo === 'linear') return buildLinearSteps(numbers, target);
     if (algo === 'binary') return buildBinarySteps(numbers, target);
+    if (algo === 'kadane') return buildKadaneSteps(numbers);
     if (algo === 'sliding') return buildSlidingWindowSteps(numbers, windowK);
     if (algo === 'twopointer') return buildTwoPointerSteps(numbers, target);
     return [];
@@ -938,7 +1061,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
                   title="Comma-separated numbers"
                 />
               )}
-              {(algo === 'binary' || algo === 'twopointer') && (
+              {(algo === 'binary' || algo === 'twopointer' || algo === 'linear') && (
                 <input
                   type="number"
                   className="input mono"

@@ -630,6 +630,67 @@ async function start() {
     res.json({ stats: db.getDashboardStats(user.id) });
   });
 
+  // --- Phase 8: Unified Real Notification Feed (zero fake alerts!) ---
+  app.get('/api/notifications', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to view notifications.' });
+      return;
+    }
+    const items: Array<{
+      id: string;
+      kind: 'schedule_soon' | 'mistake_reminder' | 'daily_goal' | 'assessment_active';
+      title: string;
+      detail: string;
+      href: string;
+      createdAt: string;
+    }> = [];
+    const now = Date.now();
+
+    // 1. Scheduled interviews within the next 48 hours
+    for (const s of db.listSchedules(user.id)) {
+      const ts = Date.parse(s.scheduledAt);
+      if (Number.isFinite(ts) && ts >= now - 3600_000 && ts <= now + 48 * 3600_000) {
+        items.push({
+          id: `sch-${s.id}`,
+          kind: 'schedule_soon',
+          title: `Upcoming: ${s.title}`,
+          detail: `${new Date(s.scheduledAt).toLocaleString()} • ${s.durationMin}m (${s.language})`,
+          href: '#/schedule',
+          createdAt: s.scheduledAt,
+        });
+      }
+    }
+
+    // 2. Real unresolved failed attempts from SQLite
+    const stats = db.getDashboardStats(user.id);
+    for (const m of stats.frequentMistakes.slice(0, 3)) {
+      items.push({
+        id: `mst-${m.problemId}`,
+        kind: 'mistake_reminder',
+        title: `Retry: ${m.problemTitle}`,
+        detail: `${m.difficulty} • ${m.failCount} failed run(s) not yet accepted`,
+        href: `#/practice/${m.problemId}`,
+        createdAt: m.lastAttemptAt,
+      });
+    }
+
+    // 3. Daily practice nudge if 0 accepted today
+    if (stats.todaySolved === 0 && stats.totalProblems > stats.totalSolved) {
+      const next = stats.weakTopics[0]?.recommendedProblemId;
+      items.push({
+        id: 'goal-today',
+        kind: 'daily_goal',
+        title: 'Keep your streak going today',
+        detail: `No accepted solutions recorded today yet (current streak: ${stats.streakDays}d).`,
+        href: next ? `#/practice/${next}` : '#/roadmap',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    res.json({ notifications: items });
+  });
+
   app.post('/api/submissions', (req, res) => {
     const user = getSessionUserFromReq(req);
     if (!user) {

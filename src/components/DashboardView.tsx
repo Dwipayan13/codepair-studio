@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bell,
   Calendar,
   CheckCircle2,
   Clock,
@@ -68,6 +69,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [myRooms, setMyRooms] = useState<RoomSummary[]>([]);
   const [myAssessments, setMyAssessments] = useState<CandidateAssessmentHistory[]>([]);
   const [schedules, setSchedules] = useState<ScheduledInterview[]>([]);
+  const [notifications, setNotifications] = useState<Array<{ id: string; kind: string; title: string; detail: string; href: string; createdAt: string }>>([]);
   const [dailyGoal, setDailyGoal] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem('codepair:daily-goal'));
@@ -141,12 +143,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       fetch('/api/schedules', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : { schedules: [] }))
         .catch(() => ({ schedules: [] })),
+      fetch('/api/notifications', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : { notifications: [] }))
+        .catch(() => ({ notifications: [] })),
     ])
-      .then(([d, r, a, s]) => {
+      .then(([d, r, a, s, n]) => {
         setStats(d.stats);
         setMyRooms((r.rooms ?? []).filter((room: RoomSummary) => !room.isSample));
         setMyAssessments(a.history ?? []);
         setSchedules(s.schedules ?? []);
+        setNotifications(n.notifications ?? []);
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load dashboard.'))
       .finally(() => setLoading(false));
@@ -397,6 +403,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Notifications & Action Feed */}
+            {notifications.length > 0 && (
+              <div className="history-card dash-box" style={{ marginTop: 14 }}>
+                <div className="dash-box-title">
+                  <Bell size={15} style={{ color: 'var(--accent)' }} /> Action Feed ({notifications.length})
+                </div>
+                <div className="dash-mini-list">
+                  {notifications.map((n) => (
+                    <div key={n.id} className="dash-mini-row">
+                      <div>
+                        <strong style={{ fontSize: 13 }}>{n.title}</strong>
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{n.detail}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => {
+                          window.location.hash = n.href;
+                        }}
+                      >
+                        Open <ArrowRight size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* AI Personal Coding Coach */}
             <div className="history-card dash-box" style={{ marginTop: 14 }}>

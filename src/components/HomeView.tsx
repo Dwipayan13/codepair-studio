@@ -574,7 +574,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenVisualizer}>
                   <strong>Algorithm Visualizer</strong>
-                  <span>Step through 10 algorithms</span>
+                  <span>Step through 14 algorithms</span>
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenDashboard}>
                   <strong>Progress Dashboard</strong>

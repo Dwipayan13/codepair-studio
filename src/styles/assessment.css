@@ -358,3 +358,54 @@
   padding: 1px 4px;
   border-radius: 4px;
 }
+
+/* Phase 8: Mobile responsive polish (320px - 640px) */
+@media (max-width: 640px) {
+  .cls-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .cls-topbar-left,
+  .cls-topbar-right {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .cls-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-two-col,
+  .roadmap-meta-grid,
+  .field-row,
+  .asmt-lobby-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .heatmap-grid {
+    gap: 2px;
+    overflow-x: auto;
+  }
+
+  .history-table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .modal-card {
+    max-width: calc(100vw - 24px) !important;
+    padding: 14px;
+  }
+
+  .roadmap-step-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .cls-kpi-strip {
+    grid-template-columns: 1fr;
+  }
+}
