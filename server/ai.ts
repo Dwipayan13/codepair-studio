@@ -859,7 +859,7 @@ export async function generateVisualizerTutorReply(input: {
   }
   const apiKey = (process.env.AI_API_KEY ?? '').trim();
   const promptText = [
-    'You are an encouraging, crystal-clear algorithms tutor inside CodePair Studio Algorithm Visualizer 2.0.',
+    'You are an encouraging, crystal-clear algorithms tutor inside CodePair Studio Algorithm Visualizer.',
     input.tutorLang ? `Respond in ${input.tutorLang} (keep code identifiers & Big-O notation in English).` : '',
     'Ground your explanation STRICTLY in the exact current execution step & variable values below.',
     'Keep it concise, beginner-friendly, well-formatted in Markdown, and under 220 words.',

@@ -391,7 +391,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
             <ArrowLeft size={14} /> Home
           </button>
           <div className="brand-icon"><Code2 size={17} /></div>
-          <strong style={{ fontSize: 15 }}>Algorithm Visualizer 2.0</strong>
+          <strong style={{ fontSize: 15 }}>Algorithm Visualizer</strong>
           <span className="lang-pill">{completed.length}/{ALGO_KEYS.length} Completed</span>
         </div>
         <div className="vz2-top-right">
