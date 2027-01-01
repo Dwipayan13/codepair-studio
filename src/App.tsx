@@ -482,6 +482,11 @@ export default function App() {
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}
+        onLaunchCreatedRoom={(id, key) => {
+          setStoredKey(id, key);
+          if (user?.name) setUserName(user.name);
+          navigateRoom(id);
+        }}
       />
       <AuthModal
         open={authOpen}

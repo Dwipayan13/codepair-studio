@@ -23,7 +23,10 @@ All core features run completely free on Render with zero paid subscriptions. Op
 > **Note (2026+):** RapidAPI Judge0 CE removed its \$0/month tier (Basic is pay-per-use), public `ce.judge0.com` is unreliable (`502`), and public `emkc.org` Piston is whitelist-only. JavaScript and Python 3 already run **100% live and free in-browser** with zero API keys.
 
 If you want compiled languages (Java, C, C++, Go, Rust) remotely:
-- **Option 1 (No card, free quota):** Use **JDoodle API** (~20 free runs/day) or **OnlineCompiler.io** (free monthly developer quota).
+- **Option 1 (No card, free quota):** Use **JDoodle API** (~20 free runs/day) — set:
+  - `EXECUTION_PROVIDER=jdoodle`
+  - `EXECUTION_API_KEY=<clientId>:<clientSecret>` (leave `EXECUTION_API_URL` blank or use `https://api.jdoodle.com/v1/execute`)
+  - Or **OnlineCompiler.io** (free monthly developer quota).
 - **Option 2 (Unlimited free, self-hosted):** Run open-source **Piston** or **Judge0 CE** in Docker on your own machine/free VM and point Render at:
   - `EXECUTION_PROVIDER=piston` (or `judge0`)
   - `EXECUTION_API_URL=<your-hosted-url>`

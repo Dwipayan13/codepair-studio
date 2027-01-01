@@ -599,6 +599,81 @@ async function start() {
     res.json({ problems: PROBLEM_BANK });
   });
 
+  // --- Private Custom Question Bank (Owner-Scoped) ---
+  app.get('/api/custom-problems', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to manage your private question bank.' });
+      return;
+    }
+    res.json({ items: db.listCustomProblems(user.id) });
+  });
+
+  app.post('/api/custom-problems', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const { title, difficulty, category, prompt, durationMin } = req.body ?? {};
+    const cleanTitle = String(title ?? '').trim().slice(0, 100);
+    const cleanPrompt = String(prompt ?? '').trim().slice(0, 4000);
+    if (!cleanTitle || cleanPrompt.length < 10) {
+      res.status(400).json({ error: 'Title and a detailed prompt (min 10 chars) are required.' });
+      return;
+    }
+    const item = db.createCustomProblem({
+      ownerUserId: user.id,
+      title: cleanTitle,
+      difficulty: String(difficulty ?? 'Medium') as 'Easy' | 'Medium' | 'Hard',
+      category: String(category ?? 'Custom').trim().slice(0, 40) || 'Custom',
+      prompt: cleanPrompt,
+      durationMin: Number(durationMin) || 30,
+    });
+    res.status(201).json({ item });
+  });
+
+  app.post('/api/custom-problems/:id/launch', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const item = db.getCustomProblem(req.params.id);
+    if (!item || item.ownerUserId !== user.id) {
+      res.status(404).json({ error: 'Custom question not found.' });
+      return;
+    }
+    const record = db.createRoom({
+      title: item.title,
+      candidateName: 'Candidate',
+      interviewerName: user.name,
+      problemId: 'two-sum',
+      language: 'javascript',
+      durationMin: item.durationMin,
+      ownerUserId: user.id,
+    });
+    db.updateRoomFields(record.publicState.id, { customPrompt: item.prompt });
+    res.status(201).json({
+      room: { ...record.publicState, customPrompt: item.prompt, participants: [] },
+      interviewerKey: record.interviewerKey,
+    });
+  });
+
+  app.delete('/api/custom-problems/:id', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const deleted = db.deleteCustomProblem(req.params.id, user.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Custom question not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   app.get('/api/rooms', (req, res) => {
     const user = getSessionUserFromReq(req);
     const ownedKeys = parseOwnedKeys(req);

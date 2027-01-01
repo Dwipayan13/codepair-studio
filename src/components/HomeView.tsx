@@ -19,6 +19,7 @@ import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import { Language, RoomSummary, UserProfile, VERDICT_META } from '../../shared/types';
 import { getAllStoredKeys, getStoredKey, type ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CustomProblemsPanel } from './CustomProblemsPanel';
 
 interface HomeViewProps {
   user: UserProfile | null;
@@ -43,6 +44,7 @@ interface HomeViewProps {
   }) => Promise<void>;
   onJoinRoom: (roomId: string, name: string) => void;
   onOpenRoom: (roomId: string) => void;
+  onLaunchCreatedRoom: (roomId: string, interviewerKey: string) => void;
 }
 
 function formatDurationShort(sec: number | null): string {
@@ -67,6 +69,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
+  onLaunchCreatedRoom,
 }) => {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
@@ -605,6 +608,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           )}
         </section>
+
+        {/* Private Custom Question Bank (Owner-scoped) */}
+        <CustomProblemsPanel
+          user={user}
+          onOpenAuth={onOpenAuth}
+          onLaunchRoom={onLaunchCreatedRoom}
+        />
 
         {/* Sample Scorecards (Clearly separated from real user sessions) */}
         {sampleRooms.length > 0 && (

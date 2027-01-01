@@ -194,6 +194,18 @@ class DatabaseService {
         created_at TEXT NOT NULL,
         FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS custom_problems (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        category TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        duration_min INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
     `);
 
     // Safe migrations for pre-existing SQLite files
@@ -1378,6 +1390,114 @@ class DatabaseService {
     }
     stmt.free();
     return list;
+  }
+
+  // --- Private Custom Problem Bank ---
+  listCustomProblems(ownerUserId: string): Array<{
+    id: string;
+    ownerUserId: string;
+    title: string;
+    difficulty: Difficulty;
+    category: string;
+    prompt: string;
+    durationMin: number;
+    createdAt: string;
+  }> {
+    const stmt = this.db.prepare(
+      `SELECT id, owner_user_id, title, difficulty, category, prompt, duration_min, created_at
+       FROM custom_problems
+       WHERE owner_user_id = ?
+       ORDER BY created_at DESC`
+    );
+    stmt.bind([ownerUserId]);
+    const out: Array<{
+      id: string;
+      ownerUserId: string;
+      title: string;
+      difficulty: Difficulty;
+      category: string;
+      prompt: string;
+      durationMin: number;
+      createdAt: string;
+    }> = [];
+    while (stmt.step()) {
+      const r = stmt.get();
+      out.push({
+        id: String(r[0]),
+        ownerUserId: String(r[1]),
+        title: String(r[2]),
+        difficulty: String(r[3]) as Difficulty,
+        category: String(r[4]),
+        prompt: String(r[5]),
+        durationMin: Number(r[6]),
+        createdAt: String(r[7]),
+      });
+    }
+    stmt.free();
+    return out;
+  }
+
+  createCustomProblem(input: {
+    ownerUserId: string;
+    title: string;
+    difficulty: Difficulty;
+    category: string;
+    prompt: string;
+    durationMin: number;
+  }) {
+    const id = `cp-${crypto.randomBytes(6).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+    const diff: Difficulty =
+      input.difficulty === 'Easy' || input.difficulty === 'Hard' ? input.difficulty : 'Medium';
+    const dur = Math.max(5, Math.min(180, Math.round(Number(input.durationMin) || 30)));
+    this.db.run(
+      `INSERT INTO custom_problems (id, owner_user_id, title, difficulty, category, prompt, duration_min, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.ownerUserId, input.title, diff, input.category, input.prompt, dur, createdAt]
+    );
+    this.scheduleSave();
+    return {
+      id,
+      ownerUserId: input.ownerUserId,
+      title: input.title,
+      difficulty: diff,
+      category: input.category,
+      prompt: input.prompt,
+      durationMin: dur,
+      createdAt,
+    };
+  }
+
+  getCustomProblem(id: string) {
+    const stmt = this.db.prepare(
+      `SELECT id, owner_user_id, title, difficulty, category, prompt, duration_min, created_at
+       FROM custom_problems WHERE id = ?`
+    );
+    stmt.bind([id]);
+    if (!stmt.step()) {
+      stmt.free();
+      return null;
+    }
+    const r = stmt.get();
+    stmt.free();
+    return {
+      id: String(r[0]),
+      ownerUserId: String(r[1]),
+      title: String(r[2]),
+      difficulty: String(r[3]) as Difficulty,
+      category: String(r[4]),
+      prompt: String(r[5]),
+      durationMin: Number(r[6]),
+      createdAt: String(r[7]),
+    };
+  }
+
+  deleteCustomProblem(id: string, ownerUserId: string): boolean {
+    const existing = this.getCustomProblem(id);
+    if (!existing || existing.ownerUserId !== ownerUserId) return false;
+    this.db.run('DELETE FROM custom_problems WHERE id = ? AND owner_user_id = ?', [id, ownerUserId]);
+    this.scheduleSave();
+    return true;
   }
 }
 

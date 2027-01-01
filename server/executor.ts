@@ -41,6 +41,16 @@ const JUDGE0_IDS: Record<string, number> = {
   rust: 73,
 };
 
+const JDOODLE_LANGS: Record<string, { language: string; versionIndex: string }> = {
+  javascript: { language: 'nodejs', versionIndex: '4' },
+  python: { language: 'python3', versionIndex: '4' },
+  java: { language: 'java', versionIndex: '4' },
+  c: { language: 'c', versionIndex: '5' },
+  cpp: { language: 'cpp17', versionIndex: '1' },
+  go: { language: 'go', versionIndex: '4' },
+  rust: { language: 'rust', versionIndex: '4' },
+};
+
 export function getExecutionStatus(): {
   configured: boolean;
   provider: string | null;
@@ -48,7 +58,11 @@ export function getExecutionStatus(): {
 } {
   const provider = (process.env.EXECUTION_PROVIDER ?? '').trim().toLowerCase();
   const url = (process.env.EXECUTION_API_URL ?? '').trim();
-  const configured = Boolean((provider === 'piston' || provider === 'judge0') && url);
+  const apiKey = (process.env.EXECUTION_API_KEY ?? '').trim();
+  const configured =
+    provider === 'jdoodle'
+      ? Boolean(apiKey.includes(':'))
+      : Boolean((provider === 'piston' || provider === 'judge0') && url);
   return {
     configured,
     provider: configured ? provider : null,
@@ -58,7 +72,7 @@ export function getExecutionStatus(): {
 
 /**
  * Proxies non-JS code execution to a configured, isolated external runner
- * (Piston or Judge0). Never executes untrusted code on the main app server.
+ * (Piston, Judge0, or JDoodle). Never executes untrusted code on the main app server.
  */
 export async function executeRemotely(input: {
   language: Language;
@@ -69,7 +83,10 @@ export async function executeRemotely(input: {
   const baseUrl = (process.env.EXECUTION_API_URL ?? '').trim().replace(/\/+$/, '');
   const apiKey = (process.env.EXECUTION_API_KEY ?? '').trim();
 
-  if (!baseUrl || (provider !== 'piston' && provider !== 'judge0')) {
+  const isJdoodle = provider === 'jdoodle' && apiKey.includes(':');
+  const isHttpRunner = (provider === 'piston' || provider === 'judge0') && Boolean(baseUrl);
+
+  if (!isJdoodle && !isHttpRunner) {
     return {
       configured: false,
       provider: null,
@@ -80,7 +97,7 @@ export async function executeRemotely(input: {
       message:
         'Remote execution for ' +
         input.language.toUpperCase() +
-        ' is not configured on this server. Set EXECUTION_PROVIDER (piston or judge0) and EXECUTION_API_URL to enable live compilation & execution.',
+        ' is not configured on this server. Set EXECUTION_PROVIDER (piston, judge0, or jdoodle) and matching credentials to enable live compilation & execution.',
     };
   }
 
@@ -89,6 +106,64 @@ export async function executeRemotely(input: {
   const timeout = setTimeout(() => controller.abort(), 12000);
 
   try {
+    if (provider === 'jdoodle') {
+      const rt = JDOODLE_LANGS[input.language];
+      if (!rt) {
+        return {
+          configured: true,
+          provider,
+          verdict: 'Execution Service Unavailable',
+          stdout: '',
+          stderr: `Unsupported language for JDoodle: ${input.language}`,
+          durationMs: 0,
+        };
+      }
+      const sepIdx = apiKey.indexOf(':');
+      const clientId = apiKey.slice(0, sepIdx).trim();
+      const clientSecret = apiKey.slice(sepIdx + 1).trim();
+      const endpoint = baseUrl || 'https://api.jdoodle.com/v1/execute';
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          clientId,
+          clientSecret,
+          script: input.code,
+          stdin: input.stdin ?? '',
+          language: rt.language,
+          versionIndex: rt.versionIndex,
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`JDoodle HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as {
+        output?: string;
+        statusCode?: number;
+        cpuTime?: string | null;
+        isExecutionSuccess?: boolean;
+        isCompiled?: boolean;
+        error?: string;
+      };
+      const out = String(data.output ?? '');
+      const hasErr = Boolean(data.error) || data.isCompiled === false || data.isExecutionSuccess === false;
+      const verdict: ExecutionVerdict =
+        data.isCompiled === false
+          ? 'Compilation Error'
+          : hasErr
+            ? 'Runtime Error'
+            : 'Accepted';
+      return {
+        configured: true,
+        provider,
+        verdict,
+        stdout: hasErr ? '' : out,
+        stderr: hasErr ? data.error || out : '',
+        durationMs: data.cpuTime ? Math.round(parseFloat(data.cpuTime) * 1000) : Date.now() - t0,
+      };
+    }
+
     if (provider === 'piston') {
       const rt = PISTON_RUNTIMES[input.language];
       if (!rt) {
