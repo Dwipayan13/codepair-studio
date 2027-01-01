@@ -1,1193 +1,865 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
+  Copy,
+  HelpCircle,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   Play,
   RotateCcw,
+  Search,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Star,
 } from 'lucide-react';
+import { ALGO_CATALOG, ALGO_CATEGORIES, ALGO_KEYS, GRAPH_PRESETS } from '../visualizer/catalog';
+import { MARKER_META, buildTrace } from '../visualizer/engine';
+import type { AlgoCategory, AlgoDifficulty, AlgoKey, CodeLang, LearningMode } from '../visualizer/types';
+import { findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
+import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
-
-type AlgoKey =
-  | 'bubble'
-  | 'cocktail'
-  | 'selection'
-  | 'insertion'
-  | 'merge'
-  | 'quick'
-  | 'heap'
-  | 'linear'
-  | 'binary'
-  | 'kadane'
-  | 'sliding'
-  | 'twopointer'
-  | 'bfs'
-  | 'dfs';
-
-interface AlgoStep {
-  array: number[];
-  active: number[];
-  sorted: number[];
-  found?: number;
-  pivot?: number;
-  comparisons: number;
-  swaps: number;
-  message: string;
-}
-
-interface GraphStep {
-  current: string | null;
-  visited: string[];
-  frontier: string[]; // Queue for BFS, Stack for DFS
-  activeEdge: [string, string] | null;
-  message: string;
-}
-
-const GRAPH_NODES: Array<{ id: string; x: number; y: number }> = [
-  { id: 'A', x: 260, y: 40 },
-  { id: 'B', x: 130, y: 120 },
-  { id: 'C', x: 390, y: 120 },
-  { id: 'D', x: 65, y: 215 },
-  { id: 'E', x: 195, y: 215 },
-  { id: 'F', x: 325, y: 215 },
-  { id: 'G', x: 455, y: 215 },
-];
-
-const GRAPH_EDGES: Array<[string, string]> = [
-  ['A', 'B'],
-  ['A', 'C'],
-  ['B', 'D'],
-  ['B', 'E'],
-  ['C', 'F'],
-  ['C', 'G'],
-  ['E', 'F'],
-];
-
-const GRAPH_ADJ: Record<string, string[]> = {
-  A: ['B', 'C'],
-  B: ['D', 'E'],
-  C: ['F', 'G'],
-  D: [],
-  E: ['F'],
-  F: [],
-  G: [],
-};
-
-const ALGO_META: Record<
-  AlgoKey,
-  { name: string; time: string; space: string; desc: string }
-> = {
-  bubble: {
-    name: 'Bubble Sort',
-    time: 'O(n²)',
-    space: 'O(1)',
-    desc: 'Repeatedly compares adjacent elements and swaps them if out of order, bubbling the largest value to the end each pass.',
-  },
-  selection: {
-    name: 'Selection Sort',
-    time: 'O(n²)',
-    space: 'O(1)',
-    desc: 'Finds the minimum element from the unsorted region and swaps it into the front of that region on each pass.',
-  },
-  insertion: {
-    name: 'Insertion Sort',
-    time: 'O(n²)',
-    space: 'O(1)',
-    desc: 'Builds a sorted prefix one element at a time by shifting larger elements rightward until the current key fits.',
-  },
-  merge: {
-    name: 'Merge Sort',
-    time: 'O(n log n)',
-    space: 'O(n)',
-    desc: 'Divides the array recursively into halves and merges sorted halves stably back together.',
-  },
-  quick: {
-    name: 'Quick Sort',
-    time: 'O(n log n) avg',
-    space: 'O(log n)',
-    desc: 'Partitions the array around a pivot element so smaller values go left and larger values go right, then recurses.',
-  },
-  binary: {
-    name: 'Binary Search',
-    time: 'O(log n)',
-    space: 'O(1)',
-    desc: 'Halves a sorted search interval every step by comparing the target with the middle element.',
-  },
-  sliding: {
-    name: 'Sliding Window',
-    time: 'O(n)',
-    space: 'O(1)',
-    desc: 'Finds the maximum sum of any contiguous subarray of size k by sliding a fixed-width window across the array.',
-  },
-  twopointer: {
-    name: 'Two Pointers',
-    time: 'O(n)',
-    space: 'O(1)',
-    desc: 'Moves Left and Right pointers inward on a sorted array to find two elements summing to the target.',
-  },
-  bfs: {
-    name: 'Graph BFS',
-    time: 'O(V + E)',
-    space: 'O(V)',
-    desc: 'Explores vertices level-by-level from A using a FIFO Queue.',
-  },
-  dfs: {
-    name: 'Graph DFS',
-    time: 'O(V + E)',
-    space: 'O(V)',
-    desc: 'Explores deeply along each branch from A before backtracking using a Stack.',
-  },
-  heap: {
-    name: 'Heap Sort',
-    time: 'O(n log n)',
-    space: 'O(1)',
-    desc: 'Builds a max-heap in place and repeatedly extracts the largest root to the sorted suffix.',
-  },
-  cocktail: {
-    name: 'Cocktail Sort',
-    time: 'O(n²)',
-    space: 'O(1)',
-    desc: 'Bidirectional Bubble Sort that sweeps left-to-right then right-to-left each pass.',
-  },
-  kadane: {
-    name: 'Kadane Max Subarray',
-    time: 'O(n)',
-    space: 'O(1)',
-    desc: 'Scans once to track the contiguous subarray achieving the maximum running sum.',
-  },
-  linear: {
-    name: 'Linear Search',
-    time: 'O(n)',
-    space: 'O(1)',
-    desc: 'Checks each element sequentially until the target value is found or the array ends.',
-  },
-};
-
-function buildHeapSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const n = arr.length;
-  const steps: AlgoStep[] = [];
-  const sorted: number[] = [];
-  let comparisons = 0, swaps = 0;
-  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons, swaps, message: 'Starting Heap Sort (build max-heap).' });
-  const heapify = (size: number, i: number) => {
-    let largest = i;
-    const l = 2 * i + 1, r = 2 * i + 2;
-    if (l < size) { comparisons++; if (arr[l] > arr[largest]) largest = l; }
-    if (r < size) { comparisons++; if (arr[r] > arr[largest]) largest = r; }
-    if (largest !== i) {
-      [arr[i], arr[largest]] = [arr[largest], arr[i]]; swaps++;
-      steps.push({ array: arr.slice(), active: [i, largest], sorted: sorted.slice(), comparisons, swaps, message: `Sifted down: swapped index ${i} and ${largest}.` });
-      heapify(size, largest);
-    }
-  };
-  for (let i = Math.floor(n / 2) - 1; i >= 0; i--) heapify(n, i);
-  for (let end = n - 1; end > 0; end--) {
-    [arr[0], arr[end]] = [arr[end], arr[0]]; swaps++;
-    sorted.push(end);
-    steps.push({ array: arr.slice(), active: [0, end], sorted: sorted.slice(), comparisons, swaps, message: `Extracted max ${arr[end]} to index ${end}.` });
-    heapify(end, 0);
-  }
-  sorted.push(0);
-  steps.push({ array: arr.slice(), active: [], sorted, comparisons, swaps, message: `Heap Sort complete: [${arr.join(', ')}].` });
-  return steps;
-}
-
-function buildCocktailSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  const sorted: number[] = [];
-  let comparisons = 0, swaps = 0, start = 0, end = arr.length - 1, swapped = true;
-  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons, swaps, message: 'Starting Cocktail Shaker Sort.' });
-  while (swapped && start < end) {
-    swapped = false;
-    for (let i = start; i < end; i++) {
-      comparisons++;
-      if (arr[i] > arr[i + 1]) {
-        [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]; swaps++; swapped = true;
-        steps.push({ array: arr.slice(), active: [i, i + 1], sorted: sorted.slice(), comparisons, swaps, message: `Forward swap at ${i} & ${i + 1}.` });
-      }
-    }
-    sorted.push(end--);
-    if (!swapped) break;
-    swapped = false;
-    for (let i = end; i > start; i--) {
-      comparisons++;
-      if (arr[i - 1] > arr[i]) {
-        [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; swaps++; swapped = true;
-        steps.push({ array: arr.slice(), active: [i - 1, i], sorted: sorted.slice(), comparisons, swaps, message: `Backward swap at ${i - 1} & ${i}.` });
-      }
-    }
-    sorted.push(start++);
-  }
-  steps.push({ array: arr.slice(), active: [], sorted: arr.map((_, i) => i), comparisons, swaps, message: `Cocktail Sort complete: [${arr.join(', ')}].` });
-  return steps;
-}
-
-function buildKadaneSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  let cur = arr[0], best = arr[0], curStart = 0, bestL = 0, bestR = 0;
-  steps.push({ array: arr.slice(), active: [0], sorted: [0], comparisons: 0, swaps: 0, message: `Init cur=${cur}, best=${best} at index 0.` });
-  for (let i = 1; i < arr.length; i++) {
-    if (cur + arr[i] < arr[i]) { cur = arr[i]; curStart = i; } else { cur += arr[i]; }
-    if (cur > best) { best = cur; bestL = curStart; bestR = i; }
-    const active = Array.from({ length: i - curStart + 1 }, (_, k) => curStart + k);
-    const sorted = Array.from({ length: bestR - bestL + 1 }, (_, k) => bestL + k);
-    steps.push({ array: arr.slice(), active, sorted, comparisons: i, swaps: 0, message: `i=${i} (val=${arr[i]}): cur=${cur}, best=${best} ([${bestL}..${bestR}]).` });
-  }
-  return steps;
-}
-
-function buildLinearSteps(input: number[], target: number): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons: 0, swaps: 0, message: `Searching for ${target} linearly.` });
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] === target) {
-      steps.push({ array: arr.slice(), active: [i], sorted: [i], found: i, comparisons: i + 1, swaps: 0, message: `Found ${target} at index ${i}!` });
-      return steps;
-    }
-    steps.push({ array: arr.slice(), active: [i], sorted: [], comparisons: i + 1, swaps: 0, message: `arr[${i}] = ${arr[i]} != ${target}.` });
-  }
-  steps.push({ array: arr.slice(), active: [], sorted: [], comparisons: arr.length, swaps: 0, message: `${target} not found in array.` });
-  return steps;
-}
-
-function buildBubbleSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  const sorted: number[] = [];
-  let comparisons = 0;
-  let swaps = 0;
-
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: [],
-    comparisons,
-    swaps,
-    message: `Starting Bubble Sort on [${arr.join(', ')}].`,
-  });
-
-  for (let i = 0; i < arr.length; i++) {
-    let swapped = false;
-    for (let j = 0; j < arr.length - i - 1; j++) {
-      comparisons++;
-      steps.push({
-        array: arr.slice(),
-        active: [j, j + 1],
-        sorted: sorted.slice(),
-        comparisons,
-        swaps,
-        message: `Compare index ${j} (${arr[j]}) and index ${j + 1} (${arr[j + 1]}).`,
-      });
-      if (arr[j] > arr[j + 1]) {
-        [arr[j], arr[j + 1]] = [arr[j + 1], arr[j]];
-        swaps++;
-        swapped = true;
-        steps.push({
-          array: arr.slice(),
-          active: [j, j + 1],
-          sorted: sorted.slice(),
-          comparisons,
-          swaps,
-          message: `Swap ${arr[j + 1]} and ${arr[j]} so the larger value moves right.`,
-        });
-      }
-    }
-    sorted.push(arr.length - i - 1);
-    if (!swapped) {
-      steps.push({
-        array: arr.slice(),
-        active: [],
-        sorted: Array.from({ length: arr.length }, (_, k) => k),
-        comparisons,
-        swaps,
-        message: 'No swaps in this pass — array is already fully sorted!',
-      });
-      break;
-    }
-  }
-  return steps;
-}
-
-function buildInsertionSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  let comparisons = 0;
-  let swaps = 0;
-  steps.push({
-    array: arr.slice(),
-    active: [0],
-    sorted: [0],
-    comparisons,
-    swaps,
-    message: `Index 0 (${arr[0]}) forms the initial sorted prefix.`,
-  });
-
-  for (let i = 1; i < arr.length; i++) {
-    const key = arr[i];
-    let j = i - 1;
-    steps.push({
-      array: arr.slice(),
-      active: [i],
-      sorted: Array.from({ length: i }, (_, k) => k),
-      comparisons,
-      swaps,
-      message: `Pick key ${key} at index ${i} to insert into sorted prefix [0..${i - 1}].`,
-    });
-    while (j >= 0) {
-      comparisons++;
-      if (arr[j] > key) {
-        arr[j + 1] = arr[j];
-        swaps++;
-        steps.push({
-          array: arr.slice(),
-          active: [j, j + 1],
-          sorted: Array.from({ length: i }, (_, k) => k),
-          comparisons,
-          swaps,
-          message: `Shift ${arr[j]} right to index ${j + 1}.`,
-        });
-        j--;
-      } else {
-        break;
-      }
-    }
-    arr[j + 1] = key;
-    steps.push({
-      array: arr.slice(),
-      active: [j + 1],
-      sorted: Array.from({ length: i + 1 }, (_, k) => k),
-      comparisons,
-      swaps,
-      message: `Place key ${key} at index ${j + 1}.`,
-    });
-  }
-  return steps;
-}
-
-function buildSelectionSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  const sorted: number[] = [];
-  let comparisons = 0;
-  let swaps = 0;
-  for (let i = 0; i < arr.length; i++) {
-    let minIdx = i;
-    for (let j = i + 1; j < arr.length; j++) {
-      comparisons++;
-      steps.push({
-        array: arr.slice(),
-        active: [j, minIdx],
-        pivot: minIdx,
-        sorted: sorted.slice(),
-        comparisons,
-        swaps,
-        message: `Compare ${arr[j]} (idx ${j}) with current min ${arr[minIdx]} (idx ${minIdx}).`,
-      });
-      if (arr[j] < arr[minIdx]) minIdx = j;
-    }
-    if (minIdx !== i) {
-      [arr[i], arr[minIdx]] = [arr[minIdx], arr[i]];
-      swaps++;
-    }
-    sorted.push(i);
-    steps.push({
-      array: arr.slice(),
-      active: [i],
-      sorted: sorted.slice(),
-      comparisons,
-      swaps,
-      message: `Placed minimum ${arr[i]} at sorted index ${i}.`,
-    });
-  }
-  return steps;
-}
-
-function buildMergeSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  let comparisons = 0;
-  let writes = 0;
-
-  function mergeSort(l: number, r: number) {
-    if (l >= r) return;
-    const m = Math.floor((l + r) / 2);
-    mergeSort(l, m);
-    mergeSort(m + 1, r);
-
-    const left = arr.slice(l, m + 1);
-    const right = arr.slice(m + 1, r + 1);
-    let i = 0, j = 0, k = l;
-    while (i < left.length && j < right.length) {
-      comparisons++;
-      if (left[i] <= right[j]) arr[k] = left[i++];
-      else arr[k] = right[j++];
-      writes++;
-      steps.push({
-        array: arr.slice(),
-        active: [k],
-        pivot: m,
-        sorted: l === 0 && r === arr.length - 1 ? Array.from({ length: k + 1 }, (_, x) => x) : [],
-        comparisons,
-        swaps: writes,
-        message: `Merge [${l}..${m}] & [${m + 1}..${r}] -> wrote ${arr[k]} at index ${k}.`,
-      });
-      k++;
-    }
-    while (i < left.length) { arr[k++] = left[i++]; writes++; }
-    while (j < right.length) { arr[k++] = right[j++]; writes++; }
-    steps.push({
-      array: arr.slice(),
-      active: Array.from({ length: r - l + 1 }, (_, x) => l + x),
-      sorted: l === 0 && r === arr.length - 1 ? Array.from({ length: arr.length }, (_, x) => x) : [],
-      comparisons,
-      swaps: writes,
-      message: `Merged sorted segment [${l}..${r}].`,
-    });
-  }
-
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: [],
-    comparisons: 0,
-    swaps: 0,
-    message: `Starting Merge Sort on [${arr.join(', ')}].`,
-  });
-  mergeSort(0, arr.length - 1);
-  return steps;
-}
-
-function buildQuickSteps(input: number[]): AlgoStep[] {
-  const arr = input.slice();
-  const steps: AlgoStep[] = [];
-  const sortedSet = new Set<number>();
-  let comparisons = 0;
-  let swaps = 0;
-
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: [],
-    comparisons,
-    swaps,
-    message: `Starting Quick Sort on [${arr.join(', ')}].`,
-  });
-
-  function partition(lo: number, hi: number): number {
-    const pivotVal = arr[hi];
-    let i = lo;
-    steps.push({
-      array: arr.slice(),
-      active: [],
-      pivot: hi,
-      sorted: Array.from(sortedSet),
-      comparisons,
-      swaps,
-      message: `Partition [${lo}..${hi}] using pivot ${pivotVal} at index ${hi}.`,
-    });
-    for (let j = lo; j < hi; j++) {
-      comparisons++;
-      steps.push({
-        array: arr.slice(),
-        active: [j, i],
-        pivot: hi,
-        sorted: Array.from(sortedSet),
-        comparisons,
-        swaps,
-        message: `Compare ${arr[j]} with pivot ${pivotVal}.`,
-      });
-      if (arr[j] < pivotVal) {
-        if (i !== j) {
-          [arr[i], arr[j]] = [arr[j], arr[i]];
-          swaps++;
-          steps.push({
-            array: arr.slice(),
-            active: [i, j],
-            pivot: hi,
-            sorted: Array.from(sortedSet),
-            comparisons,
-            swaps,
-            message: `${arr[i]} < ${pivotVal}, swap into left partition at index ${i}.`,
-          });
-        }
-        i++;
-      }
-    }
-    [arr[i], arr[hi]] = [arr[hi], arr[i]];
-    swaps++;
-    sortedSet.add(i);
-    steps.push({
-      array: arr.slice(),
-      active: [i],
-      sorted: Array.from(sortedSet),
-      comparisons,
-      swaps,
-      message: `Pivot ${pivotVal} placed in final sorted position ${i}.`,
-    });
-    return i;
-  }
-
-  function qs(lo: number, hi: number) {
-    if (lo > hi) return;
-    if (lo === hi) {
-      sortedSet.add(lo);
-      return;
-    }
-    const p = partition(lo, hi);
-    qs(lo, p - 1);
-    qs(p + 1, hi);
-  }
-
-  qs(0, arr.length - 1);
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: Array.from({ length: arr.length }, (_, k) => k),
-    comparisons,
-    swaps,
-    message: 'Quick Sort complete!',
-  });
-  return steps;
-}
-
-function buildBinarySteps(input: number[], target: number): AlgoStep[] {
-  const arr = input.slice().sort((a, b) => a - b);
-  const steps: AlgoStep[] = [];
-  let lo = 0;
-  let hi = arr.length - 1;
-  let comparisons = 0;
-
-  steps.push({
-    array: arr.slice(),
-    active: [lo, hi],
-    sorted: [],
-    comparisons,
-    swaps: 0,
-    message: `Searching for ${target} in sorted array [${arr.join(', ')}].`,
-  });
-
-  while (lo <= hi) {
-    const mid = lo + Math.floor((hi - lo) / 2);
-    comparisons++;
-    if (arr[mid] === target) {
-      steps.push({
-        array: arr.slice(),
-        active: [mid],
-        found: mid,
-        sorted: [],
-        comparisons,
-        swaps: 0,
-        message: `Found target ${target} at index ${mid}!`,
-      });
-      return steps;
-    }
-    const dir = arr[mid] < target ? 'right half' : 'left half';
-    steps.push({
-      array: arr.slice(),
-      active: [lo, hi],
-      pivot: mid,
-      sorted: [],
-      comparisons,
-      swaps: 0,
-      message: `mid=${mid} (${arr[mid]}) != ${target} -> search ${dir}.`,
-    });
-    if (arr[mid] < target) lo = mid + 1;
-    else hi = mid - 1;
-  }
-
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: [],
-    comparisons,
-    swaps: 0,
-    message: `Target ${target} is not present in the array (returned -1).`,
-  });
-  return steps;
-}
-
-function buildSlidingWindowSteps(input: number[], kRaw: number): AlgoStep[] {
-  const arr = input.slice();
-  const k = Math.max(1, Math.min(arr.length, Math.floor(kRaw) || 3));
-  const steps: AlgoStep[] = [];
-  let sum = 0;
-  let best = -Infinity;
-  let bestRange: number[] = [];
-
-  for (let r = 0; r < arr.length; r++) {
-    sum += arr[r];
-    const l = Math.max(0, r - k + 1);
-    const windowIdx = Array.from({ length: r - l + 1 }, (_, x) => l + x);
-    if (r >= k - 1) {
-      if (sum > best) {
-        best = sum;
-        bestRange = windowIdx.slice();
-      }
-      steps.push({
-        array: arr.slice(),
-        active: windowIdx,
-        sorted: bestRange.slice(),
-        comparisons: r - k + 2,
-        swaps: 0,
-        message: `Window [${l}..${r}] sum = ${sum} | Best max = ${best}.`,
-      });
-      sum -= arr[l];
-    } else {
-      steps.push({
-        array: arr.slice(),
-        active: windowIdx,
-        sorted: [],
-        comparisons: 0,
-        swaps: 0,
-        message: `Expanding initial window [${l}..${r}], sum = ${sum}.`,
-      });
-    }
-  }
-  return steps;
-}
-
-function buildTwoPointerSteps(input: number[], target: number): AlgoStep[] {
-  const arr = input.slice().sort((a, b) => a - b);
-  const steps: AlgoStep[] = [];
-  let l = 0;
-  let r = arr.length - 1;
-  let cmp = 0;
-
-  while (l < r) {
-    const s = arr[l] + arr[r];
-    cmp++;
-    if (s === target) {
-      steps.push({
-        array: arr.slice(),
-        active: [l, r],
-        found: l,
-        sorted: [l, r],
-        comparisons: cmp,
-        swaps: 0,
-        message: `Found pair! arr[${l}] (${arr[l]}) + arr[${r}] (${arr[r]}) = ${target}.`,
-      });
-      return steps;
-    }
-    steps.push({
-      array: arr.slice(),
-      active: [l, r],
-      pivot: s < target ? l : r,
-      sorted: [],
-      comparisons: cmp,
-      swaps: 0,
-      message: `${arr[l]} + ${arr[r]} = ${s} ${s < target ? '<' : '>'} ${target} -> move ${s < target ? 'L right' : 'R left'}.`,
-    });
-    if (s < target) l++;
-    else r--;
-  }
-  steps.push({
-    array: arr.slice(),
-    active: [],
-    sorted: [],
-    comparisons: cmp,
-    swaps: 0,
-    message: `No pair sums to ${target} in [${arr.join(', ')}].`,
-  });
-  return steps;
-}
-
-function buildBfsSteps(): GraphStep[] {
-  const visited = new Set<string>(['A']);
-  const queue: string[] = ['A'];
-  const steps: GraphStep[] = [
-    {
-      current: null,
-      visited: [],
-      frontier: queue.slice(),
-      activeEdge: null,
-      message: 'Enqueue start vertex A.',
-    },
-  ];
-  const order: string[] = [];
-
-  while (queue.length > 0) {
-    const u = queue.shift()!;
-    order.push(u);
-    steps.push({
-      current: u,
-      visited: order.slice(),
-      frontier: queue.slice(),
-      activeEdge: null,
-      message: `Pop ${u} from queue and visit it.`,
-    });
-    for (const v of GRAPH_ADJ[u] ?? []) {
-      if (!visited.has(v)) {
-        visited.add(v);
-        queue.push(v);
-        steps.push({
-          current: u,
-          visited: order.slice(),
-          frontier: queue.slice(),
-          activeEdge: [u, v],
-          message: `Discover edge ${u} -> ${v}, enqueue ${v}.`,
-        });
-      }
-    }
-  }
-  steps.push({
-    current: null,
-    visited: order.slice(),
-    frontier: [],
-    activeEdge: null,
-    message: `BFS complete! Order: ${order.join(' -> ')}.`,
-  });
-  return steps;
-}
-
-function buildDfsSteps(): GraphStep[] {
-  const visited = new Set<string>();
-  const stack: string[] = ['A'];
-  const order: string[] = [];
-  const steps: GraphStep[] = [
-    {
-      current: null,
-      visited: [],
-      frontier: stack.slice(),
-      activeEdge: null,
-      message: 'Push start vertex A onto stack.',
-    },
-  ];
-
-  while (stack.length > 0) {
-    const u = stack.pop()!;
-    if (visited.has(u)) continue;
-    visited.add(u);
-    order.push(u);
-    steps.push({
-      current: u,
-      visited: order.slice(),
-      frontier: stack.slice(),
-      activeEdge: null,
-      message: `Pop ${u} from stack and visit it.`,
-    });
-    const neighbors = (GRAPH_ADJ[u] ?? []).slice().reverse();
-    for (const v of neighbors) {
-      if (!visited.has(v)) {
-        stack.push(v);
-        steps.push({
-          current: u,
-          visited: order.slice(),
-          frontier: stack.slice(),
-          activeEdge: [u, v],
-          message: `Push neighbor ${v} (from ${u}) onto stack.`,
-        });
-      }
-    }
-  }
-  steps.push({
-    current: null,
-    visited: order.slice(),
-    frontier: [],
-    activeEdge: null,
-    message: `DFS complete! Order: ${order.join(' -> ')}.`,
-  });
-  return steps;
-}
 
 interface VisualizerViewProps {
   theme: ThemeMode;
   onCycleTheme: () => void;
   onBack: () => void;
+  onOpenProblem?: (problemId: string) => void;
+}
+
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5];
+const LAST_ALGO_KEY = 'codepair:vz2-last-algo';
+const FAV_KEY = 'codepair:vz2-favs';
+const DONE_KEY = 'codepair:vz2-done';
+const RECENT_KEY = 'codepair:vz2-recent';
+
+function readArr(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export const VisualizerView: React.FC<VisualizerViewProps> = ({
   theme,
   onCycleTheme,
   onBack,
+  onOpenProblem,
 }) => {
-  const [algo, setAlgo] = useState<AlgoKey>('quick');
+  const [algo, setAlgo] = useState<AlgoKey>(() => {
+    try {
+      const saved = localStorage.getItem(LAST_ALGO_KEY) as AlgoKey | null;
+      return saved && ALGO_CATALOG[saved] ? saved : 'quick';
+    } catch {
+      return 'quick';
+    }
+  });
+  const [search, setSearch] = useState('');
+  const [diffFilter, setDiffFilter] = useState<'All' | AlgoDifficulty | 'Favorites' | 'Completed'>('All');
+  const [openCats, setOpenCats] = useState<Record<AlgoCategory, boolean>>({
+    Sorting: true,
+    Searching: true,
+    'Array Techniques': true,
+    Graphs: true,
+  });
+  const [favorites, setFavorites] = useState<string[]>(() => readArr(FAV_KEY));
+  const [completed, setCompleted] = useState<string[]>(() => readArr(DONE_KEY));
+  const [recent, setRecent] = useState<string[]>(() => readArr(RECENT_KEY));
+
+  // Layout toggles
+  const [showLeft, setShowLeft] = useState(true);
+  const [showRight, setShowRight] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [learningMode, setLearningMode] = useState<LearningMode>('standard');
+  const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
+
+  // Input state
   const [rawInput, setRawInput] = useState('38, 27, 43, 3, 9, 82, 10, 54');
+  const [inputError, setInputError] = useState<string | null>(null);
   const [target, setTarget] = useState(43);
   const [windowK, setWindowK] = useState(3);
+  const [graphPresetId, setGraphPresetId] = useState(GRAPH_PRESETS[0].id);
+  const [startNode, setStartNode] = useState('A');
+
+  // Playback state
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [speedMs, setSpeedMs] = useState(420);
-  const [codeLang, setCodeLang] = useState<'js' | 'py'>('js');
+  const [speedMult, setSpeedMult] = useState(1);
+  const [showWhy, setShowWhy] = useState(false);
+  const [codeLang, setCodeLang] = useState<CodeLang>('javascript');
+  const [codeFontSize, setCodeFontSize] = useState(12.5);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const activeLineRef = useRef<HTMLDivElement | null>(null);
 
-  const isGraph = algo === 'bfs' || algo === 'dfs';
+  // AI Tutor state (grounded strictly on current execution step!)
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiLang, setAiLang] = useState('English');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [aiErr, setAiErr] = useState<string | null>(null);
+
+  const meta = ALGO_CATALOG[algo];
+  const graphPreset = GRAPH_PRESETS.find((g) => g.id === graphPresetId) ?? GRAPH_PRESETS[0];
 
   const numbers = useMemo(() => {
-    const parsed = rawInput
+    const tokens = rawInput
       .split(/[,\s]+/)
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n))
-      .slice(0, 16);
-    return parsed.length >= 2 ? parsed : [38, 27, 43, 3, 9, 82, 10];
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return [38, 27, 43, 3, 9, 82, 10];
+    const parsed = tokens.map(Number);
+    if (parsed.some((n) => !Number.isFinite(n))) return [38, 27, 43, 3, 9, 82, 10];
+    return parsed.slice(0, 18);
   }, [rawInput]);
 
-  const arraySteps = useMemo(() => {
-    if (algo === 'bubble') return buildBubbleSteps(numbers);
-    if (algo === 'cocktail') return buildCocktailSteps(numbers);
-    if (algo === 'selection') return buildSelectionSteps(numbers);
-    if (algo === 'insertion') return buildInsertionSteps(numbers);
-    if (algo === 'merge') return buildMergeSteps(numbers);
-    if (algo === 'quick') return buildQuickSteps(numbers);
-    if (algo === 'heap') return buildHeapSteps(numbers);
-    if (algo === 'linear') return buildLinearSteps(numbers, target);
-    if (algo === 'binary') return buildBinarySteps(numbers, target);
-    if (algo === 'kadane') return buildKadaneSteps(numbers);
-    if (algo === 'sliding') return buildSlidingWindowSteps(numbers, windowK);
-    if (algo === 'twopointer') return buildTwoPointerSteps(numbers, target);
-    return [];
-  }, [algo, numbers, target, windowK]);
-
-  const graphSteps = useMemo(() => {
-    if (algo === 'bfs') return buildBfsSteps();
-    if (algo === 'dfs') return buildDfsSteps();
-    return [];
-  }, [algo]);
-
-  const totalSteps = isGraph ? graphSteps.length : arraySteps.length;
-  const safeIdx = Math.min(stepIdx, Math.max(0, totalSteps - 1));
-  const curArr = isGraph ? null : arraySteps[safeIdx];
-  const curGraph = isGraph ? graphSteps[safeIdx] : null;
-  const maxVal = curArr ? Math.max(1, ...curArr.array.map((v) => Math.abs(v))) : 1;
-
   useEffect(() => {
+    const tokens = rawInput.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+    if (tokens.length === 0) {
+      setInputError('Enter at least 1 number (comma-separated).');
+    } else if (tokens.some((t) => !Number.isFinite(Number(t)))) {
+      setInputError('All entries must be valid numbers.');
+    } else if (tokens.length > 18) {
+      setInputError('Showing first 18 values for clear visual layout.');
+    } else {
+      setInputError(null);
+    }
+  }, [rawInput]);
+
+  const trace = useMemo(
+    () => buildTrace(algo, numbers, { target, windowK, graphPreset, startNode }),
+    [algo, numbers, target, windowK, graphPreset, startNode]
+  );
+
+  const safeIdx = Math.min(stepIdx, Math.max(0, trace.length - 1));
+  const cur = trace[safeIdx] ?? trace[0];
+
+  // Persist last opened & recently viewed algorithms
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_ALGO_KEY, algo);
+    } catch {
+      // ignore
+    }
+    setRecent((prev) => {
+      const next = [algo, ...prev.filter((x) => x !== algo)].slice(0, 6);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
     setStepIdx(0);
     setPlaying(false);
-  }, [algo, rawInput, target, windowK]);
+    setShowWhy(learningMode === 'beginner');
+    setAiReply(null);
+    setAiErr(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [algo, rawInput, target, windowK, graphPresetId, startNode]);
 
+  // Mark algorithm completed ONLY when user actually reaches the final step!
+  useEffect(() => {
+    if (trace.length > 1 && safeIdx === trace.length - 1) {
+      setCompleted((prev) => {
+        if (prev.includes(algo)) return prev;
+        const next = [...prev, algo];
+        try { localStorage.setItem(DONE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+        return next;
+      });
+    }
+  }, [safeIdx, trace.length, algo]);
+
+  // Adjust playback delay by learning mode + speed multiplier (prevents duplicate timers!)
   useEffect(() => {
     if (!playing) return;
-    if (safeIdx >= totalSteps - 1) {
+    if (safeIdx >= trace.length - 1) {
       setPlaying(false);
       return;
     }
-    const id = window.setTimeout(() => setStepIdx((i) => i + 1), speedMs);
-    return () => window.clearTimeout(id);
-  }, [playing, safeIdx, totalSteps, speedMs]);
+    const baseMs = learningMode === 'beginner' ? 950 : learningMode === 'advanced' ? 420 : 650;
+    const delay = Math.max(90, Math.round(baseMs / speedMult));
+    const timer = window.setTimeout(() => setStepIdx((i) => Math.min(trace.length - 1, i + 1)), delay);
+    return () => window.clearTimeout(timer);
+  }, [playing, safeIdx, trace.length, speedMult, learningMode]);
 
-  const meta = ALGO_META[algo];
-  const nodeMap = new Map(GRAPH_NODES.map((n) => [n.id, n]));
+  // Auto-scroll highlighted active code line into view
+  useEffect(() => {
+    if (rightTab === 'code') {
+      activeLineRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [cur?.activeLine, rightTab]);
+
+  // Global keyboard shortcuts (disabled when typing inside inputs/textareas!)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (safeIdx >= trace.length - 1) { setStepIdx(0); setPlaying(true); }
+        else setPlaying((p) => !p);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault(); setPlaying(false); setStepIdx((i) => Math.min(trace.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault(); setPlaying(false); setStepIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === 'Home') {
+        e.preventDefault(); setPlaying(false); setStepIdx(0);
+      } else if (e.key === 'End') {
+        e.preventDefault(); setPlaying(false); setStepIdx(trace.length - 1);
+      } else if (e.key === 'r' || e.key === 'R') {
+        setPlaying(false); setStepIdx(0);
+      } else if (e.key === 'f' || e.key === 'F') {
+        setFullscreen((v) => !v);
+      } else if (e.key === 'Escape' && fullscreen) {
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [safeIdx, trace.length, fullscreen]);
+
+  const toggleFav = (e: React.MouseEvent, key: AlgoKey) => {
+    e.stopPropagation();
+    setFavorites((prev) => {
+      const next = prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key];
+      try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const applyPreset = (kind: string) => {
+    if (kind === 'default') setRawInput('38, 27, 43, 3, 9, 82, 10, 54');
+    else if (kind === 'sorted') setRawInput('3, 9, 14, 27, 38, 43, 54, 82');
+    else if (kind === 'reverse') setRawInput('90, 75, 62, 48, 31, 19, 8, 2');
+    else if (kind === 'dups') setRawInput('12, 5, 12, 8, 5, 19, 8, 12');
+    else if (kind === 'neg') setRawInput('-14, 22, -5, 0, 17, -23, 9, 4');
+    else if (kind === 'equal') setRawInput('7, 7, 7, 7, 7, 7');
+    else if (kind === 'single') setRawInput('42');
+    else if (kind === 'random') {
+      const arr = Array.from({ length: 8 }, () => Math.floor(Math.random() * 90) - 10);
+      setRawInput(arr.join(', '));
+    }
+  };
+
+  const askAiTutor = async (qOverride?: string) => {
+    const q = (qOverride ?? aiQuestion).trim();
+    if (!q || !cur) return;
+    setAiBusy(true);
+    setAiErr(null);
+    setRightTab('ai');
+    try {
+      const res = await fetch('/api/ai/visualizer-tutor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          algoName: meta.name,
+          question: q,
+          stepExplanation: cur.explanation,
+          stepWhy: cur.why,
+          variables: cur.vars.map((v) => `${v.name}=${v.value}`).join(', '),
+          language: codeLang,
+          codeSnippet: meta.code[codeLang],
+          tutorLang: aiLang === 'English' ? undefined : aiLang,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.message || d.error || 'AI Tutor unavailable.');
+      setAiReply(d.review || null);
+      if (!qOverride) setAiQuestion('');
+    } catch (e) {
+      setAiErr(e instanceof Error ? e.message : 'Unable to reach AI Tutor.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const filteredAlgos = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ALGO_KEYS.filter((k) => {
+      const m = ALGO_CATALOG[k];
+      if (diffFilter === 'Favorites' && !favorites.includes(k)) return false;
+      if (diffFilter === 'Completed' && !completed.includes(k)) return false;
+      if ((diffFilter === 'Beginner' || diffFilter === 'Intermediate' || diffFilter === 'Advanced') && m.difficulty !== diffFilter) return false;
+      if (!q) return true;
+      return `${m.name} ${m.shortName} ${m.category} ${m.aliases.join(' ')}`.toLowerCase().includes(q);
+    });
+  }, [search, diffFilter, favorites, completed]);
+
+  const progressPct = trace.length > 1 ? Math.round((safeIdx / (trace.length - 1)) * 100) : 100;
+  const maxAbsVal = cur?.items ? Math.max(1, ...cur.items.map((x) => Math.abs(x.value))) : 1;
+  const codeLines = meta.code[codeLang].split('\n');
+  const nodeMap = new Map(graphPreset.nodes.map((n) => [n.id, n]));
+
+  const sortComparisonRows = useMemo(() => {
+    if (meta.isGraph) return [];
+    const list: AlgoKey[] = ['bubble', 'cocktail', 'selection', 'insertion', 'merge', 'quick', 'heap'];
+    return list.map((k) => {
+      const tr = buildTrace(k, numbers, {});
+      const last = tr[tr.length - 1];
+      return {
+        key: k,
+        name: ALGO_CATALOG[k].name,
+        comparisons: last?.comparisons ?? 0,
+        swaps: last?.swaps ?? 0,
+        writes: last?.writes ?? 0,
+        steps: tr.length,
+        avg: ALGO_CATALOG[k].timeAvg,
+        worst: ALGO_CATALOG[k].timeWorst,
+        space: ALGO_CATALOG[k].space,
+      };
+    });
+  }, [meta.isGraph, numbers]);
 
   return (
-    <div className="home-shell">
-      <header className="home-nav">
-        <div className="brand">
+    <div className={`vz2-shell ${fullscreen ? 'is-fullscreen' : ''}`}>
+      <header className="vz2-topbar">
+        <div className="vz2-top-left">
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={14} /> Home
           </button>
-          <div className="brand-icon">
-            <Code2 size={18} />
-          </div>
-          <div>
-            <span className="brand-name">Algorithm Visualizer</span>
-          </div>
+          <div className="brand-icon"><Code2 size={17} /></div>
+          <strong style={{ fontSize: 15 }}>Algorithm Visualizer 2.0</strong>
+          <span className="lang-pill">{completed.length}/{ALGO_KEYS.length} Completed</span>
         </div>
-        <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+        <div className="vz2-top-right">
+          <div className="vz2-mode-pills" role="group" aria-label="Learning mode">
+            {(['beginner', 'standard', 'advanced'] as LearningMode[]).map((m) => (
+              <button key={m} type="button" className={learningMode === m ? 'active' : ''} onClick={() => setLearningMode(m)}>
+                {m[0].toUpperCase() + m.slice(1)}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn sm" onClick={() => setShowLeft((v) => !v)} title="Toggle algorithm library">
+            {showLeft ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+          </button>
+          <button type="button" className="btn sm" onClick={() => setShowRight((v) => !v)} title="Toggle code & inspector">
+            {showRight ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+          </button>
+          <button type="button" className="btn sm" onClick={() => setFullscreen((v) => !v)} title="Fullscreen (F)">
+            {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+          <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+        </div>
       </header>
 
-      <main className="home-main">
-        <div className="filter-chips" style={{ flexWrap: 'wrap', marginBottom: 14 }}>
-          {(Object.keys(ALGO_META) as AlgoKey[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={`filter-chip ${algo === k ? 'active' : ''}`}
-              onClick={() => setAlgo(k)}
-            >
-              {ALGO_META[k].name}
-            </button>
-          ))}
-        </div>
-        <div className="history-card" style={{ padding: 20 }}>
-          <div className="viz-head">
-            <div>
-              <h2 style={{ margin: '0 0 4px' }}>{meta.name}</h2>
-              <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13.5 }}>{meta.desc}</p>
-            </div>
-            <div className="viz-badges">
-              <span className="lang-pill">Time: {meta.time}</span>
-              <span className="lang-pill">Space: {meta.space}</span>
-            </div>
-          </div>
-
-          {isGraph && curGraph ? (
-            <div className="viz-graph-wrap">
-              <svg viewBox="0 0 520 260" className="viz-graph-svg" role="img" aria-label="Graph traversal visualization">
-                {GRAPH_EDGES.map(([u, v]) => {
-                  const a = nodeMap.get(u)!;
-                  const b = nodeMap.get(v)!;
-                  const isActive =
-                    curGraph.activeEdge &&
-                    curGraph.activeEdge[0] === u &&
-                    curGraph.activeEdge[1] === v;
-                  return (
-                    <line
-                      key={`${u}-${v}`}
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
-                      stroke={isActive ? '#38bdf8' : 'rgba(148,163,184,0.35)'}
-                      strokeWidth={isActive ? 4 : 2}
-                    />
-                  );
-                })}
-                {GRAPH_NODES.map((node) => {
-                  const isCur = curGraph.current === node.id;
-                  const isVis = curGraph.visited.includes(node.id);
-                  const isFront = curGraph.frontier.includes(node.id);
-                  const stateCls = isCur
-                    ? 'current'
-                    : isVis
-                      ? 'visited'
-                      : isFront
-                        ? 'frontier'
-                        : 'idle';
-                  return (
-                    <g key={node.id} className={`viz-node ${stateCls}`}>
-                      <circle cx={node.x} cy={node.y} r={22} strokeWidth={2} />
-                      <text
-                        x={node.x}
-                        y={node.y + 5}
-                        textAnchor="middle"
-                        fontWeight={700}
-                        fontSize={14}
-                      >
-                        {node.id}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-              <div className="viz-graph-meta">
-                <div className="example-box" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
-                  <strong>{algo === 'bfs' ? 'Queue' : 'Stack'}:</strong> [
-                  {curGraph.frontier.join(', ')}]
-                </div>
-                <div className="example-box" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
-                  <strong>Visited Order:</strong> {curGraph.visited.join(' -> ') || '—'}
-                </div>
+      <div className={`vz2-workspace ${!showLeft ? 'no-left' : ''} ${!showRight ? 'no-right' : ''}`}>
+        {/* LEFT SIDEBAR — Searchable, Categorized Algorithm Library */}
+        {showLeft && (
+          <aside className="vz2-card vz2-sidebar">
+            <div className="vz2-sidebar-head">
+              <div style={{ position: 'relative' }}>
+                <Search size={13} style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  className="input"
+                  style={{ width: '100%', paddingLeft: 28, fontSize: 12.5 }}
+                  placeholder="Search (e.g. BFS, Kadane)..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <div className="vz2-preset-row">
+                {(['All', 'Beginner', 'Intermediate', 'Advanced', 'Favorites', 'Completed'] as const).map((f) => (
+                  <button key={f} type="button" className={`filter-chip ${diffFilter === f ? 'active' : ''}`} style={{ fontSize: 10.5, padding: '3px 7px' }} onClick={() => setDiffFilter(f)}>
+                    {f}
+                  </button>
+                ))}
               </div>
             </div>
-          ) : (
-            curArr && (
-              <div className="viz-stage" aria-live="polite">
-                {curArr.array.map((val, idx) => {
-                  const heightPct = Math.max(12, Math.round((Math.abs(val) / maxVal) * 100));
-                  const cls =
-                    curArr.found === idx
-                      ? 'found'
-                      : curArr.pivot === idx
-                        ? 'pivot'
-                        : curArr.sorted.includes(idx)
-                          ? 'sorted'
-                          : curArr.active.includes(idx)
-                            ? 'active'
-                            : '';
+            <div className="vz2-cat-scroll">
+              {recent.length > 0 && !search && diffFilter === 'All' && (
+                <div style={{ padding: '0 4px 6px', borderBottom: '1px solid var(--border)' }}>
+                  <div className="vz2-cat-btn" style={{ cursor: 'default' }}>Recently Viewed</div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {recent.slice(0, 4).map((k) => {
+                      const rk = k as AlgoKey;
+                      if (!ALGO_CATALOG[rk]) return null;
+                      return (
+                        <button key={rk} type="button" className="filter-chip" style={{ fontSize: 10.5, padding: '2px 7px' }} onClick={() => setAlgo(rk)}>
+                          {ALGO_CATALOG[rk].shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {ALGO_CATEGORIES.map((cat) => {
+                const items = filteredAlgos.filter((k) => ALGO_CATALOG[k].category === cat);
+                if (items.length === 0) return null;
+                const open = openCats[cat];
+                return (
+                  <div key={cat}>
+                    <button
+                      type="button"
+                      className="vz2-cat-btn"
+                      onClick={() => setOpenCats((p) => ({ ...p, [cat]: !p[cat] }))}
+                    >
+                      <span>{cat} ({items.length})</span>
+                      <ChevronDown size={13} style={{ transform: open ? undefined : 'rotate(-90deg)' }} />
+                    </button>
+                    {open && items.map((k) => {
+                      const m = ALGO_CATALOG[k];
+                      const isFav = favorites.includes(k);
+                      const isDone = completed.includes(k);
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`vz2-algo-item ${algo === k ? 'active' : ''}`}
+                          onClick={() => setAlgo(k)}
+                        >
+                          <div className="vz2-algo-row">
+                            <strong style={{ fontSize: 12.5 }}>{m.name}</strong>
+                            <span onClick={(e) => toggleFav(e, k)} role="button" aria-label="Favorite" style={{ color: isFav ? '#facc15' : 'var(--muted)' }}>
+                              <Star size={12} fill={isFav ? 'currentColor' : 'none'} />
+                            </span>
+                          </div>
+                          <div className="vz2-algo-meta">
+                            <span>{m.difficulty}</span>
+                            <span>•</span>
+                            <span className="mono">{m.timeAvg}</span>
+                            {isDone && <span style={{ color: '#22c55e', fontWeight: 700 }}>✓</span>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* CENTER WORKSPACE */}
+        <main className="vz2-center">
+          <section className="vz2-card vz2-stage">
+            <div className="vz2-stage-head">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0, fontSize: 20 }}>{meta.name}</h2>
+                  <span className="lang-pill">{meta.difficulty}</span>
+                  <span className="lang-pill">Avg: {meta.timeAvg}</span>
+                  {meta.timeWorst !== meta.timeAvg && <span className="lang-pill">Worst: {meta.timeWorst}</span>}
+                  <span className="lang-pill">Space: {meta.space}</span>
+                </div>
+                <p style={{ margin: '5px 0 0', fontSize: 13, color: 'var(--muted)' }}>{meta.desc}</p>
+              </div>
+              {meta.relatedProblemIds[0] && onOpenProblem && (
+                <button type="button" className="btn primary sm" onClick={() => onOpenProblem(meta.relatedProblemIds[0].id)}>
+                  Practice This Algorithm <ArrowRight size={13} />
+                </button>
+              )}
+            </div>
+
+            {/* Accessible Color Legend */}
+            <div className="vz2-legend">
+              <span><i className="vz2-legend-dot" style={{ background: '#3b82f6' }} />Default</span>
+              <span><i className="vz2-legend-dot" style={{ background: '#f59e0b' }} />Comparing</span>
+              <span><i className="vz2-legend-dot" style={{ background: '#f97316' }} />Swapping / Moving</span>
+              <span><i className="vz2-legend-dot" style={{ background: '#a855f7' }} />Pivot / Key</span>
+              <span><i className="vz2-legend-dot" style={{ background: '#22c55e' }} />Finalized / Best</span>
+              <span><i className="vz2-legend-dot" style={{ background: '#ef4444' }} />Negative</span>
+            </div>
+
+            {/* Visualization Canvas */}
+            {meta.isGraph ? (
+              <div className="viz-graph-wrap">
+                <svg viewBox="0 0 520 260" className="viz-graph-svg" role="img" aria-label={`${meta.name} graph visualization`}>
+                  {graphPreset.directed && (
+                    <defs>
+                      <marker id="vz-arrow" markerWidth="8" markerHeight="8" refX="26" refY="3" orient="auto">
+                        <path d="M0,0 L0,6 L7,3 z" fill="rgba(148,163,184,0.65)" />
+                      </marker>
+                    </defs>
+                  )}
+                  {graphPreset.edges.map(([u, v]) => {
+                    const a = nodeMap.get(u)!;
+                    const b = nodeMap.get(v)!;
+                    const active = cur?.activeEdge && ((cur.activeEdge[0] === u && cur.activeEdge[1] === v) || (!graphPreset.directed && cur.activeEdge[0] === v && cur.activeEdge[1] === u));
+                    return (
+                      <line
+                        key={`${u}-${v}`}
+                        x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+                        stroke={active ? '#06b6d4' : 'rgba(148,163,184,0.4)'}
+                        strokeWidth={active ? 4 : 2}
+                        markerEnd={graphPreset.directed ? 'url(#vz-arrow)' : undefined}
+                      />
+                    );
+                  })}
+                  {graphPreset.nodes.map((node) => {
+                    const isCur = cur?.currentNode === node.id;
+                    const isComp = cur?.completedNodes?.includes(node.id);
+                    const isVis = cur?.visitedNodes?.includes(node.id);
+                    const isFront = cur?.frontierNodes?.includes(node.id);
+                    const fill = isCur ? '#a855f7' : isComp ? '#22c55e' : isFront ? '#f59e0b' : isVis ? '#06b6d4' : '#334155';
+                    return (
+                      <g key={node.id} style={{ cursor: 'pointer' }} onClick={() => setStartNode(node.id)}>
+                        <circle cx={node.x} cy={node.y} r={22} fill={fill} stroke={startNode === node.id ? '#fff' : 'rgba(255,255,255,0.25)'} strokeWidth={startNode === node.id ? 3 : 1.5} />
+                        <text x={node.x} y={node.y + 5} textAnchor="middle" fill="#fff" fontWeight="700" fontSize="14">{node.id}</text>
+                      </g>
+                    );
+                  })}
+                </svg>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)', padding: '6px 4px', flexWrap: 'wrap', gap: 6 }}>
+                  <span><strong>{algo === 'bfs' ? 'FIFO Queue' : 'LIFO Stack'}:</strong> [{(cur?.frontierNodes ?? []).join(', ') || 'empty'}]</span>
+                  <span>Click any node to change start vertex (currently <strong>{startNode}</strong>)</span>
+                </div>
+              </div>
+            ) : (
+              <div className="vz2-bars-wrap" role="img" aria-label={`${meta.name} bar visualization`}>
+                {(cur?.items ?? []).map((item, idx) => {
+                  const isSorted = cur?.sorted?.includes(idx);
+                  const isFound = cur?.found === idx;
+                  const isPivot = cur?.pivot === idx;
+                  const isSwap = cur?.swapped?.includes(idx);
+                  const isActive = cur?.active?.includes(idx);
+                  const outRange = cur?.range && (idx < cur.range[0] || idx > cur.range[1]);
+                  const barCls = isFound || isSorted ? 'sorted' : isSwap ? 'swapped' : isPivot ? 'pivot' : isActive ? 'active' : item.value < 0 ? 'negative' : '';
+                  const hPx = Math.max(14, Math.round((Math.abs(item.value) / maxAbsVal) * 165));
                   return (
-                    <div key={idx} className="viz-col">
-                      <div className={`viz-bar ${cls}`} style={{ height: `${heightPct}%` }}>
-                        <span>{val}</span>
-                      </div>
-                      <div className="viz-idx">{idx}</div>
+                    <div key={item.id} className={`vz2-bar-col ${outRange ? 'inactive' : ''}`}>
+                      <span className="vz2-bar-val">{item.value}</span>
+                      <div className={`vz2-bar ${barCls}`} style={{ height: `${hPx}px` }} title={`index ${idx}: ${item.value}`} />
+                      <span className="vz2-bar-idx">[{idx}]</span>
                     </div>
                   );
                 })}
               </div>
-            )
-          )}
+            )}
 
-          {/* Step Narration */}
-          <div className="viz-status">
-            <span>{isGraph ? curGraph?.message : curArr?.message}</span>
-            <span className="mono" style={{ color: 'var(--dim)', whiteSpace: 'nowrap' }}>
-              Step {safeIdx + 1}/{totalSteps}
-              {!isGraph && curArr ? ` · Cmp: ${curArr.comparisons} · Swaps: ${curArr.swaps}` : ''}
-            </span>
-          </div>
-
-          {/* Controls */}
-          <div className="viz-controls">
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn primary sm"
-                onClick={() => {
-                  if (safeIdx >= totalSteps - 1) setStepIdx(0);
-                  setPlaying((p) => !p);
-                }}
-              >
-                {playing ? <Pause size={13} /> : <Play size={13} />}
-                {playing ? 'Pause' : 'Play'}
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                disabled={safeIdx <= 0}
-                onClick={() => { setPlaying(false); setStepIdx((i) => Math.max(0, i - 1)); }}
-              >
-                <ChevronLeft size={14} /> Prev
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                disabled={safeIdx >= totalSteps - 1}
-                onClick={() => { setPlaying(false); setStepIdx((i) => Math.min(totalSteps - 1, i + 1)); }}
-              >
-                Next <ChevronRight size={14} />
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => { setPlaying(false); setStepIdx(0); }}
-              >
-                <RotateCcw size={13} /> Reset
-              </button>
-            </div>
-
-            <div className="viz-inputs">
-              {!isGraph && (
-                <input
-                  type="text"
-                  className="input mono"
-                  style={{ width: 220 }}
-                  value={rawInput}
-                  onChange={(e) => setRawInput(e.target.value)}
-                  aria-label="Custom array input"
-                  title="Comma-separated numbers"
-                />
-              )}
-              {(algo === 'binary' || algo === 'twopointer' || algo === 'linear') && (
-                <input
-                  type="number"
-                  className="input mono"
-                  style={{ width: 84 }}
-                  value={target}
-                  onChange={(e) => setTarget(Number(e.target.value))}
-                  aria-label="Search target"
-                  title="Target value"
-                />
-              )}
-              {algo === 'sliding' && (
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  className="input mono"
-                  style={{ width: 72 }}
-                  value={windowK}
-                  onChange={(e) => setWindowK(Number(e.target.value))}
-                  aria-label="Window size k"
-                  title="Window size k"
-                />
-              )}
-              <label className="viz-speed">
-                <span>Speed</span>
-                <input
-                  type="range"
-                  min={120}
-                  max={950}
-                  step={50}
-                  value={1070 - speedMs}
-                  onChange={(e) => setSpeedMs(1070 - Number(e.target.value))}
-                />
-              </label>
-            </div>
-          </div>
-        </div>
-
-        {/* Synchronized Variable Inspector & Reference Code */}
-        <div className="history-card" style={{ padding: 18, marginTop: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 16 }}>Reference Implementation &amp; Live State</h3>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className={`btn sm ${codeLang === 'js' ? 'primary' : ''}`} onClick={() => setCodeLang('js')}>JavaScript</button>
-              <button type="button" className={`btn sm ${codeLang === 'py' ? 'primary' : ''}`} onClick={() => setCodeLang('py')}>Python</button>
-            </div>
-          </div>
-          {curArr && (
-            <div className="cls-kpi-strip" style={{ marginBottom: 10 }}>
-              <div className="cls-kpi"><strong>{safeIdx + 1}/{totalSteps}</strong><span>Step</span></div>
-              <div className="cls-kpi"><strong>{curArr.comparisons}</strong><span>Comparisons</span></div>
-              <div className="cls-kpi"><strong>{curArr.swaps}</strong><span>Swaps / Writes</span></div>
-              <div className="cls-kpi"><strong>[{curArr.active.join(', ') || '—'}]</strong><span>Active Indices</span></div>
-            </div>
-          )}
-          <pre className="console-body" style={{ fontSize: 12, maxHeight: 280, overflow: 'auto' }}>
-            {(() => {
-              const snippets: Record<AlgoKey, { js: string; py: string }> = {
-                bubble: { js: 'for (let i = 0; i < n; i++)\n  for (let j = 0; j < n - i - 1; j++)\n    if (arr[j] > arr[j + 1]) swap(j, j + 1);', py: 'for i in range(n):\n    for j in range(n - i - 1):\n        if arr[j] > arr[j + 1]: arr[j], arr[j + 1] = arr[j + 1], arr[j]' },
-                cocktail: { js: 'while (swapped) {\n  for (let i = start; i < end; i++) if (a[i] > a[i+1]) swap(i, i+1);\n  end--;\n  for (let i = end; i > start; i--) if (a[i-1] > a[i]) swap(i-1, i);\n  start++;\n}', py: 'while swapped:\n    for i in range(start, end):\n        if a[i] > a[i+1]: a[i], a[i+1] = a[i+1], a[i]\n    end -= 1\n    for i in range(end, start, -1):\n        if a[i-1] > a[i]: a[i-1], a[i] = a[i], a[i-1]\n    start += 1' },
-                selection: { js: 'for (let i = 0; i < n; i++) {\n  let min = i;\n  for (let j = i + 1; j < n; j++) if (a[j] < a[min]) min = j;\n  swap(i, min);\n}', py: 'for i in range(n):\n    m = min(range(i, n), key=a.__getitem__)\n    a[i], a[m] = a[m], a[i]' },
-                insertion: { js: 'for (let i = 1; i < n; i++) {\n  const key = a[i]; let j = i - 1;\n  while (j >= 0 && a[j] > key) a[j + 1] = a[j--];\n  a[j + 1] = key;\n}', py: 'for i in range(1, n):\n    key, j = a[i], i - 1\n    while j >= 0 and a[j] > key:\n        a[j + 1] = a[j]; j -= 1\n    a[j + 1] = key' },
-                merge: { js: 'function mergeSort(a) {\n  if (a.length <= 1) return a;\n  const mid = a.length >> 1;\n  return merge(mergeSort(a.slice(0, mid)), mergeSort(a.slice(mid)));\n}', py: 'def merge_sort(a):\n    if len(a) <= 1: return a\n    mid = len(a) // 2\n    return merge(merge_sort(a[:mid]), merge_sort(a[mid:]))' },
-                quick: { js: 'function quickSort(a, l, r) {\n  if (l >= r) return;\n  const p = partition(a, l, r);\n  quickSort(a, l, p - 1);\n  quickSort(a, p + 1, r);\n}', py: 'def quick_sort(a, l, r):\n    if l >= r: return\n    p = partition(a, l, r)\n    quick_sort(a, l, p - 1)\n    quick_sort(a, p + 1, r)' },
-                heap: { js: 'for (let i = (n >> 1) - 1; i >= 0; i--) heapify(a, n, i);\nfor (let end = n - 1; end > 0; end--) {\n  swap(0, end);\n  heapify(a, end, 0);\n}', py: 'for i in range(n // 2 - 1, -1, -1): heapify(a, n, i)\nfor end in range(n - 1, 0, -1):\n    a[0], a[end] = a[end], a[0]\n    heapify(a, end, 0)' },
-                linear: { js: 'for (let i = 0; i < n; i++)\n  if (a[i] === target) return i;\nreturn -1;', py: 'for i, x in enumerate(a):\n    if x == target: return i\nreturn -1' },
-                binary: { js: 'let l = 0, r = n - 1;\nwhile (l <= r) {\n  const m = (l + r) >> 1;\n  if (a[m] === target) return m;\n  if (a[m] < target) l = m + 1; else r = m - 1;\n}', py: 'l, r = 0, n - 1\nwhile l <= r:\n    m = (l + r) // 2\n    if a[m] == target: return m\n    if a[m] < target: l = m + 1\n    else: r = m - 1' },
-                kadane: { js: 'let cur = a[0], best = a[0];\nfor (let i = 1; i < n; i++) {\n  cur = Math.max(a[i], cur + a[i]);\n  best = Math.max(best, cur);\n}', py: 'cur = best = a[0]\nfor x in a[1:]:\n    cur = max(x, cur + x)\n    best = max(best, cur)' },
-                sliding: { js: 'let sum = 0, best = -Infinity;\nfor (let r = 0; r < n; r++) {\n  sum += a[r];\n  if (r >= k) sum -= a[r - k];\n  if (r >= k - 1) best = Math.max(best, sum);\n}', py: 's = sum(a[:k]); best = s\nfor r in range(k, n):\n    s += a[r] - a[r - k]\n    best = max(best, s)' },
-                twopointer: { js: 'let l = 0, r = n - 1;\nwhile (l < r) {\n  const s = a[l] + a[r];\n  if (s === target) return [l, r];\n  if (s < target) l++; else r--;\n}', py: 'l, r = 0, n - 1\nwhile l < r:\n    s = a[l] + a[r]\n    if s == target: return [l, r]\n    if s < target: l += 1\n    else: r -= 1' },
-                bfs: { js: 'const q = [start], vis = new Set([start]);\nwhile (q.length) {\n  const u = q.shift();\n  for (const v of adj[u]) if (!vis.has(v)) { vis.add(v); q.push(v); }\n}', py: 'q, vis = deque([start]), {start}\nwhile q:\n    u = q.popleft()\n    for v in adj[u]:\n        if v not in vis:\n            vis.add(v); q.append(v)' },
-                dfs: { js: 'function dfs(u, vis = new Set()) {\n  vis.add(u);\n  for (const v of adj[u]) if (!vis.has(v)) dfs(v, vis);\n}', py: 'def dfs(u, vis=set()):\n    vis.add(u)\n    for v in adj[u]:\n        if v not in vis: dfs(v, vis)' },
-              };
-              const body = codeLang === 'js' ? snippets[algo].js : snippets[algo].py;
-              const prefix = codeLang === 'js' ? '//' : '#';
-              return `${prefix} ${meta.name} | Time: ${meta.time} | Space: ${meta.space}\n${body}\n\n${prefix} Step ${safeIdx + 1}/${totalSteps}: ${curArr?.message || curGraph?.message || ''}`;
-            })()}
-          </pre>
-        </div>
-
-        {/* Algorithm Comparison Mode (runs all 7 sorting algorithms on the exact same input!) */}
-        {!isGraph && (() => {
-          const cmpRows = [
-            { name: 'Bubble Sort', key: 'bubble' as AlgoKey, steps: buildBubbleSteps(numbers) },
-            { name: 'Cocktail Sort', key: 'cocktail' as AlgoKey, steps: buildCocktailSteps(numbers) },
-            { name: 'Selection Sort', key: 'selection' as AlgoKey, steps: buildSelectionSteps(numbers) },
-            { name: 'Insertion Sort', key: 'insertion' as AlgoKey, steps: buildInsertionSteps(numbers) },
-            { name: 'Merge Sort', key: 'merge' as AlgoKey, steps: buildMergeSteps(numbers) },
-            { name: 'Quick Sort', key: 'quick' as AlgoKey, steps: buildQuickSteps(numbers) },
-            { name: 'Heap Sort', key: 'heap' as AlgoKey, steps: buildHeapSteps(numbers) },
-          ];
-          return (
-            <div className="history-card" style={{ padding: 18, marginTop: 16 }}>
-              <div style={{ marginBottom: 10 }}>
-                <h3 style={{ margin: '0 0 4px', fontSize: 16 }}>Side-by-Side Sort Comparison (Same Input)</h3>
-                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>
-                  Actual operation counts measured on <code>[{numbers.join(', ')}]</code> — independent of animation speed.
-                </p>
+            {/* Current Step Explanation */}
+            {cur && (
+              <div className="vz2-explain-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="lang-pill" style={{ background: MARKER_META[cur.marker].color, color: '#fff', border: 'none' }}>
+                      {MARKER_META[cur.marker].label}
+                    </span>
+                    <strong style={{ fontSize: 13.5 }}>{cur.explanation}</strong>
+                  </div>
+                  <button type="button" className="btn sm" onClick={() => setShowWhy((v) => !v)}>
+                    <HelpCircle size={12} /> {showWhy ? 'Hide Why' : 'Why This Step?'}
+                  </button>
+                </div>
+                {(showWhy || learningMode === 'beginner') && (
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    <strong>Why:</strong> {cur.why}
+                    {learningMode === 'beginner' && (
+                      <div style={{ marginTop: 4 }}><strong>Analogy:</strong> {meta.analogy}</div>
+                    )}
+                  </div>
+                )}
               </div>
+            )}
+
+            {/* Interactive Timeline with Operation Markers */}
+            <div className="vz2-timeline-wrap">
+              <div className="vz2-markers" aria-label="Operation markers">
+                {trace.slice(0, 120).map((st, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className="vz2-marker-dot"
+                    style={{
+                      left: `${trace.length > 1 ? (st.stepIndex / (trace.length - 1)) * 100 : 0}%`,
+                      background: MARKER_META[st.marker].color,
+                    }}
+                    title={`Step ${st.stepIndex + 1}: ${st.explanation}`}
+                    onClick={() => { setPlaying(false); setStepIdx(st.stepIndex); }}
+                  />
+                ))}
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, trace.length - 1)}
+                value={safeIdx}
+                onChange={(e) => { setPlaying(false); setStepIdx(Number(e.target.value)); }}
+                aria-label="Timeline scrubber"
+                style={{ width: '100%' }}
+              />
+            </div>
+
+            {/* Playback Controls */}
+            <div className="vz2-controls">
+              <div className="vz2-playback-btns">
+                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setStepIdx(0); }} title="First (Home)"><SkipBack size={14} /></button>
+                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setStepIdx((i) => Math.max(0, i - 1)); }} title="Prev (Left)"><ChevronLeft size={14} /></button>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={() => {
+                    if (safeIdx >= trace.length - 1) { setStepIdx(0); setPlaying(true); }
+                    else setPlaying((p) => !p);
+                  }}
+                >
+                  {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? 'Pause' : safeIdx >= trace.length - 1 ? 'Replay' : 'Play'}
+                </button>
+                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setStepIdx((i) => Math.min(trace.length - 1, i + 1)); }} title="Next (Right)"><ChevronRight size={14} /></button>
+                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setStepIdx(trace.length - 1); }} title="Last (End)"><SkipForward size={14} /></button>
+                <button type="button" className="btn sm" onClick={() => { setPlaying(false); setStepIdx(0); }} title="Restart (R)"><RotateCcw size={14} /></button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+                <span className="mono">Step <strong>{safeIdx + 1}</strong>/{trace.length} ({progressPct}%)</span>
+                <select className="input sm-select" value={speedMult} onChange={(e) => setSpeedMult(Number(e.target.value))} aria-label="Playback speed">
+                  {SPEED_OPTIONS.map((sp) => <option key={sp} value={sp}>{sp}x</option>)}
+                </select>
+                <span className="vz2-kbd">Space</span>
+                <span className="vz2-kbd">←/→</span>
+                <span className="vz2-kbd">F</span>
+              </div>
+            </div>
+
+            {/* Interactive Input Builder */}
+            <div style={{ paddingTop: 10, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {meta.isGraph ? (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 12.5 }}>Graph Preset:</strong>
+                  {GRAPH_PRESETS.map((gp) => (
+                    <button key={gp.id} type="button" className={`filter-chip ${graphPresetId === gp.id ? 'active' : ''}`} onClick={() => { setGraphPresetId(gp.id); setStartNode(gp.nodes[0].id); }}>
+                      {gp.name} ({gp.directed ? 'Directed' : 'Undirected'})
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      className="input mono"
+                      style={{ flex: 1, minWidth: 200 }}
+                      value={rawInput}
+                      onChange={(e) => setRawInput(e.target.value)}
+                      placeholder="e.g. 38, 27, 43, 3, 9, 82"
+                      aria-label="Custom array input"
+                    />
+                    {meta.needsTarget && (
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                        <span>Target:</span>
+                        <input type="number" className="input mono" style={{ width: 76 }} value={target} onChange={(e) => setTarget(Number(e.target.value))} />
+                      </label>
+                    )}
+                    {meta.needsWindow && (
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                        <span>Window k:</span>
+                        <input type="number" min={1} max={10} className="input mono" style={{ width: 64 }} value={windowK} onChange={(e) => setWindowK(Number(e.target.value))} />
+                      </label>
+                    )}
+                  </div>
+                  {inputError && <div className="form-error">{inputError}</div>}
+                  {meta.needsSortedNote && (
+                    <div className="form-hint" style={{ fontSize: 11.5 }}>
+                      {meta.name} requires sorted input — input is auto-sorted inside the trace without silently overwriting your box.
+                    </div>
+                  )}
+                  <div className="vz2-preset-row">
+                    {([['random', 'Random'], ['sorted', 'Sorted'], ['reverse', 'Reverse'], ['dups', 'Duplicates'], ['neg', 'Negatives'], ['equal', 'All Equal'], ['single', 'Single'], ['default', 'Reset']] as const).map(([id, lbl]) => (
+                      <button key={id} type="button" className="filter-chip" style={{ fontSize: 11 }} onClick={() => applyPreset(id)}>{lbl}</button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+
+          {/* Bottom Section: Sort Comparison & Related Coding Problems */}
+          {!meta.isGraph && (
+            <section className="vz2-card" style={{ padding: 16 }}>
+              <h3 style={{ margin: '0 0 4px', fontSize: 15 }}>Side-by-Side Sort Comparison (Same Input)</h3>
+              <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--muted)' }}>
+                Real operation counts measured on <code>[{numbers.join(', ')}]</code> — separate from animation duration.
+              </p>
               <div className="history-table-wrap">
                 <table className="history-table">
                   <thead>
-                    <tr><th>Algorithm</th><th>Comparisons</th><th>Swaps / Writes</th><th>Steps</th><th>Time</th><th>Space</th></tr>
+                    <tr><th>Algorithm</th><th>Comparisons</th><th>Swaps</th><th>Writes</th><th>Steps</th><th>Avg Time</th><th>Worst Time</th><th>Space</th></tr>
                   </thead>
                   <tbody>
-                    {cmpRows.map((row) => {
-                      const last = row.steps[row.steps.length - 1];
-                      return (
-                        <tr key={row.key} onClick={() => setAlgo(row.key)} style={{ cursor: 'pointer' }}>
-                          <td><strong>{row.name}</strong></td>
-                          <td className="mono">{last?.comparisons ?? 0}</td>
-                          <td className="mono">{last?.swaps ?? 0}</td>
-                          <td className="mono">{row.steps.length}</td>
-                          <td className="mono">{ALGO_META[row.key].time}</td>
-                          <td className="mono">{ALGO_META[row.key].space}</td>
-                        </tr>
-                      );
-                    })}
+                    {sortComparisonRows.map((r) => (
+                      <tr key={r.key} onClick={() => setAlgo(r.key)} style={{ cursor: 'pointer', fontWeight: r.key === algo ? 700 : undefined }}>
+                        <td>{r.name}</td>
+                        <td className="mono">{r.comparisons}</td>
+                        <td className="mono">{r.swaps}</td>
+                        <td className="mono">{r.writes}</td>
+                        <td className="mono">{r.steps}</td>
+                        <td className="mono">{r.avg}</td>
+                        <td className="mono">{r.worst}</td>
+                        <td className="mono">{r.space}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
+            </section>
+          )}
+
+          {meta.relatedProblemIds.length > 0 && (
+            <section className="vz2-card" style={{ padding: 16 }}>
+              <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Related CodePair Studio Coding Challenges</h3>
+              <div className="dash-mini-list">
+                {meta.relatedProblemIds.map((rp) => {
+                  const p = findProblem(rp.id);
+                  return (
+                    <div key={rp.id} className="dash-mini-row">
+                      <div>
+                        <strong style={{ fontSize: 13 }}>{p.title}</strong>
+                        <span className={`diff-badge ${p.difficulty.toLowerCase()}`} style={{ marginLeft: 8 }}>{p.difficulty}</span>
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{rp.note}</div>
+                      </div>
+                      {onOpenProblem && (
+                        <button type="button" className="btn sm primary" onClick={() => onOpenProblem(p.id)}>
+                          Solo Practice <ArrowRight size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </main>
+
+        {/* RIGHT PANEL — Code, Variables, AI Tutor & Complexity */}
+        {showRight && (
+          <aside className="vz2-card vz2-right">
+            <div className="vz2-right-tabs">
+              {([['code', 'Code'], ['vars', 'Variables'], ['ai', 'AI Tutor'], ['complexity', 'Complexity']] as const).map(([id, lbl]) => (
+                <button key={id} type="button" className={rightTab === id ? 'active' : ''} onClick={() => setRightTab(id)}>
+                  {lbl}
+                </button>
+              ))}
             </div>
-          );
-        })()}
-      </main>
+            <div className="vz2-right-body">
+              {rightTab === 'code' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <select className="input sm-select" value={codeLang} onChange={(e) => setCodeLang(e.target.value as CodeLang)} aria-label="Code language">
+                      <option value="javascript">JavaScript</option>
+                      <option value="python">Python</option>
+                      <option value="java">Java</option>
+                      <option value="cpp">C++</option>
+                      <option value="c">C</option>
+                      <option value="pseudocode">Pseudocode</option>
+                    </select>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <select className="input sm-select" value={codeFontSize} onChange={(e) => setCodeFontSize(Number(e.target.value))} aria-label="Code font size">
+                        {[11, 12.5, 14, 16].map((s) => <option key={s} value={s}>{s}px</option>)}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(meta.code[codeLang]);
+                          setCopiedCode(true);
+                          window.setTimeout(() => setCopiedCode(false), 1500);
+                        }}
+                      >
+                        {copiedCode ? <Check size={12} /> : <Copy size={12} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="vz2-code-block" style={{ fontSize: codeFontSize }}>
+                    {codeLines.map((line, i) => {
+                      const isActive = cur?.activeLine === i + 1;
+                      return (
+                        <div key={i} ref={isActive ? activeLineRef : undefined} className={`vz2-code-line ${isActive ? 'active' : ''}`}>
+                          <span className="vz2-line-num">{i + 1}</span>
+                          <span>{line || ' '}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {cur?.lineReason && (
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      <strong>Active step:</strong> {cur.lineReason}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {rightTab === 'vars' && (
+                <>
+                  <div className="vz2-var-grid">
+                    {(cur?.vars ?? []).map((v) => (
+                      <div key={v.name} className={`vz2-var-card ${v.prev !== undefined ? 'changed' : ''}`}>
+                        <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{v.name}</div>
+                        <strong>{v.value}</strong>
+                        {v.prev !== undefined && <div style={{ fontSize: 10, color: '#f59e0b' }}>was {v.prev}</div>}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="vz2-var-grid">
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>comparisons</div><strong>{cur?.comparisons ?? 0}</strong></div>
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>swaps / shifts</div><strong>{cur?.swaps ?? 0}</strong></div>
+                  </div>
+                </>
+              )}
+
+              {rightTab === 'ai' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13 }}><Sparkles size={13} /> Ask AI Tutor</strong>
+                    <select className="input sm-select" value={aiLang} onChange={(e) => setAiLang(e.target.value)} aria-label="AI explanation language">
+                      <option value="English">English</option>
+                      <option value="Bengali">Bengali</option>
+                      <option value="Hindi">Hindi</option>
+                    </select>
+                  </div>
+                  <div className="vz2-preset-row">
+                    {[
+                      'Explain this step simply',
+                      'Why did this happen?',
+                      'Explain time complexity',
+                      'Give an interview question',
+                    ].map((p) => (
+                      <button key={p} type="button" className="filter-chip" style={{ fontSize: 11 }} onClick={() => askAiTutor(p)}>{p}</button>
+                    ))}
+                  </div>
+                  <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); askAiTutor(); }}>
+                    <input className="input" style={{ flex: 1, fontSize: 12.5 }} placeholder="Ask about this step..." value={aiQuestion} onChange={(e) => setAiQuestion(e.target.value)} />
+                    <button type="submit" className="btn primary sm" disabled={aiBusy || !aiQuestion.trim()}>Ask</button>
+                  </form>
+                  {aiBusy && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Thinking...</div>}
+                  {aiErr && <div className="form-error">{aiErr}</div>}
+                  {aiReply && (
+                    <div className="ai-review-box" style={{ margin: 0 }}>
+                      <div className="ai-review-body"><MarkdownText text={aiReply} /></div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {rightTab === 'complexity' && (
+                <>
+                  <div className="vz2-var-grid">
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>Best Time</div><strong>{meta.timeBest}</strong></div>
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>Average Time</div><strong>{meta.timeAvg}</strong></div>
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>Worst Time</div><strong>{meta.timeWorst}</strong></div>
+                    <div className="vz2-var-card"><div style={{ fontSize: 10.5, color: 'var(--muted)' }}>Space</div><strong>{meta.space}</strong></div>
+                  </div>
+                  <div className="vz2-var-card"><strong>Stable:</strong> {meta.stable}</div>
+                  <div className="vz2-var-card"><strong>Real-World Analogy:</strong><div style={{ color: 'var(--muted)', marginTop: 4 }}>{meta.analogy}</div></div>
+                  <div className="vz2-var-card">
+                    <strong>Best Use Cases:</strong>
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 16, color: 'var(--muted)' }}>
+                      {meta.useCases.map((u) => <li key={u}>{u}</li>)}
+                    </ul>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 };

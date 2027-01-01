@@ -40,6 +40,7 @@ import {
   generatePersonalizedCoachPlan,
   generatePracticeMentorReply,
   generateSqlMentorReply,
+  generateVisualizerTutorReply,
   getAiStatus,
   listAvailableAiModels,
   sanitizeResumeProfile,
@@ -457,6 +458,25 @@ async function start() {
       difficulty: typeof difficulty === 'string' && difficulty.trim() ? difficulty.trim() : 'Medium',
       roleFocus: typeof roleFocus === 'string' && roleFocus.trim() ? roleFocus.trim() : 'Software Engineer',
       language: typeof language === 'string' && language.trim() ? language.trim() : 'javascript',
+    });
+    res.status(result.configured ? 200 : 503).json(result);
+  });
+
+  app.post('/api/ai/visualizer-tutor', async (req, res) => {
+    const { algoName, question, stepExplanation, stepWhy, variables, language, codeSnippet, tutorLang } = req.body ?? {};
+    if (typeof question !== 'string' || !question.trim()) {
+      res.status(400).json({ error: 'Enter a question for the AI Tutor.' });
+      return;
+    }
+    const result = await generateVisualizerTutorReply({
+      algoName: String(algoName ?? 'Algorithm').slice(0, 80),
+      question: question.trim(),
+      stepExplanation: String(stepExplanation ?? '').slice(0, 500),
+      stepWhy: String(stepWhy ?? '').slice(0, 500),
+      variables: String(variables ?? '').slice(0, 500),
+      language: String(language ?? 'javascript').slice(0, 30),
+      codeSnippet: String(codeSnippet ?? '').slice(0, 1600),
+      tutorLang: typeof tutorLang === 'string' && tutorLang.trim() ? tutorLang.trim().slice(0, 40) : undefined,
     });
     res.status(result.configured ? 200 : 503).json(result);
   });

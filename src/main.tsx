@@ -4,6 +4,7 @@ import App from './App';
 import './styles.css';
 import './styles/classroom.css';
 import './styles/assessment.css';
+import './styles/visualizer.css';
 
 interface ErrorBoundaryState {
   error: Error | null;

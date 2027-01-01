@@ -837,3 +837,46 @@ export async function generateSqlMentorReply(input: {
   }
   return callOpenAi(apiKey, status.model, promptText, 0.35);
 }
+
+export async function generateVisualizerTutorReply(input: {
+  algoName: string;
+  question: string;
+  stepExplanation: string;
+  stepWhy: string;
+  variables: string;
+  language: string;
+  codeSnippet: string;
+  tutorLang?: string;
+}): Promise<AiReviewResult> {
+  const status = getAiStatus();
+  if (!status.configured || !status.provider || !status.model) {
+    return {
+      configured: false,
+      provider: null,
+      model: null,
+      message: 'AI Algorithm Tutor is not configured on this server. Deterministic step explanations remain fully available.',
+    };
+  }
+  const apiKey = (process.env.AI_API_KEY ?? '').trim();
+  const promptText = [
+    'You are an encouraging, crystal-clear algorithms tutor inside CodePair Studio Algorithm Visualizer 2.0.',
+    input.tutorLang ? `Respond in ${input.tutorLang} (keep code identifiers & Big-O notation in English).` : '',
+    'Ground your explanation STRICTLY in the exact current execution step & variable values below.',
+    'Keep it concise, beginner-friendly, well-formatted in Markdown, and under 220 words.',
+    '',
+    `Algorithm: ${input.algoName} (${input.language})`,
+    `Current Step: ${input.stepExplanation}`,
+    `Why: ${input.stepWhy}`,
+    `Live Variables: ${input.variables}`,
+    `Code:\n\`\`\`${input.language}\n${input.codeSnippet.slice(0, 1200)}\n\`\`\``,
+    '',
+    `Student Question: ${input.question.slice(0, 500)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (status.provider === 'gemini') {
+    return callGeminiWithFallback(apiKey, status.model, promptText);
+  }
+  return callOpenAi(apiKey, status.model, promptText, 0.35);
+}

@@ -599,7 +599,14 @@ export default function App() {
   }
 
   if (route.page === 'visualizer') {
-    return <VisualizerView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
+    return (
+      <VisualizerView
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onOpenProblem={navigateSoloPractice}
+      />
+    );
   }
 
   if (route.page === 'solo-practice') {
