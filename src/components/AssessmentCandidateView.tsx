@@ -94,6 +94,8 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   const [chatOpen, setChatOpen] = useState(false);
   const [messages, setMessages] = useState<AssessmentPrivateMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [announcement, setAnnouncement] = useState<{ text: string; senderName: string; createdAt: string } | null>(null);
+  const [removedMsg, setRemovedMsg] = useState<string | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [confirmSkip, setConfirmSkip] = useState(false);
 
@@ -227,6 +229,8 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
         .catch(() => {});
     });
     socket.on('asmt:private_msg', (m: AssessmentPrivateMessage) => setMessages((prev) => [...prev, m]));
+    socket.on('asmt:announcement', (a: { text: string; senderName: string; createdAt: string }) => setAnnouncement(a));
+    socket.on('asmt:removed', (r: { reason?: string }) => setRemovedMsg(r?.reason || 'Removed by interviewer.'));
 
     return () => {
       socket.disconnect();
@@ -319,6 +323,20 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
       totalCount: output?.totalCount ?? 0,
     });
   };
+
+  if (removedMsg) {
+    return (
+      <div className="cls-shell">
+        <div className="cls-gate-wrap">
+          <div className="cls-gate-card locked">
+            <h2 style={{ margin: 0 }}>Removed from Assessment</h2>
+            <p style={{ margin: 0, color: 'var(--muted)' }}>{removedMsg}</p>
+            <button type="button" className="btn primary" onClick={onExit}>Return Home</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (loadErr) {
     return (
@@ -442,6 +460,7 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
             <strong>{asmt.title} — Results Lobby</strong>
           </div>
           <div className="cls-topbar-right">
+            <button type="button" className="btn sm" onClick={() => window.print()}>Download PDF Report</button>
             <button type="button" className="btn sm" onClick={onExit}>Return Home</button>
             <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
           </div>
@@ -538,6 +557,17 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
 
   return (
     <div className="room-shell">
+      {announcement && (
+        <div className="cls-ann-banner">
+          <span><strong>Announcement ({announcement.senderName}):</strong> {announcement.text}</span>
+          <button type="button" className="guide-close" onClick={() => setAnnouncement(null)}>Dismiss</button>
+        </div>
+      )}
+      {qRemainingSec > 0 && (qRemainingSec === 600 || qRemainingSec <= 300) && (
+        <div className="cls-ann-banner" style={{ background: qRemainingSec <= 60 ? 'rgba(239, 68, 68, 0.2)' : 'rgba(251, 191, 36, 0.16)' }}>
+          <span><strong>Timer Warning:</strong> {qRemainingSec <= 10 ? '10 seconds or less' : qRemainingSec <= 30 ? 'Less than 30 seconds' : qRemainingSec <= 60 ? 'Less than 1 minute' : 'Less than 5 minutes'} remaining on Question {participant.currentQuestionIndex + 1}. It will auto-submit at 00:00.</span>
+        </div>
+      )}
       <header className="room-topbar">
         <div className="room-top-left">
           <span className="room-title">{asmt.title}</span>
@@ -550,6 +580,7 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
           <span className="timer-digits">{fmt(qRemainingSec)}</span>
         </div>
         <div className="room-top-right">
+          <button type="button" className="btn sm" onClick={() => sockRef.current?.emit('asmt:cand_help', { text: `Need help on Q${participant.currentQuestionIndex + 1}` })}>Raise Hand</button>
           <button type="button" className="btn sm" onClick={() => setChatOpen((v) => !v)}><MessageSquare size={13} /> Chat</button>
           {asmt.settings.allowSkip && (
             <button type="button" className="btn sm" onClick={() => setConfirmSkip(true)}>

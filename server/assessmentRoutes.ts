@@ -584,6 +584,44 @@ export function registerAssessmentModule(
       }
     );
 
+    // Host broadcast announcement to all participants
+    socket.on('asmt:host_announcement', (payload: { text: string }) => {
+      if (!joinedId || role !== 'host' || !payload?.text?.trim()) return;
+      const a = getAssessmentByCode(joinedId);
+      if (!a) return;
+      const clean = payload.text.trim().slice(0, 600);
+      addAuditLog(a.id, null, 'announcement', clean);
+      io.to(allRoom(a.id)).emit('asmt:announcement', {
+        text: clean,
+        senderName: a.instructorName,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    // Candidate Raise Hand / Help Request
+    socket.on('asmt:cand_help', (payload: { text?: string }) => {
+      if (!joinedId || role !== 'candidate' || !partId) return;
+      const a = getAssessmentByCode(joinedId);
+      const p = getParticipantById(joinedId, partId);
+      if (!a || !p) return;
+      const note = (payload?.text ?? 'Raised hand for assistance').trim().slice(0, 300);
+      addAuditLog(a.id, p.id, 'help_requested', `${p.displayName}: ${note}`);
+      io.to(hostRoom(a.id)).emit('asmt:help', {
+        participantId: p.id,
+        displayName: p.displayName,
+        text: note,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    // Server-authoritative clock resync on tab focus / visibility restore
+    socket.on('asmt:sync_time', (_p: unknown, ack?: (res: unknown) => void) => {
+      if (!joinedId) return;
+      const a = getAssessmentByCode(joinedId);
+      if (!a) return;
+      ack?.({ ok: true, serverNow: Date.now(), status: a.status });
+    });
+
     // Host starts the round with synchronized 3-2-1 countdown & authoritative server timestamp!
     socket.on('asmt:host_start', (_p: unknown, ack?: (res: unknown) => void) => {
       if (!joinedId || role !== 'host') return;
@@ -638,7 +676,7 @@ export function registerAssessmentModule(
     socket.on(
       'asmt:host_action',
       (payload: {
-        action: 'end_all' | 'release_results' | 'lock' | 'unlock' | 'approve_ai' | 'override_marks';
+        action: 'end_all' | 'release_results' | 'lock' | 'unlock' | 'approve_ai' | 'override_marks' | 'approve' | 'remove';
         participantId?: string;
         questionId?: string;
         marks?: number;
@@ -649,7 +687,22 @@ export function registerAssessmentModule(
         const a = getAssessmentByCode(joinedId);
         if (!a) return;
 
-        if (payload.action === 'end_all') {
+        if (payload.action === 'approve' && payload.participantId) {
+          const p = getParticipantById(a.id, payload.participantId);
+          if (p) {
+            p.approved = true;
+            saveParticipant(p);
+          }
+        } else if (payload.action === 'remove' && payload.participantId) {
+          const p = getParticipantById(a.id, payload.participantId);
+          if (p) {
+            p.status = 'completed';
+            p.lockReason = 'Removed by interviewer';
+            p.completedAt = new Date().toISOString();
+            saveParticipant(p);
+            io.to(partRoom(a.id, p.id)).emit('asmt:removed', { reason: 'You were removed from this assessment by the interviewer.' });
+          }
+        } else if (payload.action === 'end_all') {
           const now = Date.now();
           for (const p of listParticipantRows(a.id)) {
             if (p.status !== 'completed') {
@@ -806,8 +859,14 @@ export function registerAssessmentModule(
           cur.totalCount = Math.max(0, Math.round(payload.totalCount));
         }
         cur.status = 'submitted';
-        cur.marksAwarded =
+        const rawMarks =
           cur.totalCount > 0 ? Math.round((cur.passedCount / cur.totalCount) * cur.marks * 100) / 100 : 0;
+        if (cur.totalCount > 0 && cur.passedCount === 0 && a.settings.negativeMarkingPct > 0) {
+          const penalty = Math.round(((cur.marks * a.settings.negativeMarkingPct) / 100) * 100) / 100;
+          cur.marksAwarded = -penalty;
+        } else {
+          cur.marksAwarded = rawMarks;
+        }
       } else {
         cur.status = 'skipped';
         cur.marksAwarded = 0;

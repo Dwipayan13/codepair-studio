@@ -96,6 +96,8 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
     { id: 'q3', problemId: 'lru-cache', title: 'LRU Cache', difficulty: 'Hard', timeLimitMin: 20, marks: 40 },
   ]);
   const [qSearch, setQSearch] = useState('');
+  const [qDiff, setQDiff] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [settings, setSettings] = useState<AssessmentSettings>({ ...DEFAULT_ASSESSMENT_SETTINGS });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -210,8 +212,9 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   };
 
   const filteredBank = PROBLEM_BANK.filter((p) => {
+    const matchDiff = qDiff === 'All' || p.difficulty === qDiff;
     const q = qSearch.trim().toLowerCase();
-    return !q || `${p.title} ${p.category} ${p.difficulty}`.toLowerCase().includes(q);
+    return matchDiff && (!q || `${p.title} ${p.category} ${p.difficulty}`.toLowerCase().includes(q));
   });
 
   if (creating) {
@@ -241,6 +244,17 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
               <label className="field"><span>Room Password (optional)</span><input type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for open link" /></label>
               <label className="field"><span>Max Candidates</span><input type="number" className="input mono" min={1} max={300} value={settings.maxCandidates} onChange={(e) => setSettings((s) => ({ ...s, maxCandidates: Number(e.target.value) || 50 }))} /></label>
               <label className="field"><span>Passing %</span><input type="number" className="input mono" min={1} max={100} value={settings.passingPct} onChange={(e) => setSettings((s) => ({ ...s, passingPct: Number(e.target.value) || 60 }))} /></label>
+              <label className="field"><span>Negative Mark % (0/all fail)</span><input type="number" className="input mono" min={0} max={100} value={settings.negativeMarkingPct} onChange={(e) => setSettings((s) => ({ ...s, negativeMarkingPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} /></label>
+              <label className="field">
+                <span>Invite Expiry</span>
+                <select className="input" value={settings.expiresInHours ?? 0} onChange={(e) => setSettings((s) => ({ ...s, expiresInHours: Number(e.target.value) || undefined }))}>
+                  <option value={0}>Never</option>
+                  <option value={6}>6 hours</option>
+                  <option value={24}>24 hours</option>
+                  <option value={72}>3 days</option>
+                  <option value={168}>7 days</option>
+                </select>
+              </label>
               <label className="field">
                 <span>Results Visibility</span>
                 <select className="input" value={settings.resultsVisibility} onChange={(e) => setSettings((s) => ({ ...s, resultsVisibility: e.target.value as AssessmentSettings['resultsVisibility'] }))}>
@@ -259,7 +273,24 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {questions.map((q, idx) => (
-                  <div key={q.id} className="asmt-roster-row" style={{ flexWrap: 'wrap' }}>
+                  <div
+                    key={q.id}
+                    className="asmt-roster-row"
+                    style={{ flexWrap: 'wrap', cursor: 'grab' }}
+                    draggable
+                    onDragStart={() => setDragIdx(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (dragIdx === null || dragIdx === idx) return;
+                      setQuestions((prev) => {
+                        const copy = [...prev];
+                        const [moved] = copy.splice(dragIdx, 1);
+                        copy.splice(idx, 0, moved);
+                        return copy;
+                      });
+                      setDragIdx(null);
+                    }}
+                  >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
                       <span className="cls-code-badge">Q{idx + 1}</span>
                       <strong>{q.title}</strong>
@@ -298,6 +329,7 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
                           }
                         />
                       </label>
+                      <button type="button" className="icon-pill" title="Duplicate question" onClick={() => setQuestions((prev) => [...prev, { ...q, id: `q-${Date.now().toString(36)}` }])}><Plus size={13} /></button>
                       <button type="button" className="icon-pill" onClick={() => moveQ(idx, -1)} disabled={idx === 0}><ArrowUp size={13} /></button>
                       <button type="button" className="icon-pill" onClick={() => moveQ(idx, 1)} disabled={idx === questions.length - 1}><ArrowDown size={13} /></button>
                       <button type="button" className="icon-pill danger" onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
@@ -308,9 +340,17 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <strong>Add Question from Bank</strong>
-                <input className="input" style={{ maxWidth: 260 }} placeholder="Search title, topic..." value={qSearch} onChange={(e) => setQSearch(e.target.value)} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <strong>Add Question from Bank (Drag rows above to reorder)</strong>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <select className="input sm-select" style={{ maxWidth: 110 }} value={qDiff} onChange={(e) => setQDiff(e.target.value as 'All' | 'Easy' | 'Medium' | 'Hard')}>
+                    <option value="All">All</option>
+                    <option value="Easy">Easy</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Hard">Hard</option>
+                  </select>
+                  <input className="input" style={{ maxWidth: 240 }} placeholder="Search title, topic..." value={qSearch} onChange={(e) => setQSearch(e.target.value)} />
+                </div>
               </div>
               <div className="cls-q-pick-list" style={{ maxHeight: 210 }}>
                 {filteredBank.map((p) => (

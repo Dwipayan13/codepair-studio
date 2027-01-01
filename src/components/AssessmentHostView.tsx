@@ -65,6 +65,9 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
   const [aiErr, setAiErr] = useState<string | null>(null);
   const [overrideMarks, setOverrideMarks] = useState('');
   const [overrideNote, setOverrideNote] = useState('');
+  const [annText, setAnnText] = useState('');
+  const [helpAlerts, setHelpAlerts] = useState<Array<{ participantId: string; displayName: string; text: string; createdAt: string }>>([]);
+  const [lobbyMsg, setLobbyMsg] = useState<string | null>(null);
 
   const hostKey = getAsmtHostKey(code) ?? '';
 
@@ -122,6 +125,9 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
     });
     socket.on('asmt:private_msg', (m: AssessmentPrivateMessage) => {
       setChat((prev) => (prev.length > 0 && prev[0].participantId !== m.participantId ? prev : [...prev, m]));
+    });
+    socket.on('asmt:help', (h: { participantId: string; displayName: string; text: string; createdAt: string }) => {
+      setHelpAlerts((prev) => [h, ...prev].slice(0, 20));
     });
 
     return () => {
@@ -377,7 +383,13 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{p.online ? 'Connected' : 'Disconnected'} • {p.fullscreen ? 'Fullscreen ON' : 'FS OFF'}</div>
                             </div>
                           </div>
-                          <span className={`cls-status-pill ${p.ready ? 'active' : ''}`}>{p.ready ? 'Ready' : 'Waiting'}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span className={`cls-status-pill ${p.ready ? 'active' : ''}`}>{p.ready ? 'Ready' : 'Waiting'}</span>
+                            {!p.approved && (
+                              <button type="button" className="btn sm primary" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'approve', participantId: p.id })}>Approve</button>
+                            )}
+                            <button type="button" className="btn sm danger-outline" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'remove', participantId: p.id })}>Remove</button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -388,18 +400,68 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                   <h3 style={{ margin: '0 0 10px' }}>Assessment Questions ({asmt?.questionCount ?? 0})</h3>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {(asmt?.questions ?? []).map((q, idx) => (
-                      <div key={q.id} className="asmt-roster-row">
+                      <div key={q.id} className="asmt-roster-row" style={{ flexWrap: 'wrap' }}>
                         <div><strong>Q{idx + 1}. {q.title}</strong><div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{q.difficulty}</div></div>
-                        <span className="mono">{q.timeLimitMin}m • {q.marks}m</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input
+                            type="number"
+                            className="input mono"
+                            style={{ width: 56, padding: '2px 5px', fontSize: 12 }}
+                            min={1}
+                            max={180}
+                            value={q.timeLimitMin}
+                            title="Minutes"
+                            onChange={(e) => {
+                              const nextQs = (asmt?.questions ?? []).map((x, i) => (i === idx ? { ...x, timeLimitMin: Math.max(1, Number(e.target.value) || 20) } : x));
+                              sockRef.current?.emit('asmt:host_update_config', { questions: nextQs }, () => setLobbyMsg('Updated question timer in lobby.'));
+                            }}
+                          />
+                          <span style={{ fontSize: 11 }}>m</span>
+                          <input
+                            type="number"
+                            className="input mono"
+                            style={{ width: 56, padding: '2px 5px', fontSize: 12 }}
+                            min={1}
+                            max={200}
+                            value={q.marks}
+                            title="Marks"
+                            onChange={(e) => {
+                              const nextQs = (asmt?.questions ?? []).map((x, i) => (i === idx ? { ...x, marks: Math.max(1, Number(e.target.value) || 20) } : x));
+                              sockRef.current?.emit('asmt:host_update_config', { questions: nextQs }, () => setLobbyMsg('Updated question marks in lobby.'));
+                            }}
+                          />
+                          <span style={{ fontSize: 11 }}>pts</span>
+                        </div>
                       </div>
                     ))}
                   </div>
+                  {lobbyMsg && <div className="form-hint" style={{ marginTop: 8 }}>{lobbyMsg}</div>}
+                  <form
+                    style={{ display: 'flex', gap: 6, marginTop: 12 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!annText.trim()) return;
+                      sockRef.current?.emit('asmt:host_announcement', { text: annText });
+                      setAnnText('');
+                      setLobbyMsg('Announcement broadcast to all candidates.');
+                    }}
+                  >
+                    <input className="input" style={{ flex: 1 }} placeholder="Send lobby announcement..." value={annText} onChange={(e) => setAnnText(e.target.value)} />
+                    <button type="submit" className="btn sm primary"><Send size={12} /> Broadcast</button>
+                  </form>
                 </div>
               </div>
             )}
 
             {tab === 'monitor' && (
               <>
+                {helpAlerts.length > 0 && (
+                  <div className="cls-alert-row attention">
+                    <strong>Raise Hand ({helpAlerts.length}):</strong>{' '}
+                    <span>{helpAlerts[0].displayName} — {helpAlerts[0].text}</span>
+                    <button type="button" className="btn sm" onClick={() => setHelpAlerts([])}>Clear</button>
+                  </div>
+                )}
                 <div className="cls-tabs" style={{ borderBottom: 'none', paddingBottom: 0 }}>
                   {(['all', 'active', 'completed', 'locked'] as const).map((f) => (
                     <button key={f} type="button" className={`cls-tab ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)} style={{ textTransform: 'capitalize' }}>{f}</button>
@@ -437,11 +499,14 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
               <div className="history-card" style={{ padding: 16 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                   <strong>Results Leaderboard ({asmt?.settings.resultsReleased ? 'Published to Candidates' : 'Hidden from Candidates'})</strong>
-                  {!asmt?.settings.resultsReleased && (
-                    <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'release_results' })}>
-                      Release Results to Candidates
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn sm" onClick={() => window.print()}>Print / Save PDF</button>
+                    {!asmt?.settings.resultsReleased && (
+                      <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'release_results' })}>
+                        Release Results to Candidates
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="history-table-wrap">
                   <table className="history-table">
