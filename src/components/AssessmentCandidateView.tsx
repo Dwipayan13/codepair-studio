@@ -657,11 +657,17 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               <h3 style={{ margin: '0 0 12px' }}>Your Personal Report</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {participant.attempts.map((at, i) => (
-                  <div key={at.questionId} className="asmt-roster-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                  <div key={at.questionId} className="asmt-roster-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: 6 }}>
                       <strong>Q{i + 1}: {at.title} ({at.language})</strong>
-                      <span className="mono">{at.status} • {at.manualOverrideMarks ?? at.marksAwarded}/{at.marks} marks</span>
+                      <span className="mono">{at.status} • {at.manualOverrideMarks ?? at.marksAwarded}/{at.marks} marks • {at.passedCount}/{at.totalCount} tests • {at.runCount} run(s)</span>
                     </div>
+                    <details style={{ marginTop: 2 }}>
+                      <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--accent)' }}>View Submitted Code</summary>
+                      <pre className="console-body" style={{ marginTop: 6, maxHeight: 260, overflow: 'auto', fontSize: 12 }}>
+                        {at.code || '// (no code submitted)'}
+                      </pre>
+                    </details>
                     {at.hostFeedback && <div style={{ fontSize: 12.5, color: 'var(--muted)' }}><strong>Interviewer:</strong> {at.hostFeedback}</div>}
                     {at.aiApproved && at.aiFeedback && <MarkdownText text={at.aiFeedback} />}
                   </div>

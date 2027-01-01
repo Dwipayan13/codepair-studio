@@ -777,6 +777,21 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
               const compPct = participants.length
                 ? Math.round((participants.filter((p) => p.status === 'completed').length / participants.length) * 100)
                 : 0;
+              const buckets = [0, 0, 0, 0];
+              for (const p of participants) {
+                const pct = p.maxScore > 0 ? (p.totalScore / p.maxScore) * 100 : 0;
+                const idx = pct >= 75 ? 3 : pct >= 50 ? 2 : pct >= 25 ? 1 : 0;
+                buckets[idx]++;
+              }
+              const maxBucket = Math.max(1, ...buckets);
+              const bucketLabels = ['0–25%', '25–50%', '50–75%', '75–100%'];
+              const bucketColors = ['#f87171', '#fbbf24', '#38bdf8', '#34d399'];
+              const statusCounts = {
+                manual: participants.reduce((s, p) => s + p.manuallySubmittedCount, 0),
+                timedOut: participants.reduce((s, p) => s + p.timedOutCount, 0),
+                skipped: participants.reduce((s, p) => s + p.skippedCount, 0),
+              };
+              const statusTotal = Math.max(1, statusCounts.manual + statusCounts.timedOut + statusCounts.skipped);
               return (
                 <div className="history-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <h3 style={{ margin: 0 }}>Real Assessment Analytics</h3>
@@ -787,6 +802,38 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                     <div className="cls-kpi ok"><strong>{hi}</strong><span>Highest Score</span></div>
                     <div className="cls-kpi warn"><strong>{lo}</strong><span>Lowest Score</span></div>
                     <div className="cls-kpi"><strong>{mid}</strong><span>Median Score</span></div>
+                  </div>
+                  <div className="dash-two-col">
+                    <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface-2)' }}>
+                      <h4 style={{ margin: '0 0 10px' }}>Score Distribution (%)</h4>
+                      <svg viewBox="0 0 320 140" style={{ width: '100%', height: 140 }} role="img" aria-label="Score distribution bar chart">
+                        {buckets.map((count, i) => {
+                          const h = Math.round((count / maxBucket) * 90);
+                          const x = 18 + i * 74;
+                          const y = 108 - h;
+                          return (
+                            <g key={i}>
+                              <rect x={x} y={y} width={52} height={Math.max(4, h)} rx={6} fill={bucketColors[i]} opacity={0.88} />
+                              <text x={x + 26} y={y - 6} textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="600">{count}</text>
+                              <text x={x + 26} y={128} textAnchor="middle" fill="var(--muted)" fontSize="10.5">{bucketLabels[i]}</text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                    <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface-2)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
+                      <h4 style={{ margin: 0 }}>Submission Outcomes Breakdown</h4>
+                      <div style={{ display: 'flex', height: 26, borderRadius: 8, overflow: 'hidden', background: 'var(--surface-3, rgba(148,163,184,0.16))' }}>
+                        {statusCounts.manual > 0 && <div style={{ width: `${(statusCounts.manual / statusTotal) * 100}%`, background: '#34d399' }} title={`Manual: ${statusCounts.manual}`} />}
+                        {statusCounts.timedOut > 0 && <div style={{ width: `${(statusCounts.timedOut / statusTotal) * 100}%`, background: '#fbbf24' }} title={`Timed Out: ${statusCounts.timedOut}`} />}
+                        {statusCounts.skipped > 0 && <div style={{ width: `${(statusCounts.skipped / statusTotal) * 100}%`, background: '#94a3b8' }} title={`Skipped: ${statusCounts.skipped}`} />}
+                      </div>
+                      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12 }}>
+                        <span><strong style={{ color: '#34d399' }}>●</strong> Manual Submit: <strong>{statusCounts.manual}</strong></span>
+                        <span><strong style={{ color: '#fbbf24' }}>●</strong> Auto-Submit (Timeout): <strong>{statusCounts.timedOut}</strong></span>
+                        <span><strong style={{ color: '#94a3b8' }}>●</strong> Skipped: <strong>{statusCounts.skipped}</strong></span>
+                      </div>
+                    </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <h4 style={{ margin: 0 }}>Question-wise Completion</h4>

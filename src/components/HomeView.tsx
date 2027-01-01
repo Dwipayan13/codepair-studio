@@ -570,7 +570,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenPractice}>
                   <strong>Placement Quiz</strong>
-                  <span>40 timed CS &amp; aptitude MCQs</span>
+                  <span>80 timed CS &amp; aptitude MCQs</span>
                 </button>
                 <button type="button" className="solo-quick-btn" onClick={onOpenVisualizer}>
                   <strong>Algorithm Visualizer</strong>

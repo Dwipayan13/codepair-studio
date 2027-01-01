@@ -151,7 +151,7 @@ export const LEARNING_ROADMAPS: RoadmapTrack[] = [
     summary: 'Hands-on JOINs, GROUP BY, HAVING, subqueries, window queries, normalization, and ACID transactions.',
     milestone: 'Pass all 8 in-browser SQLite lab challenges + DBMS MCQs.',
     items: [
-      { id: 'sq-1', label: 'Complete SQL Lab Challenges (8 Queries)', kind: 'sql', revisionNote: 'Focus on LEFT JOIN, GROUP BY & subqueries' },
+      { id: 'sq-1', label: 'Complete SQL Lab Challenges (20 Queries)', kind: 'sql', revisionNote: 'Focus on LEFT JOIN, GROUP BY, subqueries & window functions' },
       { id: 'sq-2', label: 'Normalization (1NF, 2NF, 3NF, BCNF)', kind: 'guide', revisionNote: 'Identify partial & transitive dependencies' },
       { id: 'sq-3', label: 'ACID Properties & Isolation Levels', kind: 'guide', revisionNote: 'Dirty, non-repeatable & phantom reads' },
       { id: 'sq-4', label: 'Indexing (B-Tree vs Hash) & Query Plans', kind: 'guide', revisionNote: 'Composite index leftmost-prefix rule' },
