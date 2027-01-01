@@ -71,9 +71,47 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
   const [overrideNote, setOverrideNote] = useState('');
   const [annText, setAnnText] = useState('');
   const [helpAlerts, setHelpAlerts] = useState<Array<{ participantId: string; displayName: string; text: string; createdAt: string }>>([]);
-  const [lobbyMsg, setLobbyMsg] = useState<string | null>(null);
-
   const hostKey = getAsmtHostKey(code) ?? '';
+
+  const [lobbyMsg, setLobbyMsg] = useState<string | null>(null);
+  const [schedInput, setSchedInput] = useState('');
+  const [schedAutoStart, setSchedAutoStart] = useState(false);
+  const [schedBusy, setSchedBusy] = useState(false);
+
+  const toLocalDateTimeInput = (iso: string | null | undefined) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  useEffect(() => {
+    if (!asmt) return;
+    setSchedInput(toLocalDateTimeInput(asmt.scheduledStartAt));
+    setSchedAutoStart(Boolean(asmt.settings?.autoStart));
+  }, [asmt?.scheduledStartAt, asmt?.settings?.autoStart]);
+
+  const patchSchedule = async (payload: Record<string, unknown>, successMsg: string) => {
+    setSchedBusy(true);
+    setLobbyMsg(null);
+    try {
+      const res = await fetch(`/api/assessments/${code}/schedule`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Could not update schedule.');
+      setAsmt(d.assessment);
+      setLobbyMsg(successMsg);
+    } catch (e) {
+      setLobbyMsg(e instanceof Error ? e.message : 'Schedule update failed.');
+    } finally {
+      setSchedBusy(false);
+    }
+  };
 
   useEffect(() => {
     const iv = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -221,14 +259,34 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
           >
             {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Invite Link'}
           </button>
-          {asmt?.status === 'lobby' && (
-            <button
-              type="button"
-              className="btn primary sm"
-              onClick={() => sockRef.current?.emit('asmt:host_start', {})}
-            >
-              <Play size={12} /> Start Round (3-2-1)
-            </button>
+          {(asmt?.status === 'lobby' || asmt?.status === 'draft') && (
+            <>
+              <button
+                type="button"
+                className="btn sm danger-outline"
+                onClick={async () => {
+                  const res = await fetch(`/api/assessments/${code}/schedule`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+                    credentials: 'include',
+                    body: JSON.stringify({ status: 'cancelled' }),
+                  });
+                  if (res.ok) {
+                    const d = await res.json();
+                    setAsmt(d.assessment);
+                  }
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={() => sockRef.current?.emit('asmt:host_start', {})}
+              >
+                <Play size={12} /> Start Round (3-2-1)
+              </button>
+            </>
           )}
           {asmt?.status === 'active' && (
             <button type="button" className="btn sm danger-outline" onClick={() => setConfirmEnd(true)}>
@@ -387,6 +445,59 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
             </div>
 
             {tab === 'lobby' && (
+              <>
+              {(asmt?.status === 'draft' || asmt?.status === 'lobby') && (
+                <div className="history-card" style={{ padding: 14, marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span className="cls-status-pill">{asmt.status === 'draft' ? 'DRAFT' : asmt.scheduledStartAt ? 'SCHEDULED' : 'LOBBY OPEN'}</span>
+                    <input
+                      type="datetime-local"
+                      className="input"
+                      style={{ width: 'auto' }}
+                      value={schedInput}
+                      onChange={(e) => setSchedInput(e.target.value)}
+                      aria-label="Scheduled start date and time"
+                    />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={schedAutoStart}
+                        onChange={(e) => setSchedAutoStart(e.target.checked)}
+                      />
+                      Auto-start
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={schedBusy}
+                      onClick={() =>
+                        patchSchedule(
+                          {
+                            scheduledStartAt: schedInput ? new Date(schedInput).toISOString() : null,
+                            autoStart: schedAutoStart,
+                            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+                          },
+                          schedInput ? 'Schedule updated.' : 'Schedule cleared (manual start).'
+                        )
+                      }
+                    >
+                      Save Schedule
+                    </button>
+                    {asmt.status === 'draft' && (
+                      <button
+                        type="button"
+                        className="btn primary sm"
+                        disabled={schedBusy}
+                        onClick={() => patchSchedule({ publish: true }, 'Draft published to Waiting Lobby.')}
+                      >
+                        Publish Draft
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="asmt-lobby-grid">
                 <div className="history-card" style={{ padding: 16 }}>
                   <h3 style={{ margin: '0 0 10px' }}>Joined Candidates ({participants.length})</h3>
@@ -508,6 +619,7 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                   </form>
                 </div>
               </div>
+              </>
             )}
 
             {tab === 'monitor' && (

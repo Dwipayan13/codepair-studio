@@ -103,6 +103,8 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   const [qDiff, setQDiff] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [settings, setSettings] = useState<AssessmentSettings>({ ...DEFAULT_ASSESSMENT_SETTINGS });
+  const [startMode, setStartMode] = useState<'immediate' | 'scheduled'>('immediate');
+  const [scheduledDateTime, setScheduledDateTime] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -159,15 +161,20 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
     });
   };
 
-  const handleCreate = async () => {
+  const handleCreate = async (asDraft = false) => {
     if (createLockRef.current) return;
     if (questions.length === 0) {
       setMsg('Please add at least one question.');
       return;
     }
+    if (!asDraft && startMode === 'scheduled' && !scheduledDateTime) {
+      setMsg('Please pick a scheduled date and time.');
+      return;
+    }
     createLockRef.current = true;
     setBusy(true);
     setMsg(null);
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     try {
       const res = await fetch('/api/assessments', {
         method: 'POST',
@@ -182,7 +189,12 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
           instructions,
           password: password.trim() || undefined,
           questions,
-          settings,
+          initialStatus: asDraft ? 'draft' : 'lobby',
+          scheduledStartAt:
+            startMode === 'scheduled' && scheduledDateTime
+              ? new Date(scheduledDateTime).toISOString()
+              : null,
+          settings: { ...settings, timezone: localTz },
         }),
       });
       const data = await res.json();
@@ -413,14 +425,41 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
               </div>
             </div>
 
+            {/* Unified Scheduling Controls */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              <strong>Start Schedule</strong>
+              <div className="cls-tabs" style={{ borderBottom: 'none', paddingBottom: 0 }}>
+                <button type="button" className={`cls-tab ${startMode === 'immediate' ? 'active' : ''}`} onClick={() => setStartMode('immediate')}>Start Immediately</button>
+                <button type="button" className={`cls-tab ${startMode === 'scheduled' ? 'active' : ''}`} onClick={() => setStartMode('scheduled')}>Schedule for Later</button>
+              </div>
+              {startMode === 'scheduled' && (
+                <>
+                  <div className="field-row">
+                    <label className="field">
+                      <span>Assessment Date &amp; Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</span>
+                      <input type="datetime-local" className="input" value={scheduledDateTime} onChange={(e) => setScheduledDateTime(e.target.value)} />
+                    </label>
+                    <label className="cls-toggle-item" style={{ alignSelf: 'flex-end' }}>
+                      <span>Auto-start on server at scheduled time</span>
+                      <input type="checkbox" checked={Boolean(settings.autoStart)} onChange={(e) => setSettings((s) => ({ ...s, autoStart: e.target.checked }))} />
+                    </label>
+                  </div>
+                  <div className="form-hint">
+                    Server-side scheduling runs automatically without needing an open interviewer browser. Note: on Render&apos;s free tier, sleeping instances wake on first HTTP traffic; use an always-on host for guaranteed exact-second cold-start timing.
+                  </div>
+                </>
+              )}
+            </div>
+
             <label className="field"><span>Candidate Instructions</span><textarea className="input" rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} /></label>
 
             {msg && <div className="form-hint">{msg}</div>}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
               <button type="button" className="btn" onClick={handleSaveTemplate}><BookmarkCheck size={14} /> Save as Template</button>
-              <button type="button" className="btn primary lg" disabled={busy} onClick={handleCreate}>
-                {busy ? 'Creating...' : 'Create Assessment Room'}
+              <button type="button" className="btn" disabled={busy} onClick={() => handleCreate(true)}>Save Draft</button>
+              <button type="button" className="btn primary lg" disabled={busy} onClick={() => handleCreate(false)}>
+                {busy ? 'Creating...' : startMode === 'scheduled' ? 'Schedule Assessment' : 'Create Assessment Room'}
               </button>
             </div>
           </div>
@@ -513,7 +552,13 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
                     {list.map((a) => (
                       <tr key={a.id} onClick={() => onOpenHost(a.code)}>
                         <td><span className="cls-code-badge">{a.code}</span></td>
-                        <td><div className="cell-title">{a.title}</div><div className="cell-sub">{a.companyName || a.roundName}</div></td>
+                        <td>
+                          <div className="cell-title">{a.title}</div>
+                          <div className="cell-sub">
+                            {a.companyName || a.roundName}
+                            {a.scheduledStartAt ? ` • ${new Date(a.scheduledStartAt).toLocaleString()}` : ''}
+                          </div>
+                        </td>
                         <td className="mono">{a.questionCount}</td>
                         <td className="mono">{a.totalMaxDurationMin}m</td>
                         <td className="mono">{a.totalMarks}</td>

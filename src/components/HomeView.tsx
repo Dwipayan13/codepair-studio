@@ -45,6 +45,7 @@ interface HomeViewProps {
   onOpenClassroomCode?: (code: string) => void;
   onOpenAssessments?: () => void;
   onOpenAssessmentCode?: (code: string) => void;
+  onOpenCreateHub?: () => void;
   onCreateRoom: (payload: {
     title: string;
     candidateName: string;
@@ -86,6 +87,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenClassroomCode,
   onOpenAssessments,
   onOpenAssessmentCode,
+  onOpenCreateHub,
   onCreateRoom,
   onJoinRoom,
   onOpenRoom,
@@ -756,7 +758,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Intentionally host live rooms, schedule sessions, prepare private questions, and review reports.
               </p>
               <div className="dual-hub-actions">
-                <button type="button" className="btn sm primary" onClick={() => onOpenAssessments?.()}>
+                <button type="button" className="btn sm primary" onClick={() => onOpenCreateHub?.()}>
+                  + Create Room / Exam
+                </button>
+                <button type="button" className="btn sm" onClick={() => onOpenAssessments?.()}>
                   Timed Assessment (Multi-Q)
                 </button>
                 <button type="button" className="btn sm" onClick={() => onOpenClassroom?.()}>

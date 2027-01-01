@@ -1,6 +1,6 @@
 import type { Language } from './types.js';
 
-export type AssessmentStatus = 'lobby' | 'starting' | 'active' | 'ended';
+export type AssessmentStatus = 'draft' | 'lobby' | 'starting' | 'active' | 'ended' | 'cancelled';
 
 export type QuestionAttemptStatus =
     | 'pending'
@@ -39,6 +39,9 @@ export interface AssessmentSettings {
     lockOnFullscreenExit: boolean;
     allowAiHints: boolean;
     allowLateJoin: boolean;
+    autoStart?: boolean;
+    timezone?: string;
+    joiningDeadlineAt?: string | null;
     resultsVisibility: ResultsVisibility;
     autoReleaseResults?: boolean;
     resultsReleased: boolean;

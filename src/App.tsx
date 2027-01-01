@@ -10,6 +10,7 @@ import { ClassroomCandidateView } from './components/ClassroomCandidateView';
 import { ClassroomHostView } from './components/ClassroomHostView';
 import { ClassroomHubView } from './components/ClassroomHubView';
 import { CommandPalette } from './components/CommandPalette';
+import { CreateRoomHubView } from './components/CreateRoomHubView';
 import { CommunicationCoachView } from './components/CommunicationCoachView';
 import { DashboardView } from './components/DashboardView';
 import { HomeView } from './components/HomeView';
@@ -38,11 +39,13 @@ type AppRoute =
   | { page: 'assessment-hub' }
   | { page: 'assessment-host'; code: string }
   | { page: 'assessment-cand'; code: string }
+  | { page: 'create-hub' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  if (hash.startsWith('#/create')) return { page: 'create-hub' };
   const ah = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)\/host/);
   if (ah) return { page: 'assessment-host', code: ah[1].toUpperCase() };
   const ac = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)/);
@@ -645,6 +648,23 @@ export default function App() {
     return <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />;
   }
 
+  if (route.page === 'create-hub') {
+    return (
+      <CreateRoomHubView
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onBack={navigateHome}
+        onSelectOneToOne={() => {
+          switchWorkspace('interviewer');
+          navigateHome();
+          window.setTimeout(() => document.getElementById('create-room-form')?.scrollIntoView({ behavior: 'smooth' }), 80);
+        }}
+        onSelectClassroom={navigateClassroomHub}
+        onSelectAssessment={navigateAssessmentHub}
+      />
+    );
+  }
+
   if (route.page === 'assessment-hub') {
     return (
       <AssessmentHubView
@@ -750,6 +770,10 @@ export default function App() {
         onOpenClassroomCode={navigateClassroomCand}
         onOpenAssessments={navigateAssessmentHub}
         onOpenAssessmentCode={navigateAssessmentCand}
+        onOpenCreateHub={() => {
+          window.location.hash = '#/create';
+          setRoute({ page: 'create-hub' });
+        }}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onOpenRoom={handleOpenRoom}

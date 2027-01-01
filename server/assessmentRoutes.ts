@@ -240,13 +240,85 @@ export function registerAssessmentModule(
     }
   };
 
-  // --- Periodic server-authoritative deadline sweep (every 2s for active assessments) ---
-  setInterval(() => {
-    for (const asmtId of onlinePresence.keys()) {
-      sweepAssessment(asmtId);
-      checkAutoEnd(asmtId);
-    }
-  }, 2000);
+    const startAssessmentNow = (assessmentId: string, overrideStartAt?: number): boolean => {
+      const a = getAssessmentByCode(assessmentId);
+      if (!a || (a.status !== 'lobby' && a.status !== 'draft')) return false;
+      const countdownMs = 3000;
+      const startAt = overrideStartAt ?? Date.now() + countdownMs;
+      const updated = updateAssessment(a.id, {
+        status: 'starting',
+        countdownEndsAt: startAt,
+        startedAt: startAt,
+      });
+      if (!updated) return false;
+      for (const p of listParticipantRows(a.id)) {
+        p.attempts = initializeAttemptsForParticipant(updated, startAt);
+        p.status = 'active';
+        p.currentQuestionIndex = 0;
+        saveParticipant(p);
+      }
+      io.to(allRoom(a.id)).emit('asmt:countdown', {
+        assessment: toPublicAssessment(updated, true),
+        countdownEndsAt: startAt,
+        serverNow: Date.now(),
+      });
+      const delay = Math.max(50, startAt - Date.now() + 50);
+      setTimeout(() => {
+        const cur = getAssessmentByCode(a.id);
+        if (!cur || cur.status !== 'starting') return;
+        const active = updateAssessment(a.id, { status: 'active' });
+        if (!active) return;
+        const onlineIds = getOnlineIds(a.id);
+        for (const p of listParticipantRows(a.id)) {
+          io.to(partRoom(a.id, p.id)).emit('asmt:started', {
+            assessment: toPublicAssessment(active, true),
+            participant: toParticipantPublic(active, p, onlineIds, true),
+          });
+        }
+        emitLobbyAndHost(a.id);
+      }, delay);
+      return true;
+    };
+
+    // Persistent server-side scheduler: auto-starts due scheduled assessments even with NO host browser open!
+    const runSchedulerSweep = () => {
+      const now = Date.now();
+      const stmt = db.getRawDb().prepare(
+        `SELECT code, status, scheduled_start_at, settings_json FROM assessments WHERE status = 'lobby' AND scheduled_start_at IS NOT NULL`
+      );
+      const dueCodes: string[] = [];
+      while (stmt.step()) {
+        const r = stmt.get();
+        const code = String(r[0]);
+        const sched = r[2] ? new Date(String(r[2])).getTime() : NaN;
+        let autoStart = false;
+        try {
+          autoStart = Boolean(JSON.parse(String(r[3] ?? '{}')).autoStart);
+        } catch {
+          autoStart = false;
+        }
+        if (autoStart && Number.isFinite(sched) && now >= sched) {
+          dueCodes.push(code);
+        }
+      }
+      stmt.free();
+      for (const c of dueCodes) {
+        addAuditLog(getAssessmentByCode(c)?.id ?? c, null, 'auto_started', `Scheduled assessment ${c} auto-started by server scheduler`);
+        startAssessmentNow(c, now);
+      }
+    };
+
+    // Run immediately on boot (cold-start recovery!) and every 10s thereafter
+    setTimeout(runSchedulerSweep, 1500);
+    setInterval(runSchedulerSweep, 10_000);
+
+    // --- Periodic server-authoritative deadline sweep (every 2s for active assessments) ---
+    setInterval(() => {
+      for (const asmtId of onlinePresence.keys()) {
+        sweepAssessment(asmtId);
+        checkAutoEnd(asmtId);
+      }
+    }, 2000);
 
   // --- REST API ---
 
@@ -324,7 +396,7 @@ export function registerAssessmentModule(
         stmt.free();
       }
     }
-    const { assessment, hostKey } = createAssessment({
+    const created = createAssessment({
       ownerUserId: user?.id ?? null,
       title: String(body.title ?? 'Timed Coding Assessment'),
       companyName: typeof body.companyName === 'string' ? body.companyName : '',
@@ -337,6 +409,11 @@ export function registerAssessmentModule(
       password: typeof body.password === 'string' ? body.password : undefined,
       scheduledStartAt: typeof body.scheduledStartAt === 'string' ? body.scheduledStartAt : null,
     });
+    let assessment = created.assessment;
+    const hostKey = created.hostKey;
+    if (body.initialStatus === 'draft') {
+      assessment = updateAssessment(assessment.id, { status: 'draft' }) ?? assessment;
+    }
     if (requestId) {
       db.getRawDb().run(
         `INSERT OR IGNORE INTO assessment_idempotency (request_id, assessment_code, host_key, created_at) VALUES (?, ?, ?, ?)`,
@@ -359,6 +436,66 @@ export function registerAssessmentModule(
       assessment: toPublicAssessment(a, false),
       lobby: buildLobbyEntries(a.id, getOnlineIds(a.id)),
     });
+  });
+
+  // Reschedule or publish a draft / scheduled assessment (host only)
+  app.patch('/api/assessments/:code/schedule', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    if (a.status !== 'lobby' && a.status !== 'draft') {
+      res.status(400).json({ error: 'Cannot reschedule an assessment after it has started.' });
+      return;
+    }
+    const body = req.body ?? {};
+    let nextSched: string | null = a.scheduledStartAt;
+    if (body.scheduledStartAt === null) {
+      nextSched = null;
+    } else if (typeof body.scheduledStartAt === 'string') {
+      const trimmed = body.scheduledStartAt.trim();
+      if (!trimmed) {
+        nextSched = null;
+      } else {
+        const parsed = new Date(trimmed);
+        if (Number.isNaN(parsed.getTime())) {
+          res.status(400).json({ error: 'Invalid scheduledStartAt date.' });
+          return;
+        }
+        nextSched = parsed.toISOString();
+      }
+    }
+    const nextAuto = typeof body.autoStart === 'boolean' ? body.autoStart : a.settings.autoStart;
+    const nextTz = typeof body.timezone === 'string' && body.timezone.trim() ? body.timezone.trim() : a.settings.timezone;
+    const nextJoinDeadline =
+      body.joiningDeadlineAt === null
+        ? null
+        : typeof body.joiningDeadlineAt === 'string'
+        ? body.joiningDeadlineAt
+        : a.settings.joiningDeadlineAt;
+    const nextStatus = body.status === 'cancelled' ? 'cancelled' : body.publish ? 'lobby' : a.status;
+    db.getRawDb().run(
+      `UPDATE assessments SET scheduled_start_at = ?, status = ?, settings_json = ?, updated_at = ? WHERE id = ?`,
+      [
+        nextSched,
+        nextStatus,
+        JSON.stringify({
+          ...a.settings,
+          autoStart: nextAuto,
+          timezone: nextTz,
+          joiningDeadlineAt: nextJoinDeadline,
+        }),
+        new Date().toISOString(),
+        a.id,
+      ]
+    );
+    db.flush();
+    emitLobbyAndHost(a.id);
+    const updated = getAssessmentByCode(a.id)!;
+    res.json({ assessment: toPublicAssessment(updated, true) });
   });
 
   // Delete Assessment (owner or host key only)
@@ -774,49 +911,13 @@ export function registerAssessmentModule(
       if (!joinedId || role !== 'host') return;
       const a = getAssessmentByCode(joinedId);
       if (!a) return;
-      if (a.status !== 'lobby') {
+      if (a.status !== 'lobby' && a.status !== 'draft') {
         ack?.({ ok: false, error: 'Assessment has already started.' });
         return;
       }
-      const countdownMs = 3000;
-      const startAt = Date.now() + countdownMs;
-      const updated = updateAssessment(a.id, {
-        status: 'starting',
-        countdownEndsAt: startAt,
-        startedAt: startAt,
-      });
-      if (!updated) return;
-
-      // Pre-initialize independent workspaces for all participants sharing the EXACT same startAt!
-      for (const p of listParticipantRows(a.id)) {
-        p.attempts = initializeAttemptsForParticipant(updated, startAt);
-        p.status = 'active';
-        p.currentQuestionIndex = 0;
-        saveParticipant(p);
-      }
-
-      io.to(allRoom(a.id)).emit('asmt:countdown', {
-        assessment: toPublicAssessment(updated, true),
-        countdownEndsAt: startAt,
-        serverNow: Date.now(),
-      });
-      ack?.({ ok: true, startsAt: startAt });
-
-      // Flip status to 'active' right when countdown completes
-      setTimeout(() => {
-        const cur = getAssessmentByCode(a.id);
-        if (!cur || cur.status !== 'starting') return;
-        const active = updateAssessment(a.id, { status: 'active' });
-        if (!active) return;
-        const onlineIds = getOnlineIds(a.id);
-        for (const p of listParticipantRows(a.id)) {
-          io.to(partRoom(a.id, p.id)).emit('asmt:started', {
-            assessment: toPublicAssessment(active, true),
-            participant: toParticipantPublic(active, p, onlineIds, true),
-          });
-        }
-        emitLobbyAndHost(a.id);
-      }, countdownMs + 50);
+      const startAt = Date.now() + 3000;
+      const ok = startAssessmentNow(a.id, startAt);
+      ack?.({ ok, startsAt: startAt });
     });
 
     // Host controls: end assessment, release results, lock/unlock candidate, approve feedback, override marks
