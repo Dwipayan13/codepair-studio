@@ -749,7 +749,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="kpi-label">Active Rooms</div>
                     </div>
                   </div>
+                  <div className="kpi-card">
+                    <div className="kpi-icon violet"><TrendingUp size={18} /></div>
+                    <div>
+                      <div className="kpi-val">{myRooms.length > 0 ? Math.round((completedInterviews / myRooms.length) * 100) : 0}%</div>
+                      <div className="kpi-label">Completion Rate</div>
+                    </div>
+                  </div>
                 </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                  {onOpenAssessments && (
+                    <button type="button" className="btn primary sm" onClick={onOpenAssessments}>
+                      Manage Timed Assessments
+                    </button>
+                  )}
+                  {onOpenSchedule && (
+                    <button type="button" className="btn sm" onClick={onOpenSchedule}>
+                      Schedule Interview / Exam
+                    </button>
+                  )}
+                  <button type="button" className="btn sm" onClick={() => { window.location.hash = '#/classroom'; }}>
+                    Classroom Exams
+                  </button>
+                </div>
+                {myRooms.length > 0 && (
+                  <div className="history-card" style={{ marginTop: 12 }}>
+                    <div className="history-table-wrap">
+                      <table className="history-table">
+                        <thead><tr><th>Code</th><th>Session</th><th>Problem</th><th>Status</th></tr></thead>
+                        <tbody>
+                          {myRooms.slice(0, 5).map((r) => (
+                            <tr key={r.id} onClick={() => { window.location.hash = `#/room/${r.id}`; }}>
+                              <td><span className="cls-code-badge">{r.id}</span></td>
+                              <td><div className="cell-title">{r.title}</div><div className="cell-sub">{r.candidateName}</div></td>
+                              <td>{r.problemTitle}</td>
+                              <td><span className={`cls-status-pill ${r.status === 'active' ? 'active' : r.status === 'completed' ? 'ended' : ''}`}>{r.status}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </section>
             )}
           </>

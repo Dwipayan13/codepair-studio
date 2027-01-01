@@ -127,6 +127,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [problemQuery, setProblemQuery] = useState('');
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
   const [topicFilter, setTopicFilter] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Solved' | 'Attempted' | 'Unsolved' | 'Bookmarked'>('All');
+  const [sortBy, setSortBy] = useState<'default' | 'easy_first' | 'hard_first' | 'shortest' | 'longest'>('default');
+  const [solvedIds, setSolvedIds] = useState<string[]>([]);
+  const [attemptedIds, setAttemptedIds] = useState<string[]>([]);
 
   // Confirmation modal for deletion
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
@@ -179,8 +183,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setBookmarkedIds(d.bookmarkedIds ?? []))
         .catch(() => {});
+      fetch('/api/dashboard', { credentials: 'include' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.stats) {
+            setSolvedIds(d.stats.solvedIds ?? []);
+            const att = Array.from(new Set<string>((d.stats.recentSubmissions ?? []).map((s: { problemId: string }) => s.problemId)));
+            setAttemptedIds(att);
+          }
+        })
+        .catch(() => {});
     } else {
       setBookmarkedIds([]);
+      setSolvedIds([]);
+      setAttemptedIds([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
@@ -288,20 +304,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     tp: ['two pointers'],
   };
 
+  const diffRank: Record<string, number> = { Easy: 0, Medium: 1, Hard: 2 };
   const filteredProblems = PROBLEM_BANK.filter((p) => {
     const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
     const matchTopic =
       topicFilter === 'All' || p.category.toLowerCase().includes(topicFilter.toLowerCase());
+    const matchStatus =
+      statusFilter === 'All' ||
+      (statusFilter === 'Solved' && solvedIds.includes(p.id)) ||
+      (statusFilter === 'Attempted' && attemptedIds.includes(p.id) && !solvedIds.includes(p.id)) ||
+      (statusFilter === 'Unsolved' && !solvedIds.includes(p.id)) ||
+      (statusFilter === 'Bookmarked' && bookmarkedIds.includes(p.id));
+    if (!matchDiff || !matchTopic || !matchStatus) return false;
     const q = problemQuery.trim().toLowerCase();
-    if (!q) return matchDiff && matchTopic;
+    if (!q) return true;
     const haystack = `${p.title} ${p.category} ${p.difficulty}`.toLowerCase();
     const tokens = q.split(/\s+/).filter(Boolean);
-    const matchQuery = tokens.every((tok) => {
+    return tokens.every((tok) => {
       if (haystack.includes(tok)) return true;
       const expanded = SEARCH_ALIASES[tok];
       return expanded ? expanded.some((alias) => haystack.includes(alias)) : false;
     });
-    return matchDiff && matchTopic && matchQuery;
+  }).sort((a, b) => {
+    if (sortBy === 'easy_first') return diffRank[a.difficulty] - diffRank[b.difficulty];
+    if (sortBy === 'hard_first') return diffRank[b.difficulty] - diffRank[a.difficulty];
+    if (sortBy === 'shortest') return a.timeLimitMin - b.timeLimitMin;
+    if (sortBy === 'longest') return b.timeLimitMin - a.timeLimitMin;
+    return 0;
   });
 
   const sampleRooms = rooms.filter((r) => r.isSample);
@@ -927,6 +956,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ))}
             </div>
           </div>
+          <div className="problem-filter-row" style={{ marginTop: -4, marginBottom: 14 }}>
+            <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
+              {(['All', 'Solved', 'Attempted', 'Unsolved', 'Bookmarked'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`filter-chip ${statusFilter === st ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(st)}
+                >
+                  {st}
+                  {st === 'Solved' && solvedIds.length > 0 ? ` (${solvedIds.length})` : ''}
+                  {st === 'Bookmarked' && bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}
+                </button>
+              ))}
+            </div>
+            <select
+              className="input sm-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              aria-label="Sort problems"
+              style={{ maxWidth: 165 }}
+            >
+              <option value="default">Sort: Default</option>
+              <option value="easy_first">Easy → Hard</option>
+              <option value="hard_first">Hard → Easy</option>
+              <option value="shortest">Shortest Time</option>
+              <option value="longest">Longest Time</option>
+            </select>
+          </div>
           {filteredProblems.length === 0 ? (
             <div className="history-card">
               <div className="history-empty">No problems match your search filter.</div>
@@ -954,6 +1012,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {p.difficulty}
                       </span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {solvedIds.includes(p.id) && <span className="chip-green" style={{ fontSize: 10 }}>Solved</span>}
+                        {!solvedIds.includes(p.id) && attemptedIds.includes(p.id) && <span className="lang-pill" style={{ fontSize: 10 }}>Tried</span>}
                         <span className="problem-time">
                           <Clock size={11} /> {p.timeLimitMin}m
                         </span>

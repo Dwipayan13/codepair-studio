@@ -5,8 +5,10 @@ import {
   CheckCircle2,
   Clock,
   Code2,
+  Flag,
   History,
   RotateCcw,
+  Shuffle,
   XCircle,
 } from 'lucide-react';
 import { MCQ_BANK, MCQ_TOPICS, type McqTopic } from '../../shared/mcqs';
@@ -80,6 +82,8 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   const [history, setHistory] = useState<QuizAttempt[]>(() => readJson<QuizAttempt[]>(HIST_KEY, []));
   const [showHistory, setShowHistory] = useState(false);
   const [reviewIncorrectOnly, setReviewIncorrectOnly] = useState(false);
+  const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
+  const [shuffledOrder, setShuffledOrder] = useState<string[] | null>(null);
   const [restoredNotice, setRestoredNotice] = useState<boolean>(
     () => Object.keys(initialState.answers ?? {}).length > 0 && !initialState.submitted
   );
@@ -134,10 +138,18 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
       const idSet = new Set(snapshot.questionIds);
       return MCQ_BANK.filter((q) => idSet.has(q.id));
     }
-    if (topic === 'Bookmarked') return MCQ_BANK.filter((q) => bookmarks.includes(q.id));
-    if (topic === 'All') return MCQ_BANK;
-    return MCQ_BANK.filter((q) => q.topic === topic);
-  }, [topic, bookmarks, submitted, snapshot]);
+    const base =
+      topic === 'Bookmarked'
+        ? MCQ_BANK.filter((q) => bookmarks.includes(q.id))
+        : topic === 'All'
+          ? MCQ_BANK
+          : MCQ_BANK.filter((q) => q.topic === topic);
+    if (shuffledOrder && shuffledOrder.length > 0) {
+      const orderMap = new Map(shuffledOrder.map((id, idx) => [id, idx]));
+      return [...base].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+    }
+    return base;
+  }, [topic, bookmarks, submitted, snapshot, shuffledOrder]);
 
   const visibleQuestions = useMemo(() => {
     if (!submitted || !reviewIncorrectOnly) return questions;
@@ -229,6 +241,8 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
     setSnapshot(null);
     setSubmitted(false);
     setReviewIncorrectOnly(false);
+    setFlaggedIds([]);
+    setShuffledOrder(null);
     setRestoredNotice(false);
   };
 
@@ -334,18 +348,75 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
               Bookmarked ({bookmarks.length})
             </button>
           </div>
-          <select
-            className="input sm-select"
-            value={timerModeMin}
-            aria-label="Quiz timer mode"
-            onChange={(e) => reset(undefined, Number(e.target.value))}
-            style={{ maxWidth: 160 }}
-          >
-            <option value={0}>Untimed Mode</option>
-            <option value={10}>Timed: 10 min</option>
-            <option value={20}>Timed: 20 min</option>
-          </select>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                const ids = questions.map((q) => q.id);
+                for (let i = ids.length - 1; i > 0; i--) {
+                  const j = Math.floor(Math.random() * (i + 1));
+                  [ids[i], ids[j]] = [ids[j], ids[i]];
+                }
+                setShuffledOrder(ids);
+              }}
+              title="Randomize question order"
+            >
+              <Shuffle size={13} /> Shuffle
+            </button>
+            <select
+              className="input sm-select"
+              value={timerModeMin}
+              aria-label="Quiz timer mode"
+              onChange={(e) => reset(undefined, Number(e.target.value))}
+              style={{ maxWidth: 160 }}
+            >
+              <option value={0}>Untimed Mode</option>
+              <option value={10}>Timed: 10 min</option>
+              <option value={20}>Timed: 20 min</option>
+            </select>
+          </div>
         </div>
+
+        {/* Question Navigation Palette */}
+        {visibleQuestions.length > 0 && (
+          <div className="history-card" style={{ padding: 12, marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--muted)', flexWrap: 'wrap', gap: 6 }}>
+              <strong>Question Palette ({answeredCount}/{questions.length} answered{flaggedIds.length ? ` • ${flaggedIds.length} flagged` : ''})</strong>
+              <span>Click any number to jump</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {visibleQuestions.map((q, idx) => {
+                const isAns = answers[q.id] !== undefined;
+                const isFlag = flaggedIds.includes(q.id);
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => document.getElementById(`mcq-card-${q.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                    style={{
+                      width: 28,
+                      height: 26,
+                      borderRadius: 6,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: '1px solid var(--border)',
+                      background: isFlag
+                        ? 'rgba(251, 191, 36, 0.25)'
+                        : isAns
+                          ? 'rgba(16, 185, 129, 0.24)'
+                          : 'var(--surface-2)',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {submitted && (
           <div className="history-card" style={{ padding: 18, marginBottom: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -396,8 +467,9 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
               const picked = answers[q.id];
               const isCorrect = picked === q.correctIndex;
               const isBm = bookmarks.includes(q.id);
+              const isFlag = flaggedIds.includes(q.id);
               return (
-                <div key={q.id} className="history-card mcq-card">
+                <div key={q.id} id={`mcq-card-${q.id}`} className="history-card mcq-card">
                   <div className="mcq-meta" style={{ justifyContent: 'space-between' }}>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <span className="lang-pill">
@@ -407,15 +479,26 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
                         {q.difficulty}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className={`bookmark-btn ${isBm ? 'active' : ''}`}
-                      onClick={() => toggleBookmark(q.id)}
-                      aria-label={isBm ? 'Remove bookmark' : 'Bookmark question'}
-                      title={isBm ? 'Bookmarked' : 'Bookmark question'}
-                    >
-                      <Bookmark size={14} fill={isBm ? 'currentColor' : 'none'} />
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className={`bookmark-btn ${isFlag ? 'active' : ''}`}
+                        onClick={() => setFlaggedIds((prev) => (prev.includes(q.id) ? prev.filter((x) => x !== q.id) : [...prev, q.id]))}
+                        aria-label={isFlag ? 'Unmark for review' : 'Mark for review'}
+                        title={isFlag ? 'Marked for review' : 'Mark for review'}
+                      >
+                        <Flag size={13} fill={isFlag ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`bookmark-btn ${isBm ? 'active' : ''}`}
+                        onClick={() => toggleBookmark(q.id)}
+                        aria-label={isBm ? 'Remove bookmark' : 'Bookmark question'}
+                        title={isBm ? 'Bookmarked' : 'Bookmark question'}
+                      >
+                        <Bookmark size={14} fill={isBm ? 'currentColor' : 'none'} />
+                      </button>
+                    </div>
                   </div>
                   <h3 className="mcq-q">{q.question}</h3>
                   <div className="mcq-options">
