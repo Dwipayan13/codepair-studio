@@ -5,12 +5,15 @@ import type { Language, UserProfile } from '../shared/types.js';
 import type { AssessmentSettings, QuestionAttemptRecord } from '../shared/assessmentTypes.js';
 import { verifyPassword } from './auth.js';
 import { generateAiCodeReview } from './ai.js';
+import { findProblem } from '../shared/problems.js';
+import { gradeJavaScriptSubmission } from './jsGrader.js';
 import {
   addAssessmentMessage,
   addAuditLog,
   advanceExpiredQuestions,
   buildLeaderboard,
   buildLobbyEntries,
+  canCandidatesViewResults,
   createAssessment,
   deleteAssessment,
   getAssessmentByCode,
@@ -88,13 +91,78 @@ export function registerAssessmentModule(
   const partRoom = (id: string, pid: string) => `asmt-part:${id}:${pid}`;
   const allRoom = (id: string) => `asmt-all:${id}`;
 
+  const evaluateFrozenAttempt = (assessmentId: string, participantId: string, questionId: string) => {
+    const a = getAssessmentByCode(assessmentId);
+    const p = a ? getParticipantById(a.id, participantId) : null;
+    const att = p?.attempts.find((x) => x.questionId === questionId);
+    if (!a || !p || !att) return;
+
+    if (att.language !== 'javascript') {
+      if (att.evaluatedFromCode !== att.code && att.lastOutputCode !== att.code) {
+        att.evaluationStatus = 'pending_eval';
+        saveParticipant(p);
+        emitLobbyAndHost(a.id);
+      } else {
+        att.evaluationStatus = 'evaluated';
+        att.evaluatedFromCode = att.code;
+        saveParticipant(p);
+      }
+      return;
+    }
+
+    const problem = findProblem(att.problemId);
+    const frozenCode = att.code;
+    gradeJavaScriptSubmission(frozenCode, problem)
+      .then((res) => {
+        const freshA = getAssessmentByCode(assessmentId);
+        const freshP = freshA ? getParticipantById(freshA.id, participantId) : null;
+        const freshAtt = freshP?.attempts.find((x) => x.questionId === questionId);
+        if (!freshA || !freshP || !freshAtt) return;
+        const total = res.totalCount ?? problem.testCases.length;
+        const passed = res.passedCount ?? 0;
+        freshAtt.passedCount = passed;
+        freshAtt.totalCount = total;
+        freshAtt.lastOutput = res;
+        freshAtt.lastOutputCode = frozenCode;
+        freshAtt.evaluatedFromCode = frozenCode;
+        freshAtt.evaluationStatus = 'evaluated';
+        if (freshAtt.status !== 'skipped') {
+          const rawMarks = total > 0 ? Math.round((passed / total) * freshAtt.marks * 100) / 100 : 0;
+          if (total > 0 && passed === 0 && freshA.settings.negativeMarkingPct > 0) {
+            freshAtt.marksAwarded = -Math.round(((freshAtt.marks * freshA.settings.negativeMarkingPct) / 100) * 100) / 100;
+          } else {
+            freshAtt.marksAwarded = rawMarks;
+          }
+        }
+        saveParticipant(freshP);
+        const rows = listParticipantRows(freshA.id);
+        io.to(partRoom(freshA.id, freshP.id)).emit('asmt:candidate_state', {
+          assessment: toPublicAssessment(freshA, true),
+          participant: toParticipantPublic(freshA, freshP, getOnlineIds(freshA.id), true),
+          completedCountAll: rows.filter((x) => x.status === 'completed').length,
+          totalCountAll: rows.length,
+          leaderboard: canCandidatesViewResults(freshA) ? buildLeaderboard(freshA, freshP.id, false) : null,
+        });
+        emitLobbyAndHost(freshA.id);
+      })
+      .catch(() => {
+        const freshP = getParticipantById(assessmentId, participantId);
+        const freshAtt = freshP?.attempts.find((x) => x.questionId === questionId);
+        if (freshP && freshAtt) {
+          freshAtt.evaluationStatus = 'pending_eval';
+          saveParticipant(freshP);
+          emitLobbyAndHost(assessmentId);
+        }
+      });
+  };
+
   const sweepAssessment = (assessmentId: string) => {
     const a = getAssessmentByCode(assessmentId);
     if (!a || a.status !== 'active') return;
     const now = Date.now();
     const rows = listParticipantRows(a.id);
     for (const p of rows) {
-      const changed = advanceExpiredQuestions(a, p, now);
+      const { changed, expiredQuestionIds } = advanceExpiredQuestions(a, p, now);
       if (changed) {
         const pub = toParticipantPublic(a, p, getOnlineIds(a.id), true);
         io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
@@ -103,6 +171,9 @@ export function registerAssessmentModule(
           completedCountAll: listParticipantRows(a.id).filter((x) => x.status === 'completed').length,
           totalCountAll: rows.length,
         });
+        for (const qid of expiredQuestionIds) {
+          evaluateFrozenAttempt(a.id, p.id, qid);
+        }
       }
     }
   };
@@ -128,6 +199,12 @@ export function registerAssessmentModule(
       participants: hostParticipants,
       leaderboard: buildLeaderboard(a, null, true),
     });
+    io.emit('asmt:history_dirty', {
+      code: a.code,
+      status: a.status,
+      completedCount: completedAll,
+      participantCount: rows.length,
+    });
   };
 
   const checkAutoEnd = (assessmentId: string) => {
@@ -135,7 +212,13 @@ export function registerAssessmentModule(
     if (!a || a.status !== 'active') return;
     const rows = listParticipantRows(a.id);
     if (rows.length > 0 && rows.every((p) => p.status === 'completed')) {
-      const updated = updateAssessment(a.id, { status: 'ended', endedAt: Date.now() });
+      const autoRelease =
+        a.settings.resultsVisibility !== 'hidden' && a.settings.autoReleaseResults !== false;
+      const updated = updateAssessment(a.id, {
+        status: 'ended',
+        endedAt: Date.now(),
+        settings: { ...a.settings, resultsReleased: autoRelease ? true : a.settings.resultsReleased },
+      });
       if (updated) {
         io.to(allRoom(a.id)).emit('asmt:assessment_ended', {
           assessment: toPublicAssessment(updated, true),
@@ -316,7 +399,8 @@ export function registerAssessmentModule(
     }
     // Catch up any offline expired deadlines on restore!
     if (restored && a.status === 'active') {
-      advanceExpiredQuestions(a, participant, Date.now());
+      const { expiredQuestionIds } = advanceExpiredQuestions(a, participant, Date.now());
+      for (const qid of expiredQuestionIds) evaluateFrozenAttempt(a.id, participant.id, qid);
     }
 
     emitLobbyAndHost(a.id);
@@ -351,6 +435,24 @@ export function registerAssessmentModule(
       participants: listParticipantRows(a.id).map((p) => toParticipantPublic(a, p, onlineIds, true, unread)),
       leaderboard: buildLeaderboard(a, null, true),
     });
+  });
+
+  // Manual re-evaluate endpoint for host (re-grades exact frozen JS submission!)
+  app.post('/api/assessments/:code/participants/:pid/reeval', (req, res) => {
+    const user = getSessionUser(req);
+    const hostKey = typeof req.headers['x-host-key'] === 'string' ? req.headers['x-host-key'] : null;
+    const a = getAssessmentByCode(req.params.code);
+    if (!a || !verifyHost(a.id, user, hostKey)) {
+      res.status(403).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const qId = typeof req.body?.questionId === 'string' ? req.body.questionId : '';
+    if (!qId) {
+      res.status(400).json({ error: 'questionId required.' });
+      return;
+    }
+    evaluateFrozenAttempt(a.id, req.params.pid, qId);
+    res.json({ ok: true, queued: true });
   });
 
   // Real Gemini AI post-submission evaluation (host only, honest 503 if unconfigured!)
@@ -452,11 +554,10 @@ export function registerAssessmentModule(
       res.status(401).json({ error: 'Session expired.' });
       return;
     }
-    advanceExpiredQuestions(a, p, Date.now());
+    const { expiredQuestionIds } = advanceExpiredQuestions(a, p, Date.now());
+    for (const qid of expiredQuestionIds) evaluateFrozenAttempt(a.id, p.id, qid);
     const rows = listParticipantRows(a.id);
-    const canShowResults =
-      a.settings.resultsVisibility !== 'hidden' &&
-      (a.settings.resultsReleased || a.status === 'ended');
+    const canShowResults = canCandidatesViewResults(a);
     res.json({
       assessment: toPublicAssessment(a, a.status !== 'lobby'),
       participant: toParticipantPublic(a, p, getOnlineIds(a.id), a.status !== 'lobby'),
@@ -534,12 +635,12 @@ export function registerAssessmentModule(
         socket.join(partRoom(a.id, p.id));
         socket.join(allRoom(a.id));
 
-        advanceExpiredQuestions(a, p, Date.now());
+        const { expiredQuestionIds } = advanceExpiredQuestions(a, p, Date.now());
+        for (const qid of expiredQuestionIds) evaluateFrozenAttempt(a.id, p.id, qid);
         emitLobbyAndHost(a.id);
 
         const rows = listParticipantRows(a.id);
-        const canShowResults =
-          a.settings.resultsVisibility !== 'hidden' && (a.settings.resultsReleased || a.status === 'ended');
+        const canShowResults = canCandidatesViewResults(a);
         ack?.({
           ok: true,
           assessment: toPublicAssessment(a, a.status !== 'lobby'),
@@ -704,6 +805,7 @@ export function registerAssessmentModule(
           }
         } else if (payload.action === 'end_all') {
           const now = Date.now();
+          const toGrade: Array<{ pid: string; qid: string }> = [];
           for (const p of listParticipantRows(a.id)) {
             if (p.status !== 'completed') {
               for (const at of p.attempts) {
@@ -711,7 +813,8 @@ export function registerAssessmentModule(
                   at.status = 'timed_out';
                   at.submittedAt = now;
                   at.timeSpentSec = at.startedAt ? Math.max(0, Math.round((now - at.startedAt) / 1000)) : 0;
-                  at.marksAwarded = at.totalCount > 0 ? Math.round((at.passedCount / at.totalCount) * at.marks * 100) / 100 : 0;
+                  at.evaluationStatus = 'pending_eval';
+                  toGrade.push({ pid: p.id, qid: at.questionId });
                 }
               }
               p.status = 'completed';
@@ -719,16 +822,18 @@ export function registerAssessmentModule(
               saveParticipant(p);
             }
           }
+          const autoRel = a.settings.resultsVisibility !== 'hidden' && a.settings.autoReleaseResults !== false;
           const ended = updateAssessment(a.id, {
             status: 'ended',
             endedAt: now,
-            settings: { ...a.settings, resultsReleased: true },
+            settings: { ...a.settings, resultsReleased: autoRel ? true : a.settings.resultsReleased },
           });
           if (ended) {
             io.to(allRoom(a.id)).emit('asmt:assessment_ended', {
               assessment: toPublicAssessment(ended, true),
             });
           }
+          for (const item of toGrade) evaluateFrozenAttempt(a.id, item.pid, item.qid);
         } else if (payload.action === 'release_results') {
           const upd = updateAssessment(a.id, {
             settings: { ...a.settings, resultsReleased: true },
@@ -779,16 +884,25 @@ export function registerAssessmentModule(
     // Candidate autosave code on current active question ONLY
     socket.on(
       'asmt:cand_code',
-      (payload: { language: Language; code: string; runCountDelta?: number; passedCount?: number; totalCount?: number }) => {
+      (payload: {
+        language: Language;
+        code: string;
+        runCountDelta?: number;
+        passedCount?: number;
+        totalCount?: number;
+        lastOutput?: import('../shared/types.js').RunOutput | null;
+      }) => {
         if (!joinedId || role !== 'candidate' || !partId) return;
         const a = getAssessmentByCode(joinedId);
         const p = getParticipantById(joinedId, partId);
         if (!a || !p || a.status !== 'active') return;
-        if (advanceExpiredQuestions(a, p, Date.now())) {
+        const { changed, expiredQuestionIds } = advanceExpiredQuestions(a, p, Date.now());
+        if (changed) {
           io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
             assessment: toPublicAssessment(a, true),
             participant: toParticipantPublic(a, p, getOnlineIds(a.id), true),
           });
+          for (const qid of expiredQuestionIds) evaluateFrozenAttempt(a.id, p.id, qid);
           emitLobbyAndHost(a.id);
           return;
         }
@@ -805,6 +919,10 @@ export function registerAssessmentModule(
         if (typeof payload.passedCount === 'number' && typeof payload.totalCount === 'number') {
           cur.passedCount = Math.max(0, Math.min(payload.totalCount, Math.round(payload.passedCount)));
           cur.totalCount = Math.max(0, Math.round(payload.totalCount));
+        }
+        if (payload.lastOutput) {
+          cur.lastOutput = payload.lastOutput;
+          cur.lastOutputCode = cur.code;
         }
         saveParticipant(p);
         io.to(hostRoom(a.id)).emit('asmt:host_part_update', toParticipantPublic(a, p, getOnlineIds(a.id), true));
@@ -824,12 +942,13 @@ export function registerAssessmentModule(
         ack?.({ ok: false, error: 'Assessment is not active.' });
         return;
       }
-      if (advanceExpiredQuestions(a, p, Date.now())) {
-        // Already timed out!
+      const { changed, expiredQuestionIds } = advanceExpiredQuestions(a, p, Date.now());
+      if (changed) {
         io.to(partRoom(a.id, p.id)).emit('asmt:candidate_state', {
           assessment: toPublicAssessment(a, true),
           participant: toParticipantPublic(a, p, getOnlineIds(a.id), true),
         });
+        for (const qid of expiredQuestionIds) evaluateFrozenAttempt(a.id, p.id, qid);
         ack?.({ ok: true, timedOutFirst: true, participant: toParticipantPublic(a, p, getOnlineIds(a.id), true) });
         return;
       }
@@ -891,7 +1010,11 @@ export function registerAssessmentModule(
         p.completedAt = new Date(now).toISOString();
         addAuditLog(a.id, p.id, 'candidate_completed', `${p.displayName} finished all questions`);
       }
+      const submittedQid = cur.questionId;
       saveParticipant(p);
+      if (mode === 'submit') {
+        evaluateFrozenAttempt(a.id, p.id, submittedQid);
+      }
 
       const pub = toParticipantPublic(a, p, getOnlineIds(a.id), true);
       const rows = listParticipantRows(a.id);

@@ -67,6 +67,7 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   const saveTimerRef = useRef<number | null>(null);
   const clockOffsetRef = useRef(0);
   const genRef = useRef(0);
+  const activeQIdRef = useRef<string>('');
 
   const [asmt, setAsmt] = useState<AssessmentPublicInfo | null>(null);
   const [participant, setParticipant] = useState<AssessmentParticipantPublic | null>(null);
@@ -90,7 +91,8 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   const [lang, setLang] = useState<Language>('javascript');
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<RunOutput | null>(null);
-  const [activeQIdRef, setActiveQIdRef] = useState<string>('');
+  const [outputFromCode, setOutputFromCode] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'connected' | 'saving' | 'saved' | 'offline'>('connected');
   const [chatOpen, setChatOpen] = useState(false);
   const [messages, setMessages] = useState<AssessmentPrivateMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -141,11 +143,20 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
       setAsmt(nextAsmt);
       setParticipant(nextP);
       const cur = nextP.attempts?.[nextP.currentQuestionIndex];
-      if (cur && cur.questionId !== activeQIdRef) {
-        setActiveQIdRef(cur.questionId);
+      if (cur && cur.questionId !== activeQIdRef.current) {
+        activeQIdRef.current = cur.questionId;
         setLang(cur.language);
         setLocalCode(cur.code);
-        setOutput(null); // clear stale output from previous question!
+        if (cur.lastOutput) {
+          setOutput(cur.lastOutput);
+          setOutputFromCode(cur.lastOutputCode ?? cur.code);
+        } else {
+          setOutput(null);
+          setOutputFromCode(null);
+        }
+      } else if (cur && cur.lastOutput && !output) {
+        setOutput(cur.lastOutput);
+        setOutputFromCode(cur.lastOutputCode ?? cur.code);
       }
     };
 
@@ -181,9 +192,13 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
 
     socket.on('connect', () => {
       setConnected(true);
+      setSaveStatus('connected');
       join();
     });
-    socket.on('disconnect', () => setConnected(false));
+    socket.on('disconnect', () => {
+      setConnected(false);
+      setSaveStatus('offline');
+    });
     socket.on('asmt:lobby_update', (d: { assessment: AssessmentPublicInfo; lobby: LobbyEntry[]; completedCountAll: number; totalCountAll: number }) => {
       clockOffsetRef.current = d.assessment.serverNow - Date.now();
       setLobby(d.lobby);
@@ -235,7 +250,8 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
     return () => {
       socket.disconnect();
     };
-  }, [code, token, activeQIdRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, token]);
 
   const currentAttempt = participant?.attempts?.[participant.currentQuestionIndex] ?? null;
 
@@ -273,23 +289,26 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
   };
 
   const syncCode = (nextLang: Language, nextCode: string) => {
+    setSaveStatus('saving');
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       sockRef.current?.emit('asmt:cand_code', { language: nextLang, code: nextCode });
+      setSaveStatus(connected ? 'saved' : 'offline');
     }, 300);
   };
 
-  const runTests = async () => {
+  const executeCandidate = async (mode: 'run' | 'tests') => {
     if (!currentAttempt) return;
     setRunning(true);
     setOutput(null);
-    const problem = findProblem(currentAttempt.problemId);
+    const problem = mode === 'tests' ? findProblem(currentAttempt.problemId) : undefined;
+    const codeSnapshot = localCode;
     try {
       const res =
         lang === 'javascript'
-          ? await runCodeLocally('javascript', localCode, participant?.displayName ?? 'Candidate', problem)
+          ? await runCodeLocally('javascript', codeSnapshot, participant?.displayName ?? 'Candidate', problem)
           : lang === 'python'
-            ? await runPythonInBrowser(localCode, participant?.displayName ?? 'Candidate', problem)
+            ? await runPythonInBrowser(codeSnapshot, participant?.displayName ?? 'Candidate', problem)
             : {
                 language: lang,
                 status: 'info' as const,
@@ -303,13 +322,17 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
                 tests: [],
               };
       setOutput(res);
-      sockRef.current?.emit('asmt:cand_code', {
-        language: lang,
-        code: localCode,
-        runCountDelta: 1,
-        passedCount: res.passedCount ?? 0,
-        totalCount: res.totalCount ?? 0,
-      });
+      setOutputFromCode(codeSnapshot);
+      if (mode === 'tests') {
+        sockRef.current?.emit('asmt:cand_code', {
+          language: lang,
+          code: codeSnapshot,
+          runCountDelta: 1,
+          passedCount: res.passedCount ?? 0,
+          totalCount: res.totalCount ?? 0,
+          lastOutput: res,
+        });
+      }
     } finally {
       setRunning(false);
     }
@@ -475,9 +498,13 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
                 : `Waiting for remaining candidates (${completedAll}/${totalAll} finished).`}
             </p>
             <div className="cls-kpi-strip">
-              <div className="cls-kpi ok"><strong>{participant.completedCount}/{asmt.questionCount}</strong><span>Submitted</span></div>
+              <div className="cls-kpi ok"><strong>{participant.manuallySubmittedCount}</strong><span>Manually Submitted</span></div>
+              <div className="cls-kpi warn"><strong>{participant.timedOutCount}</strong><span>Timed Out (Auto)</span></div>
               <div className="cls-kpi"><strong>{participant.skippedCount}</strong><span>Skipped</span></div>
-              <div className="cls-kpi warn"><strong>{participant.timedOutCount}</strong><span>Timed Out</span></div>
+              <div className="cls-kpi ok"><strong>{participant.solvedCount}/{asmt.questionCount}</strong><span>Fully Solved</span></div>
+              {participant.pendingEvalCount > 0 && (
+                <div className="cls-kpi warn"><strong>{participant.pendingEvalCount}</strong><span>Eval Pending</span></div>
+              )}
               <div className="cls-kpi"><strong>{completedAll}/{totalAll}</strong><span>Candidates Done</span></div>
               {meLb && <div className="cls-kpi ok"><strong>#{meLb.rank}</strong><span>Your Rank</span></div>}
               <div className="cls-kpi ok"><strong>{participant.totalScore}/{participant.maxScore}</strong><span>Your Score</span></div>
@@ -573,7 +600,9 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
           <span className="room-title">{asmt.title}</span>
           <span className="cls-code-badge">Q{participant.currentQuestionIndex + 1}/{asmt.questionCount}</span>
           <span className="activity-pill">{participant.displayName}</span>
-          <span className="nav-pill">{connected ? 'Saved' : 'Offline'}</span>
+          <span className="nav-pill">
+            {saveStatus === 'offline' ? 'Offline' : saveStatus === 'saving' ? 'Saving...' : saveStatus === 'saved' ? 'Saved' : 'Connected'}
+          </span>
         </div>
         <div className={`timer-cluster ${timerClass}`}>
           <Clock size={14} />
@@ -602,7 +631,7 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               {(participant.attempts ?? []).map((at, idx) => (
                 <div key={at.questionId} className={`cls-q-item ${idx === participant.currentQuestionIndex ? 'current' : at.status === 'submitted' ? 'submitted' : ''}`}>
                   <span>Q{idx + 1}. {at.title}</span>
-                  <span className="mono" style={{ fontSize: 11 }}>{at.status === 'active' ? `${at.marks}m` : at.status}</span>
+                  <span className="mono" style={{ fontSize: 11 }}>{at.marks} marks • {Math.round(at.timeLimitSec / 60)} min • {at.status}</span>
                 </div>
               ))}
             </div>
@@ -641,9 +670,14 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               </select>
               <span className="lang-pill">{currentAttempt.marks} Marks</span>
             </div>
-            <button type="button" className="btn sm primary" disabled={running} onClick={runTests}>
-              <Play size={12} /> {running ? 'Running...' : 'Run Tests'}
-            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn sm" disabled={running} onClick={() => executeCandidate('run')}>
+                <Play size={12} /> Run Code
+              </button>
+              <button type="button" className="btn sm primary" disabled={running} onClick={() => executeCandidate('tests')}>
+                <Play size={12} /> {running ? 'Running...' : 'Run Tests'}
+              </button>
+            </div>
           </div>
           <div className="editor-body">
             <CodeEditor
@@ -665,6 +699,11 @@ export const AssessmentCandidateView: React.FC<AssessmentCandidateViewProps> = (
               )}
             </div>
             <div className="console-scroll">
+              {output && outputFromCode !== null && outputFromCode !== localCode && (
+                <div className="form-hint" style={{ marginBottom: 8 }}>
+                  Code modified since last test run — results below are from an earlier version.
+                </div>
+              )}
               {output && output.tests && output.tests.length > 0 ? (
                 <>
                   {(output.passedCount ?? 0) === (output.totalCount ?? 0) && (

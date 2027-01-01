@@ -4,10 +4,24 @@ interface MarkdownTextProps {
   text: string;
 }
 
+function formatMath(expr: string): string {
+  return expr
+    .replace(/\\mathcal\{O\}/g, 'O')
+    .replace(/\\log/g, 'log')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\times/g, '×')
+    .replace(/\\le/g, '≤')
+    .replace(/\\ge/g, '≥')
+    .replace(/\^2/g, '²')
+    .replace(/\^3/g, '³')
+    .replace(/\{([^}]+)\}/g, '$1')
+    .trim();
+}
+
 function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
-  // Match **bold**, `code`, or plain text segments safely (no dangerouslySetInnerHTML!)
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  // Match **bold**, `code`, or inline $math$ complexity expressions safely (no dangerouslySetInnerHTML!)
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+\$)/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   let k = 0;
@@ -22,6 +36,12 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
       parts.push(
         <code key={`${keyPrefix}-c-${k++}`} className="md-inline-code">
           {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('$') && token.endsWith('$')) {
+      parts.push(
+        <code key={`${keyPrefix}-m-${k++}`} className="md-inline-code">
+          {formatMath(token.slice(1, -1))}
         </code>
       );
     }

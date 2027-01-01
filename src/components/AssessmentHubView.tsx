@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { io } from 'socket.io-client';
 import {
   ArrowDown,
   ArrowLeft,
@@ -124,6 +125,11 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
 
   useEffect(() => {
     loadData();
+    const sock = io({ transports: ['websocket', 'polling'], withCredentials: true });
+    sock.on('asmt:history_dirty', () => loadData());
+    return () => {
+      sock.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 

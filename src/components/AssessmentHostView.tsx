@@ -312,10 +312,24 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                 <div style={{ padding: 12, borderTop: '1px solid var(--border)', maxHeight: 220, overflowY: 'auto' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <strong>AI Code Evaluation</strong>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="btn sm primary" disabled={aiBusy} onClick={runAiEval}>
-                        <Sparkles size={12} /> {aiBusy ? 'Analyzing...' : 'Run AI Review'}
-                      </button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => {
+                        fetch(`/api/assessments/${code}/participants/${focused.id}/reeval`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', ...(hostKey ? { 'x-host-key': hostKey } : {}) },
+                          credentials: 'include',
+                          body: JSON.stringify({ questionId: focusedAttempt?.questionId }),
+                        }).catch(() => {});
+                      }}
+                    >
+                      Re-evaluate
+                    </button>
+                    <button type="button" className="btn sm primary" disabled={aiBusy} onClick={runAiEval}>
+                      <Sparkles size={12} /> {aiBusy ? 'Analyzing...' : 'Run AI Review'}
+                    </button>
                       {focusedAttempt?.aiFeedback && !focusedAttempt.aiApproved && (
                         <button type="button" className="btn sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'approve_ai', participantId: focused.id, questionId: focusedAttempt.questionId })}>
                           Approve for Candidate
@@ -356,12 +370,12 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
         ) : (
           <>
             <div className="cls-kpi-strip">
-              <div className="cls-kpi"><strong>{participants.length}/{asmt?.settings.maxCandidates ?? 0}</strong><span>Joined</span></div>
-              <div className="cls-kpi ok"><strong>{readyCount}/{participants.length}</strong><span>Ready</span></div>
-              <div className="cls-kpi"><strong>{asmt?.questionCount ?? 0}</strong><span>Questions</span></div>
-              <div className="cls-kpi"><strong>{asmt?.totalMaxDurationMin ?? 0}m</strong><span>Max Duration</span></div>
-              <div className="cls-kpi"><strong>{asmt?.totalMarks ?? 0}</strong><span>Total Marks</span></div>
-              <div className="cls-kpi ok"><strong>{participants.filter((p) => p.status === 'completed').length}</strong><span>Completed</span></div>
+              <div className="cls-kpi"><strong>{asmt ? `${participants.length}/${asmt.settings.maxCandidates}` : '—'}</strong><span>Joined</span></div>
+              <div className="cls-kpi ok"><strong>{asmt ? `${readyCount}/${participants.length}` : '—'}</strong><span>Ready</span></div>
+              <div className="cls-kpi"><strong>{asmt ? asmt.questionCount : '—'}</strong><span>Questions</span></div>
+              <div className="cls-kpi"><strong>{asmt ? `${asmt.totalMaxDurationMin} min` : '—'}</strong><span>Max Duration</span></div>
+              <div className="cls-kpi"><strong>{asmt ? `${asmt.totalMarks} marks` : '—'}</strong><span>Total Marks</span></div>
+              <div className="cls-kpi ok"><strong>{asmt ? participants.filter((p) => p.status === 'completed').length : '—'}</strong><span>Completed</span></div>
             </div>
 
             <div className="cls-tabs">
@@ -617,13 +631,21 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
               );
             })()}
 
-            {tab === 'leaderboard' && (
+            {tab === 'leaderboard' && (() => {
+              const isPublished =
+                asmt?.settings.resultsReleased ||
+                (asmt?.status === 'ended' &&
+                  asmt?.settings.resultsVisibility !== 'hidden' &&
+                  asmt?.settings.autoReleaseResults !== false);
+              return (
               <div className="history-card" style={{ padding: 16 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                  <strong>Results Leaderboard ({asmt?.settings.resultsReleased ? 'Published to Candidates' : 'Hidden from Candidates'})</strong>
+                  <strong>
+                    Results Leaderboard ({isPublished ? 'Published to Candidates' : asmt?.status === 'ended' ? 'Hidden — Manual Release Pending' : 'Waiting for Completion'})
+                  </strong>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="btn sm" onClick={() => window.print()}>Print / Save PDF</button>
-                    {!asmt?.settings.resultsReleased && (
+                    {!isPublished && (
                       <button type="button" className="btn primary sm" onClick={() => sockRef.current?.emit('asmt:host_action', { action: 'release_results' })}>
                         Release Results to Candidates
                       </button>
@@ -657,7 +679,8 @@ export const AssessmentHostView: React.FC<AssessmentHostViewProps> = ({
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </>
         )}
       </main>
