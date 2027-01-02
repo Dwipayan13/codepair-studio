@@ -42,6 +42,7 @@ import {
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
+import { clearRoadmapReturn, loadRoadmapReturn } from '../utils/roadmapHelpers';
 
 type SqlTab = 'challenges' | 'playground' | 'visualizer' | 'cheatsheet' | 'workspace';
 type VizTopic = 'joins' | 'where_having' | 'union' | 'count_null';
@@ -50,6 +51,7 @@ interface SqlLabViewProps {
   theme: ThemeMode;
   onCycleTheme: () => void;
   onBack: () => void;
+  onReturnToRoadmap?: (trackId: string) => void;
 }
 
 export function sameResults(a: QueryResult, b: QueryResult, exactOrder = false): boolean {
@@ -71,7 +73,8 @@ function renderCell(cell: unknown): React.ReactNode {
   return String(cell);
 }
 
-export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onBack }) => {
+export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onBack, onReturnToRoadmap }) => {
+  const roadmapReturn = useMemo(() => loadRoadmapReturn(), []);
   const [activeTab, setActiveTab] = useState<SqlTab>('challenges');
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
@@ -560,6 +563,19 @@ export const SqlLabView: React.FC<SqlLabViewProps> = ({ theme, onCycleTheme, onB
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={14} /> Home
           </button>
+          {roadmapReturn && onReturnToRoadmap && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                clearRoadmapReturn();
+                onReturnToRoadmap(roadmapReturn.trackId);
+              }}
+              title={`Return to ${roadmapReturn.trackTitle}`}
+            >
+              <ArrowLeft size={13} /> {roadmapReturn.trackTitle}
+            </button>
+          )}
           <div className="brand-icon"><Code2 size={18} /></div>
           <span className="brand-name">SQL Lab</span>
         </div>

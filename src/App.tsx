@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
+import type { McqTopic } from '../shared/mcqs';
 import type { RoomCreationPrefill } from './data/roomCapabilities';
 import type { ProblemCenterTab } from './components/ProblemCenterView';
 import { AuthModal } from './components/AuthModal';
@@ -38,15 +39,15 @@ export type ThemeMode = 'dark' | 'light' | 'system';
 type AppRoute =
   | { page: 'home' }
   | { page: 'dashboard' }
-  | { page: 'roadmap' }
-  | { page: 'visualizer' }
-  | { page: 'practice' }
+  | { page: 'roadmap'; trackId?: string }
+  | { page: 'visualizer'; algo?: string; viewMode?: 'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code'; csTopic?: string }
+  | { page: 'practice'; topic?: McqTopic | 'All' }
   | { page: 'problems'; tab: ProblemCenterTab }
-  | { page: 'solo-practice'; problemId: string }
+  | { page: 'solo-practice'; problemId: string; lang?: Language }
   | { page: 'schedule' }
   | { page: 'sql' }
   | { page: 'coach' }
-  | { page: 'ai-interview' }
+  | { page: 'ai-interview'; mode?: string }
   | { page: 'classroom-hub' }
   | { page: 'classroom-host'; code: string }
   | { page: 'classroom-cand'; code: string }
@@ -81,8 +82,26 @@ function parseRouteFromHash(hash: string): AppRoute {
     return { page: 'problems', tab: parseProblemTab(params.get('tab')) };
   }
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
-  if (hash.startsWith('#/roadmap')) return { page: 'roadmap' };
-  if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
+  const rdm = hash.match(/^#\/roadmap(?:\?(.*))?$/);
+  if (rdm) {
+    const params = new URLSearchParams(rdm[1] ?? '');
+    return { page: 'roadmap', trackId: params.get('track') ?? undefined };
+  }
+  const vzm = hash.match(/^#\/visualizer(?:\?(.*))?$/);
+  if (vzm) {
+    const params = new URLSearchParams(vzm[1] ?? '');
+    const rawView = params.get('view');
+    const viewMode =
+      rawView === 'core' || rawView === 'labs' || rawView === 'advanced' || rawView === 'pathfinding' || rawView === 'cs' || rawView === 'code'
+        ? rawView
+        : undefined;
+    return {
+      page: 'visualizer',
+      algo: params.get('algo') ?? undefined,
+      viewMode,
+      csTopic: params.get('csTopic') ?? undefined,
+    };
+  }
   const crh = hash.match(/^#\/create(?:\?(.*))?$/);
   if (crh) {
     const params = new URLSearchParams(crh[1] ?? '');
@@ -100,13 +119,27 @@ function parseRouteFromHash(hash: string): AppRoute {
   const cc = hash.match(/^#\/classroom\/([A-Za-z0-9_-]+)/);
   if (cc) return { page: 'classroom-cand', code: cc[1].toUpperCase() };
   if (hash.startsWith('#/classroom')) return { page: 'classroom-hub' };
-  const pm = hash.match(/^#\/practice\/([A-Za-z0-9_-]+)/);
-  if (pm) return { page: 'solo-practice', problemId: decodeURIComponent(pm[1]) };
-  if (hash.startsWith('#/quiz') || hash.startsWith('#/practice')) return { page: 'practice' };
+  const pm = hash.match(/^#\/practice\/([A-Za-z0-9_-]+)(?:\?(.*))?$/);
+  if (pm) {
+    const params = new URLSearchParams(pm[2] ?? '');
+    const rawLang = params.get('lang');
+    const lang = rawLang === 'javascript' || rawLang === 'python' || rawLang === 'java' ? rawLang : undefined;
+    return { page: 'solo-practice', problemId: decodeURIComponent(pm[1]), lang };
+  }
+  const qzm = hash.match(/^#\/(?:quiz|practice)(?:\?(.*))?$/);
+  if (qzm) {
+    const params = new URLSearchParams(qzm[1] ?? '');
+    const rawTopic = params.get('topic') ?? undefined;
+    return { page: 'practice', topic: rawTopic as McqTopic | 'All' | undefined };
+  }
   if (hash.startsWith('#/schedule')) return { page: 'schedule' };
   if (hash.startsWith('#/sql')) return { page: 'sql' };
   if (hash.startsWith('#/coach')) return { page: 'coach' };
-  if (hash.startsWith('#/ai-interview')) return { page: 'ai-interview' };
+  const aim = hash.match(/^#\/ai-interview(?:\?(.*))?$/);
+  if (aim) {
+    const params = new URLSearchParams(aim[1] ?? '');
+    return { page: 'ai-interview', mode: params.get('mode') ?? undefined };
+  }
   const m = hash.match(/^#\/room\/([A-Za-z0-9_-]+)(?:\?(.*))?/);
   if (m) {
     const params = new URLSearchParams(m[2] ?? '');
@@ -389,14 +422,24 @@ export default function App() {
     setRoute({ page: 'dashboard' });
   };
 
-  const navigateVisualizer = () => {
-    window.location.hash = '#/visualizer';
-    setRoute({ page: 'visualizer' });
+  const navigateVisualizer = (opts?: { algo?: string; viewMode?: 'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code'; csTopic?: string }) => {
+    const p = new URLSearchParams();
+    if (opts?.viewMode) p.set('view', opts.viewMode);
+    if (opts?.algo) p.set('algo', opts.algo);
+    if (opts?.csTopic) p.set('csTopic', opts.csTopic);
+    const qs = p.toString();
+    window.location.hash = qs ? `#/visualizer?${qs}` : '#/visualizer';
+    setRoute({ page: 'visualizer', algo: opts?.algo, viewMode: opts?.viewMode, csTopic: opts?.csTopic });
   };
 
-  const navigatePractice = () => {
-    window.location.hash = '#/quiz';
-    setRoute({ page: 'practice' });
+  const navigatePractice = (topic?: McqTopic | 'All') => {
+    window.location.hash = topic && topic !== 'All' ? `#/quiz?topic=${encodeURIComponent(topic)}` : '#/quiz';
+    setRoute({ page: 'practice', topic });
+  };
+
+  const navigateRoadmap = (trackId?: string) => {
+    window.location.hash = trackId ? `#/roadmap?track=${encodeURIComponent(trackId)}` : '#/roadmap';
+    setRoute({ page: 'roadmap', trackId });
   };
 
   const navigateProblems = (tab: ProblemCenterTab = 'all') => {
@@ -404,14 +447,16 @@ export default function App() {
     setRoute({ page: 'problems', tab });
   };
 
-  const navigateSoloPractice = (problemId: string) => {
+  const navigateSoloPractice = (problemId: string, lang?: Language) => {
     try {
       localStorage.setItem('codepair:lastSoloProblem', problemId);
     } catch {
       // ignore
     }
-    window.location.hash = `#/practice/${encodeURIComponent(problemId)}`;
-    setRoute({ page: 'solo-practice', problemId });
+    window.location.hash = lang
+      ? `#/practice/${encodeURIComponent(problemId)}?lang=${encodeURIComponent(lang)}`
+      : `#/practice/${encodeURIComponent(problemId)}`;
+    setRoute({ page: 'solo-practice', problemId, lang });
   };
 
   const navigateSchedule = () => {
@@ -429,9 +474,9 @@ export default function App() {
     setRoute({ page: 'coach' });
   };
 
-  const navigateAiInterview = () => {
-    window.location.hash = '#/ai-interview';
-    setRoute({ page: 'ai-interview' });
+  const navigateAiInterview = (mode?: string) => {
+    window.location.hash = mode ? `#/ai-interview?mode=${encodeURIComponent(mode)}` : '#/ai-interview';
+    setRoute({ page: 'ai-interview', mode });
   };
 
   const navigateClassroomHub = (prefill?: RoomCreationPrefill) => {
@@ -657,13 +702,67 @@ export default function App() {
         <RoadmapView
           user={user}
           theme={theme}
+          workspaceMode={workspaceMode}
+          onSwitchWorkspace={switchWorkspace}
           onCycleTheme={cycleTheme}
-          onBack={navigateHome}
-          onOpenProblem={navigateSoloPractice}
+          onOpenAuth={openAuth}
+          onOpenCommandPalette={() => setCmdOpen(true)}
+          initialTrackId={route.trackId}
+          onOpenProblem={(pId, lang) => navigateSoloPractice(pId, lang)}
           onOpenSql={navigateSql}
-          onOpenQuiz={navigatePractice}
-          onOpenVisualizer={navigateVisualizer}
-          onOpenAiInterview={navigateAiInterview}
+          onOpenQuiz={(topic) => navigatePractice(topic)}
+          onOpenVisualizer={(opts) => navigateVisualizer(opts)}
+          onOpenAiInterview={(mode) => navigateAiInterview(mode)}
+          onNavigate={{
+            home: navigateHome,
+            dashboard: navigateDashboard,
+            problems: () => navigateProblems('all'),
+            visualizer: () => navigateVisualizer(),
+            sql: navigateSql,
+            quiz: () => navigatePractice(),
+            roadmap: () => navigateRoadmap(),
+            aiInterview: () => navigateAiInterview(),
+            coach: navigateCoach,
+            assessments: () => navigateAssessmentHub(),
+            classroom: () => navigateClassroomHub(),
+            createHub: () => {
+              window.location.hash = '#/create';
+              setRoute({ page: 'create-hub' });
+            },
+            schedule: navigateSchedule,
+            joinRoom: navigateHome,
+          }}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={handleAuthChange}
+        />
+        <CommandPalette
+          open={cmdOpen}
+          onClose={() => setCmdOpen(false)}
+          onNavigate={(page) => {
+            if (page === 'home') navigateHome();
+            else if (page === 'problems') navigateProblems('all');
+            else if (page === 'private-bank') navigateProblems('private');
+            else if (page === 'ai-interview') navigateAiInterview();
+            else if (page === 'coach') navigateCoach();
+            else if (page === 'sql') navigateSql();
+            else if (page === 'dashboard') navigateDashboard();
+            else if (page === 'visualizer') navigateVisualizer();
+            else if (page === 'practice') navigatePractice();
+            else if (page === 'roadmap') navigateRoadmap();
+            else if (page === 'assessments') navigateAssessmentHub();
+            else if (page === 'classroom') navigateClassroomHub();
+            else if (page === 'create-hub') {
+              window.location.hash = '#/create';
+              setRoute({ page: 'create-hub' });
+            } else navigateSchedule();
+          }}
+          onCycleTheme={cycleTheme}
+          onLaunchProblem={(pId) => navigateSoloPractice(pId)}
         />
       </Suspense>
     );
@@ -674,10 +773,15 @@ export default function App() {
       <ChunkErrorBoundary label="Algorithm Visualizer" onGoHome={navigateHome}>
         <Suspense fallback={PAGE_FALLBACK}>
           <VisualizerView
+            key={`${route.viewMode ?? 'core'}:${route.algo ?? ''}:${route.csTopic ?? ''}`}
             theme={theme}
             onCycleTheme={cycleTheme}
             onBack={navigateHome}
             onOpenProblem={navigateSoloPractice}
+            initialAlgo={route.algo}
+            initialViewMode={route.viewMode}
+            initialCsTopic={route.csTopic}
+            onReturnToRoadmap={(trackId) => navigateRoadmap(trackId)}
           />
         </Suspense>
       </ChunkErrorBoundary>
@@ -689,11 +793,13 @@ export default function App() {
       <Suspense fallback={PAGE_FALLBACK}>
         <SoloPracticeView
           problemId={route.problemId}
+          initialLanguage={route.lang}
           user={user}
           workspaceMode={workspaceMode}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={() => navigateProblems('all')}
+          onReturnToRoadmap={(trackId) => navigateRoadmap(trackId)}
           onOpenAuth={openAuth}
           onSelectProblem={navigateSoloPractice}
           onUseInInterview={(pId, pTitle, durationMin) =>
@@ -798,7 +904,13 @@ export default function App() {
   if (route.page === 'practice') {
     return (
       <Suspense fallback={PAGE_FALLBACK}>
-        <PlacementView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+        <PlacementView
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          initialTopic={route.topic}
+          onReturnToRoadmap={(trackId) => navigateRoadmap(trackId)}
+        />
       </Suspense>
     );
   }
@@ -832,7 +944,12 @@ export default function App() {
   if (route.page === 'sql') {
     return (
       <Suspense fallback={PAGE_FALLBACK}>
-        <SqlLabView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+        <SqlLabView
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          onBack={navigateHome}
+          onReturnToRoadmap={(trackId) => navigateRoadmap(trackId)}
+        />
       </Suspense>
     );
   }
@@ -961,10 +1078,13 @@ export default function App() {
     return (
       <Suspense fallback={PAGE_FALLBACK}>
         <AiInterviewView
+          key={route.mode ?? 'default'}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenCoach={navigateCoach}
+          initialMode={route.mode}
+          onReturnToRoadmap={(trackId) => navigateRoadmap(trackId)}
         />
       </Suspense>
     );

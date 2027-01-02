@@ -42,6 +42,7 @@ import {
   markDailyCompleted,
   markDailyOpened,
 } from '../utils/dailyChallenge';
+import { clearRoadmapReturn, loadRoadmapReturn } from '../utils/roadmapHelpers';
 
 interface SoloPracticeViewProps {
   problemId: string;
@@ -53,6 +54,8 @@ interface SoloPracticeViewProps {
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onSelectProblem: (nextProblemId: string) => void;
   onUseInInterview?: (problemId: string, title: string, durationMin: number) => Promise<void> | void;
+  initialLanguage?: Language;
+  onReturnToRoadmap?: (trackId: string) => void;
 }
 
 type TimerMode = 'none' | 'stopwatch' | 'countdown';
@@ -84,7 +87,10 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
   onOpenAuth,
   onSelectProblem,
   onUseInInterview,
+  initialLanguage,
+  onReturnToRoadmap,
 }) => {
+  const roadmapReturn = useMemo(() => loadRoadmapReturn(), []);
   const [confirmInterviewOpen, setConfirmInterviewOpen] = useState(false);
   const canUseInInterview = Boolean(
     onUseInInterview &&
@@ -230,7 +236,7 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
       const raw = localStorage.getItem(localStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
-        setLanguage(parsed.language ?? 'javascript');
+        setLanguage(initialLanguage ?? parsed.language ?? 'javascript');
         setDrafts(parsed.drafts ?? {});
         setNotes(parsed.notes ?? '');
         setTimerMode(parsed.timerMode ?? 'countdown');
@@ -244,7 +250,7 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
       // ignore parse errors
     }
     if (!loadedLocal) {
-      setLanguage('javascript');
+      setLanguage(initialLanguage ?? 'javascript');
       setDrafts({});
       setNotes('');
       setTimerMode('countdown');
@@ -534,6 +540,19 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={13} /> Problems
           </button>
+          {roadmapReturn && onReturnToRoadmap && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                clearRoadmapReturn();
+                onReturnToRoadmap(roadmapReturn.trackId);
+              }}
+              title={`Return to ${roadmapReturn.trackTitle}`}
+            >
+              <ArrowLeft size={13} /> {roadmapReturn.trackTitle}
+            </button>
+          )}
           <div className="room-identity">
             <span className="room-title">{problem.title}</span>
             <span className={`diff-badge ${problem.difficulty.toLowerCase()}`}>

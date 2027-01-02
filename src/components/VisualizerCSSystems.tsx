@@ -13,13 +13,16 @@ import {
 } from '../visualizer/csSystemsEngine';
 import { calcSubnet, runBankersAlgorithm } from '../visualizer/advancedEngine';
 
-type CsTopic = 'cpu' | 'paging' | 'disk' | 'memory' | 'bankers' | 'sql-join' | 'normalization' | 'tcp' | 'sliding-net' | 'subnet' | 'dns';
+export type CsTopic = 'cpu' | 'paging' | 'disk' | 'memory' | 'bankers' | 'sql-join' | 'normalization' | 'tcp' | 'sliding-net' | 'subnet' | 'dns';
 type JoinType = 'INNER' | 'LEFT' | 'RIGHT' | 'FULL' | 'CROSS';
 
 const GANTT_COLORS = ['#3b82f6', '#a855f7', '#06b6d4', '#22c55e', '#f59e0b', '#ec4899', '#6366f1'];
 
-export const VisualizerCSSystems: React.FC = () => {
-  const [topic, setTopic] = useState<CsTopic>('cpu');
+export const VisualizerCSSystems: React.FC<{ initialTopic?: string }> = ({ initialTopic }) => {
+  const validTopics: CsTopic[] = ['cpu', 'paging', 'disk', 'memory', 'bankers', 'sql-join', 'normalization', 'tcp', 'sliding-net', 'subnet', 'dns'];
+  const [topic, setTopic] = useState<CsTopic>(() =>
+    initialTopic && validTopics.includes(initialTopic as CsTopic) ? (initialTopic as CsTopic) : 'cpu'
+  );
 
   // OS — CPU Scheduling
   const [cpuAlgo, setCpuAlgo] = useState<CpuAlgo>('rr');

@@ -17,6 +17,7 @@ import {
 import { MarkdownText } from './MarkdownText';
 import type { ThemeMode } from '../App';
 import { ThemeToggle } from './ThemeToggle';
+import { clearRoadmapReturn, loadRoadmapReturn } from '../utils/roadmapHelpers';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -39,6 +40,8 @@ interface AiInterviewViewProps {
   onCycleTheme: () => void;
   onBack: () => void;
   onOpenCoach?: () => void;
+  initialMode?: string;
+  onReturnToRoadmap?: (trackId: string) => void;
 }
 
 const EMPTY_PROFILE: ResumeProfile = {
@@ -80,8 +83,11 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
   onCycleTheme,
   onBack,
   onOpenCoach,
+  initialMode,
+  onReturnToRoadmap,
 }) => {
-  const [mode, setMode] = useState('Technical DSA');
+  const roadmapReturn = React.useMemo(() => loadRoadmapReturn(), []);
+  const [mode, setMode] = useState(() => initialMode || 'Technical DSA');
   const [personality, setPersonality] = useState('Professional');
   const [difficulty, setDifficulty] = useState('Intermediate');
   const [targetRole, setTargetRole] = useState('Software Engineer');
@@ -331,6 +337,19 @@ export const AiInterviewView: React.FC<AiInterviewViewProps> = ({
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={14} /> Home
           </button>
+          {roadmapReturn && onReturnToRoadmap && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                clearRoadmapReturn();
+                onReturnToRoadmap(roadmapReturn.trackId);
+              }}
+              title={`Return to ${roadmapReturn.trackTitle}`}
+            >
+              <ArrowLeft size={13} /> {roadmapReturn.trackTitle}
+            </button>
+          )}
           <div className="brand-icon">
             <Code2 size={18} />
           </div>

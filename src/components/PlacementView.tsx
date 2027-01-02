@@ -27,11 +27,14 @@ import {
   type ReviewFilter,
 } from '../utils/quizEngine';
 import { ThemeToggle } from './ThemeToggle';
+import { clearRoadmapReturn, loadRoadmapReturn } from '../utils/roadmapHelpers';
 
 interface PlacementViewProps {
   theme: ThemeMode;
   onCycleTheme: () => void;
   onBack: () => void;
+  initialTopic?: McqTopic | 'All';
+  onReturnToRoadmap?: (trackId: string) => void;
 }
 
 type QuizTab = 'practice' | 'daily' | 'revision' | 'history';
@@ -98,14 +101,26 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
   theme,
   onCycleTheme,
   onBack,
+  initialTopic,
+  onReturnToRoadmap,
 }) => {
   const [tab, setTab] = useState<QuizTab>('practice');
   const [active, setActive] = useState<ActiveQuizState | null>(() => readJson<ActiveQuizState | null>(ACTIVE_KEY, null));
   const [bookmarks, setBookmarks] = useState<string[]>(() => readJson<string[]>(BM_KEY, []));
   const [history, setHistory] = useState<LegacyAttemptLite[]>(() => readJson<LegacyAttemptLite[]>(HIST_KEY, []));
+  const roadmapReturn = useMemo(() => loadRoadmapReturn(), []);
 
-  // Setup configuration
-  const [setupTopic, setSetupTopic] = useState<McqTopic | 'All' | 'Bookmarked'>('All');
+  // Setup configuration (preserves roadmap contextual topic without auto-starting!)
+  const [setupTopic, setSetupTopic] = useState<McqTopic | 'All' | 'Bookmarked'>(() => initialTopic ?? 'All');
+
+  useEffect(() => {
+    if (initialTopic) {
+      setSetupTopic(initialTopic);
+      setTab('practice');
+      // If user clicked a specific roadmap quiz, show setup screen rather than stale active quiz
+      setActive((prev) => (prev && !prev.submitted ? prev : null));
+    }
+  }, [initialTopic]);
   const [setupDiff, setSetupDiff] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
   const [setupCount, setSetupCount] = useState<number>(10);
   const [setupSelection, setSetupSelection] = useState<'balanced' | 'random' | 'sequential'>('balanced');
@@ -762,6 +777,19 @@ export const PlacementView: React.FC<PlacementViewProps> = ({
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={14} /> Home
           </button>
+          {roadmapReturn && onReturnToRoadmap && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                clearRoadmapReturn();
+                onReturnToRoadmap(roadmapReturn.trackId);
+              }}
+              title={`Return to ${roadmapReturn.trackTitle}`}
+            >
+              <ArrowLeft size={13} /> {roadmapReturn.trackTitle}
+            </button>
+          )}
           <div className="brand-icon"><Code2 size={18} /></div>
           <span className="brand-name">Quiz &amp; Placement Prep</span>
         </div>

@@ -40,6 +40,7 @@ import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 import { CustomInputEditor } from './CustomInputEditor';
 import { ComplexityPlayground } from './ComplexityPlayground';
+import { clearRoadmapReturn, loadRoadmapReturn } from '../utils/roadmapHelpers';
 
 const VisualizerStructures = lazy(() => import('./VisualizerStructures').then((m) => ({ default: m.VisualizerStructures })));
 const VisualizerCodeLab = lazy(() => import('./VisualizerCodeLab').then((m) => ({ default: m.VisualizerCodeLab })));
@@ -68,6 +69,10 @@ interface VisualizerViewProps {
   onCycleTheme: () => void;
   onBack: () => void;
   onOpenProblem?: (problemId: string) => void;
+  initialAlgo?: string;
+  initialViewMode?: 'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code';
+  initialCsTopic?: string;
+  onReturnToRoadmap?: (trackId: string) => void;
 }
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5];
@@ -91,8 +96,16 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   onCycleTheme,
   onBack,
   onOpenProblem,
+  initialAlgo,
+  initialViewMode,
+  initialCsTopic,
+  onReturnToRoadmap,
 }) => {
+  const roadmapReturn = useMemo(() => loadRoadmapReturn(), []);
   const [algo, setAlgo] = useState<AlgoKey>(() => {
+    if (initialAlgo && ALGO_CATALOG[initialAlgo as AlgoKey]) {
+      return initialAlgo as AlgoKey;
+    }
     try {
       const saved = localStorage.getItem(LAST_ALGO_KEY) as AlgoKey | null;
       return saved && ALGO_CATALOG[saved] ? saved : 'quick';
@@ -117,7 +130,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const [showRight, setShowRight] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [learningMode, setLearningMode] = useState<LearningMode>('standard');
-  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code'>('core');
+  const [viewMode, setViewMode] = useState<'core' | 'labs' | 'advanced' | 'pathfinding' | 'cs' | 'code'>(
+    () => initialViewMode ?? 'core'
+  );
   const [rightTab, setRightTab] = useState<'code' | 'vars' | 'ai' | 'complexity'>('code');
 
   // Input state
@@ -504,6 +519,19 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
           <button type="button" className="btn sm" onClick={onBack}>
             <ArrowLeft size={14} /> Home
           </button>
+          {roadmapReturn && onReturnToRoadmap && (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                clearRoadmapReturn();
+                onReturnToRoadmap(roadmapReturn.trackId);
+              }}
+              title={`Return to ${roadmapReturn.trackTitle}`}
+            >
+              <ArrowLeft size={13} /> {roadmapReturn.trackTitle}
+            </button>
+          )}
           <div className="brand-icon"><Code2 size={17} /></div>
           <strong style={{ fontSize: 15 }}>Algorithm Visualizer</strong>
           <span className="lang-pill">{completed.length}/{ALGO_KEYS.length} Completed</span>
@@ -550,7 +578,7 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
       ) : viewMode === 'pathfinding' ? (
         <Suspense fallback={TAB_FALLBACK}><VisualizerPathfinding /></Suspense>
       ) : viewMode === 'cs' ? (
-        <Suspense fallback={TAB_FALLBACK}><VisualizerCSSystems /></Suspense>
+        <Suspense fallback={TAB_FALLBACK}><VisualizerCSSystems initialTopic={initialCsTopic} /></Suspense>
       ) : viewMode === 'code' ? (
         <Suspense fallback={TAB_FALLBACK}><VisualizerCodeLab /></Suspense>
       ) : (
