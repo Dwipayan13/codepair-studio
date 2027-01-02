@@ -657,7 +657,19 @@ async function start() {
       targetRole,
       history,
       codeContext,
+      sqlContext,
+      designSummary,
       resumeContext,
+      jobDescription,
+      projectContext,
+      vivaSubject,
+      experienceLevel,
+      language,
+      questionNumber,
+      questionLimit,
+      panelRoles,
+      activeSpeaker,
+      isClarification,
       requestSummary,
     } = req.body ?? {};
     const safeHistory: AiChatTurn[] = Array.isArray(history)
@@ -668,7 +680,7 @@ async function start() {
               (m.role === 'user' || m.role === 'assistant') &&
               typeof m.content === 'string'
           )
-          .slice(-20)
+          .slice(-24)
       : [];
     const safeResume = sanitizeResumeProfile(resumeContext);
     const modeStr = String(mode ?? 'Technical DSA').slice(0, 60);
@@ -685,7 +697,19 @@ async function start() {
       targetRole: String(targetRole ?? 'Software Engineer').slice(0, 60),
       history: safeHistory,
       codeContext: typeof codeContext === 'string' ? codeContext.slice(0, 4000) : undefined,
+      sqlContext: typeof sqlContext === 'string' ? sqlContext.slice(0, 2600) : undefined,
+      designSummary: typeof designSummary === 'string' ? designSummary.slice(0, 2600) : undefined,
       resumeContext: safeResume,
+      jobDescription: typeof jobDescription === 'string' ? jobDescription.slice(0, 2600) : undefined,
+      projectContext: typeof projectContext === 'string' ? projectContext.slice(0, 2600) : undefined,
+      vivaSubject: typeof vivaSubject === 'string' ? vivaSubject.slice(0, 60) : undefined,
+      experienceLevel: typeof experienceLevel === 'string' ? experienceLevel.slice(0, 40) : undefined,
+      language: language === 'hi-IN' || language === 'bn-IN' ? language : 'en-US',
+      questionNumber: typeof questionNumber === 'number' && Number.isFinite(questionNumber) ? questionNumber : undefined,
+      questionLimit: typeof questionLimit === 'number' && Number.isFinite(questionLimit) ? questionLimit : undefined,
+      panelRoles: Array.isArray(panelRoles) ? panelRoles.slice(0, 5).map((r) => String(r).slice(0, 40)) : undefined,
+      activeSpeaker: typeof activeSpeaker === 'string' ? activeSpeaker.slice(0, 40) : undefined,
+      isClarification: Boolean(isClarification),
       requestSummary: Boolean(requestSummary),
     });
     res.status(result.configured ? 200 : 503).json(result);
