@@ -411,7 +411,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         classroom: onNavigate?.classroom ?? (() => { window.location.hash = '#/classroom'; }),
         createHub: () => (onOpenCreateHub ? onOpenCreateHub() : (window.location.hash = '#/create')),
         schedule: onOpenSchedule ?? (() => { window.location.hash = '#/schedule'; }),
-        joinRoom: () => { window.location.hash = ''; },
+        joinRoom: () => { window.location.hash = '#/join'; },
       }}
     >
       <div className="dash-v2-shell">

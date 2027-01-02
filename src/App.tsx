@@ -20,6 +20,7 @@ const CreateRoomHubView = lazy(() => import('./components/CreateRoomHubView').th
 const CommunicationCoachView = lazy(() => import('./components/CommunicationCoachView').then((m) => ({ default: m.CommunicationCoachView })));
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
 const InterviewRoom = lazy(() => import('./components/InterviewRoom').then((m) => ({ default: m.InterviewRoom })));
+const JoinInterviewView = lazy(() => import('./components/JoinInterviewView').then((m) => ({ default: m.JoinInterviewView })));
 const PlacementView = lazy(() => import('./components/PlacementView').then((m) => ({ default: m.PlacementView })));
 const ProblemCenterView = lazy(() => import('./components/ProblemCenterView').then((m) => ({ default: m.ProblemCenterView })));
 const RoadmapView = lazy(() => import('./components/RoadmapView').then((m) => ({ default: m.RoadmapView })));
@@ -55,6 +56,7 @@ type AppRoute =
   | { page: 'assessment-host'; code: string }
   | { page: 'assessment-cand'; code: string }
   | { page: 'create-hub'; action?: 'decide' | 'compare' | 'templates' }
+  | { page: 'join'; code?: string }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseProblemTab(raw: string | null): ProblemCenterTab {
@@ -82,6 +84,11 @@ function parseRouteFromHash(hash: string): AppRoute {
     return { page: 'problems', tab: parseProblemTab(params.get('tab')) };
   }
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
+  const jm = hash.match(/^#\/join(?:\?(.*))?$/);
+  if (jm) {
+    const params = new URLSearchParams(jm[1] ?? '');
+    return { page: 'join', code: params.get('code') ?? undefined };
+  }
   const rdm = hash.match(/^#\/roadmap(?:\?(.*))?$/);
   if (rdm) {
     const params = new URLSearchParams(rdm[1] ?? '');
@@ -417,6 +424,11 @@ export default function App() {
     setPendingRoomId(null);
   };
 
+  const navigateJoin = (code?: string) => {
+    window.location.hash = code ? `#/join?code=${encodeURIComponent(code)}` : '#/join';
+    setRoute({ page: 'join', code });
+  };
+
   const navigateDashboard = () => {
     window.location.hash = '#/dashboard';
     setRoute({ page: 'dashboard' });
@@ -730,7 +742,7 @@ export default function App() {
               setRoute({ page: 'create-hub' });
             },
             schedule: navigateSchedule,
-            joinRoom: navigateHome,
+            joinRoom: () => navigateJoin(),
           }}
         />
         <AuthModal
@@ -958,6 +970,52 @@ export default function App() {
     return (
       <Suspense fallback={PAGE_FALLBACK}>
         <CommunicationCoachView theme={theme} onCycleTheme={cycleTheme} onBack={navigateHome} />
+      </Suspense>
+    );
+  }
+
+  if (route.page === 'join') {
+    return (
+      <Suspense fallback={PAGE_FALLBACK}>
+        <JoinInterviewView
+          user={user}
+          theme={theme}
+          workspaceMode={workspaceMode}
+          initialCode={route.code}
+          onSwitchWorkspace={switchWorkspace}
+          onCycleTheme={cycleTheme}
+          onOpenAuth={openAuth}
+          onOpenCommandPalette={() => setCmdOpen(true)}
+          onJoinRoom={handleJoinRoom}
+          onOpenAssessmentCode={navigateAssessmentCand}
+          onOpenClassroomCode={navigateClassroomCand}
+          onNavigate={{
+            home: navigateHome,
+            dashboard: navigateDashboard,
+            problems: () => navigateProblems('all'),
+            visualizer: () => navigateVisualizer(),
+            sql: navigateSql,
+            quiz: () => navigatePractice(),
+            roadmap: () => navigateRoadmap(),
+            aiInterview: () => navigateAiInterview(),
+            coach: navigateCoach,
+            assessments: () => navigateAssessmentHub(),
+            classroom: () => navigateClassroomHub(),
+            createHub: () => {
+              window.location.hash = '#/create';
+              setRoute({ page: 'create-hub' });
+            },
+            schedule: navigateSchedule,
+            joinRoom: () => navigateJoin(),
+          }}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={handleAuthChange}
+        />
       </Suspense>
     );
   }

@@ -51,6 +51,8 @@ import { executeRemotely, getExecutionStatus } from './executor.js';
 import { buildMarkdownReport } from './report.js';
 import { registerClassroomModule } from './classroomRoutes.js';
 import { registerAssessmentModule } from './assessmentRoutes.js';
+import { getAssessmentByCode } from './assessmentDb.js';
+import { getClassroomByCode } from './classroomDb.js';
 
 function getSessionUserFromReq(req: Request): UserProfile | null {
   const cookies = parseCookies(req.headers.cookie);
@@ -1146,6 +1148,135 @@ async function start() {
         expiresAt,
       },
       interviewerKey: record.interviewerKey,
+    });
+  });
+
+  // --- Unified Authoritative Join Resolver (zero confidential leaks!) ---
+  app.get('/api/join/resolve', (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!allowExecRequest(ip)) {
+      res.status(429).json({ error: 'Too many lookup requests. Please wait a moment and try again.' });
+      return;
+    }
+    const rawCode = String(req.query.code ?? '').trim();
+    if (!rawCode) {
+      res.status(400).json({ error: 'Please enter your interview or exam code.' });
+      return;
+    }
+    const upperCode = rawCode.toUpperCase();
+
+    // 1. Check Timed Multi-Question Assessments
+    const asm = getAssessmentByCode(upperCode) ?? getAssessmentByCode(rawCode);
+    if (asm) {
+      const expired = Boolean(asm.expiresAt && new Date(asm.expiresAt).getTime() < Date.now());
+      const status =
+        expired ? 'expired'
+          : asm.status === 'cancelled' ? 'cancelled'
+            : asm.status === 'ended' ? 'completed'
+              : asm.status === 'active' || asm.status === 'starting' ? 'live'
+                : asm.status === 'draft' ? 'scheduled'
+                  : 'lobby';
+      const totalMin = asm.questions.reduce((s, q) => s + Math.max(1, q.timeLimitMin || 20), 0);
+      res.json({
+        session: {
+          kind: 'assessment',
+          code: asm.code,
+          title: asm.title,
+          sessionTypeLabel: 'Timed Coding Assessment',
+          organization: asm.companyName || null,
+          hostName: asm.instructorName || 'Host',
+          status,
+          scheduledStartAt: asm.scheduledStartAt,
+          durationMin: totalMin,
+          questionCount: asm.questions.length,
+          allowedLanguages: asm.settings.allowedLanguages ?? ['javascript', 'python'],
+          requiresPassword: Boolean(asm.passwordHash),
+          requiresFullscreen: Boolean(asm.settings.requireFullscreen),
+          requiresApproval: Boolean(asm.settings.requireApproval),
+          lateJoinAllowed: Boolean(asm.settings.allowLateJoin),
+          isDemo: false,
+          targetRoute: `#/assessments/${encodeURIComponent(asm.code)}`,
+        },
+      });
+      return;
+    }
+
+    // 2. Check Multi-Candidate Classrooms / Proctored Exams / Teaching / Contests
+    const clsFound = getClassroomByCode(upperCode) ?? getClassroomByCode(rawCode);
+    if (clsFound) {
+      const cls = clsFound.record;
+      const expired = Boolean(cls.expiresAt && new Date(cls.expiresAt).getTime() < Date.now());
+      const typeLabel =
+        cls.mode === 'proctored_exam' ? 'Proctored Examination'
+          : cls.mode === 'teaching_classroom' ? 'Teaching Classroom'
+            : cls.mode === 'coding_contest' ? 'Coding Contest'
+              : 'Classroom Examination';
+      const status =
+        expired ? 'expired'
+          : cls.status === 'ended' ? 'completed'
+            : cls.status === 'active' || cls.status === 'paused' ? 'live'
+              : cls.status === 'draft' ? 'scheduled'
+                : 'lobby';
+      res.json({
+        session: {
+          kind: 'classroom',
+          code: cls.code,
+          title: cls.title,
+          sessionTypeLabel: typeLabel,
+          organization: cls.institution || null,
+          hostName: cls.instructorName || 'Instructor',
+          status,
+          scheduledStartAt: cls.scheduledStartAt,
+          durationMin: cls.durationMin,
+          questionCount: cls.questions?.length ?? 0,
+          allowedLanguages: cls.rules?.allowedLanguages ?? ['javascript', 'python'],
+          requiresPassword: Boolean(cls.hasPassword),
+          requiresFullscreen: Boolean(cls.rules?.requireFullscreen),
+          requiresApproval: Boolean(cls.rules?.requireApproval),
+          lateJoinAllowed: true,
+          isDemo: false,
+          targetRoute: `#/classroom/${encodeURIComponent(cls.code)}`,
+        },
+      });
+      return;
+    }
+
+    // 3. Check 1:1 Collaborative Interview Rooms
+    const room = db.getRoom(upperCode) ?? db.getRoom(rawCode);
+    if (room) {
+      const ps = room.publicState;
+      const expired = Boolean(room.expiresAt && new Date(room.expiresAt).getTime() < Date.now());
+      const status =
+        expired ? 'expired'
+          : ps.status === 'completed' ? 'completed'
+            : ps.status === 'active' ? 'live'
+              : 'lobby';
+      res.json({
+        session: {
+          kind: 'room',
+          code: ps.id,
+          title: ps.title,
+          sessionTypeLabel: 'One-to-One Interview',
+          organization: null,
+          hostName: ps.interviewerName || 'Interviewer',
+          status,
+          scheduledStartAt: null,
+          durationMin: Math.max(1, Math.round((ps.timer?.durationSec ?? 1800) / 60)),
+          questionCount: 1,
+          allowedLanguages: ['javascript', 'python', 'java'],
+          requiresPassword: Boolean(room.passwordHash),
+          requiresFullscreen: false,
+          requiresApproval: false,
+          lateJoinAllowed: true,
+          isDemo: Boolean(room.isSample),
+          targetRoute: `#/room/${encodeURIComponent(ps.id)}?as=candidate`,
+        },
+      });
+      return;
+    }
+
+    res.status(404).json({
+      error: 'No matching interview, assessment, or classroom was found for this code. Please verify it with your host.',
     });
   });
 

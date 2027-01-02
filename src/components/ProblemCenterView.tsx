@@ -666,7 +666,7 @@ export const ProblemCenterView: React.FC<ProblemCenterViewProps> = ({
       onNavigate={{
         ...onNavigate,
         problems: () => switchTab('all'),
-        joinRoom: onNavigate.home,
+        joinRoom: () => { window.location.hash = '#/join'; },
       }}
     >
       <div className="pc-shell">

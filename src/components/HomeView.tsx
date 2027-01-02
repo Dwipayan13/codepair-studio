@@ -69,6 +69,7 @@ import {
 import { AppShell } from './AppShell';
 import { ConfirmDialog } from './ConfirmDialog';
 import { HeroPreview } from './HeroPreview';
+import { validateJoinForm, parseInvitationInput } from '../utils/joinHelpers';
 import type { ProblemCenterTab } from './ProblemCenterView';
 
 interface HomeViewProps {
@@ -180,6 +181,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const [joinCode, setJoinCode] = useState('');
   const [joinName, setJoinName] = useState('');
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const [onboardDismissed, setOnboardDismissed] = useState<boolean>(() => {
     try {
@@ -299,14 +301,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCode.trim().toUpperCase();
-    if (!cleaned) return;
-    if (cleaned.startsWith('CLS') && onOpenClassroomCode) {
-      onOpenClassroomCode(cleaned);
+    const check = validateJoinForm(joinCode, joinName || user?.name || 'Guest', false);
+    if (!check.valid) {
+      setJoinError(check.errors.code ?? 'Please enter your interview or exam code.');
+      document.getElementById('join-room-code')?.focus();
       return;
     }
-    if (cleaned.startsWith('ASM') && onOpenAssessmentCode) {
-      onOpenAssessmentCode(cleaned);
+    const parsed = parseInvitationInput(check.cleanCode, window.location.origin);
+    if (!parsed.ok) {
+      setJoinError(parsed.error);
+      document.getElementById('join-room-code')?.focus();
+      return;
+    }
+    setJoinError(null);
+    const cleaned = parsed.code;
+    if (cleaned.toUpperCase().startsWith('CLS') && onOpenClassroomCode) {
+      onOpenClassroomCode(cleaned.toUpperCase());
+      return;
+    }
+    if (cleaned.toUpperCase().startsWith('ASM') && onOpenAssessmentCode) {
+      onOpenAssessmentCode(cleaned.toUpperCase());
       return;
     }
     onJoinRoom(cleaned, joinName.trim() || user?.name || 'Guest');
@@ -484,7 +498,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         classroom: () => (onOpenClassroom ? onOpenClassroom() : onOpenSchedule()),
         createHub: () => onOpenCreateHub?.(),
         schedule: onOpenSchedule,
-        joinRoom: () => document.getElementById('join-room-code')?.focus(),
+        joinRoom: () => { window.location.hash = '#/join'; },
       }}
     >
       <div className="home-main" style={{ padding: 0, maxWidth: 'none' }}>
@@ -532,7 +546,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <Users size={15} /> Join with a Code
                 </button>
               </div>
-              <form onSubmit={handleJoin} className="join-card" style={{ marginTop: 14 }}>
+              <form onSubmit={handleJoin} noValidate className="join-card" style={{ marginTop: 14 }}>
                 <div className="join-title">
                   <Users size={14} /> Have an interview or exam code?
                 </div>
@@ -542,10 +556,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     type="text"
                     placeholder="Room code (e.g. DEMO42)"
                     value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    maxLength={10}
+                    onChange={(e) => { setJoinCode(e.target.value); if (joinError) setJoinError(null); }}
                     className="input mono"
                     aria-label="Room code"
+                    aria-invalid={Boolean(joinError)}
                   />
                   <input
                     type="text"
@@ -557,6 +571,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   />
                   <button type="submit" className="btn">Join <ArrowRight size={14} /></button>
                 </div>
+                {joinError && <div className="form-error" role="alert" style={{ marginTop: 6 }}>{joinError}</div>}
               </form>
             </div>
             <HeroPreview
@@ -655,19 +670,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </div>
 
-            <form onSubmit={handleJoin} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+            <form onSubmit={handleJoin} noValidate style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
               <input
                 id="join-room-code"
                 type="text"
                 placeholder="Have a room / exam code?"
                 value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                maxLength={10}
+                onChange={(e) => { setJoinCode(e.target.value); if (joinError) setJoinError(null); }}
                 className="input mono"
                 style={{ maxWidth: 220 }}
                 aria-label="Room code"
+                aria-invalid={Boolean(joinError)}
               />
               <button type="submit" className="btn sm">Join <ArrowRight size={13} /></button>
+              <a href="#/join" className="btn sm">Open Join Page</a>
+              {joinError && <span className="form-error" role="alert" style={{ width: '100%' }}>{joinError}</span>}
             </form>
           </section>
         )}
