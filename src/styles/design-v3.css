@@ -67,7 +67,7 @@ body,
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Refined Brand Icon (connected bracket motif) */
@@ -141,9 +141,12 @@ body,
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  bottom: 0;
   height: 100vh;
+  height: 100dvh;
   z-index: 40;
   transition: width 0.2s ease, transform 0.22s ease;
 }
@@ -154,6 +157,7 @@ body,
 
 .v3-sidebar-top {
   height: 58px;
+  flex-shrink: 0;
   padding: 0 12px;
   display: flex;
   align-items: center;
@@ -164,11 +168,40 @@ body,
 
 .v3-sidebar-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 10px 8px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+.v3-sidebar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.v3-sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.v3-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+
+.v3-sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+[data-theme='light'] .v3-sidebar-scroll {
+  scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+}
+
+[data-theme='light'] .v3-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.16);
 }
 
 .v3-nav-group {
@@ -236,15 +269,24 @@ body,
 .v3-main-col {
   flex: 1;
   min-width: 0;
+  margin-left: 248px;
+  padding-top: 58px;
   display: flex;
   flex-direction: column;
+  transition: margin-left 0.2s ease;
+}
+
+.v3-sidebar.collapsed ~ .v3-main-col {
+  margin-left: 68px;
 }
 
 .v3-topbar {
   height: 58px;
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 30;
+  left: 248px;
+  right: 0;
+  z-index: 35;
   padding: 0 20px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -252,6 +294,11 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  transition: left 0.2s ease;
+}
+
+.v3-sidebar.collapsed ~ .v3-main-col .v3-topbar {
+  left: 68px;
 }
 
 .v3-topbar-left,
@@ -329,6 +376,15 @@ body,
   }
   .v3-sidebar.mobile-open {
     transform: translateX(0);
+  }
+  .v3-main-col,
+  .v3-sidebar.collapsed ~ .v3-main-col {
+    margin-left: 0;
+  }
+  .v3-topbar,
+  .v3-sidebar.collapsed ~ .v3-main-col .v3-topbar {
+    left: 0;
+    right: 0;
   }
   .v3-mobile-backdrop {
     display: block;
@@ -879,6 +935,9 @@ body,
 /* Clean Topbar Consistency Across Sub-Pages (Quiz, SQL Lab, AI Interview, Dashboard, Schedule) */
 .home-nav,
 .cls-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 35;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   min-height: 58px;
