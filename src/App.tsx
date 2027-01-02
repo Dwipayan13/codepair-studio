@@ -102,7 +102,7 @@ function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/classroom')) return { page: 'classroom-hub' };
   const pm = hash.match(/^#\/practice\/([A-Za-z0-9_-]+)/);
   if (pm) return { page: 'solo-practice', problemId: decodeURIComponent(pm[1]) };
-  if (hash.startsWith('#/practice')) return { page: 'practice' };
+  if (hash.startsWith('#/quiz') || hash.startsWith('#/practice')) return { page: 'practice' };
   if (hash.startsWith('#/schedule')) return { page: 'schedule' };
   if (hash.startsWith('#/sql')) return { page: 'sql' };
   if (hash.startsWith('#/coach')) return { page: 'coach' };
@@ -395,7 +395,7 @@ export default function App() {
   };
 
   const navigatePractice = () => {
-    window.location.hash = '#/practice';
+    window.location.hash = '#/quiz';
     setRoute({ page: 'practice' });
   };
 

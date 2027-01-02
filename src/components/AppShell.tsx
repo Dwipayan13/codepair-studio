@@ -117,7 +117,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         { id: 'problems', label: 'Problem Center', icon: <Code2 size={16} />, onClick: onNavigate.problems, accent: 'var(--feat-practice)' },
         { id: 'visualizer', label: 'Algorithm Visualizer', icon: <Activity size={16} />, onClick: onNavigate.visualizer, accent: 'var(--feat-viz)' },
         { id: 'sql', label: 'SQL Lab', icon: <Database size={16} />, onClick: onNavigate.sql, accent: 'var(--feat-sql)' },
-        { id: 'quiz', label: 'Quiz', icon: <BookOpen size={16} />, onClick: onNavigate.quiz, accent: 'var(--feat-quiz)' },
+        { id: 'quiz', label: 'Quiz & Placement Prep', icon: <BookOpen size={16} />, onClick: onNavigate.quiz, accent: 'var(--feat-quiz)' },
         { id: 'roadmap', label: 'Learning Roadmaps', icon: <MapIcon size={16} />, onClick: onNavigate.roadmap, accent: 'var(--feat-viz)' },
       ],
     },
