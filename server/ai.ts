@@ -699,6 +699,10 @@ export async function generateCommunicationFeedback(input: {
   durationSec?: number;
   fillerCount: number;
   wordCount: number;
+  actionType?: 'analyze' | 'rewrite' | 'translate' | 'follow_up';
+  rewriteStyle?: string;
+  explanationLanguage?: string;
+  targetLanguage?: string;
 }): Promise<AiReviewResult> {
   const status = getAiStatus();
   if (!status.configured || !status.provider || !status.model) {
@@ -717,29 +721,61 @@ export async function generateCommunicationFeedback(input: {
       ? Math.round((input.wordCount / input.durationSec) * 60)
       : null;
 
-  const rubricLine = input.mode.toLowerCase().includes('star') || input.mode.toLowerCase().includes('behavioral')
-    ? 'Evaluate structure using the STAR method (Situation, Task, Action, Result).'
-    : input.mode.toLowerCase().includes('project')
-      ? 'Evaluate clarity across Problem/Goal, Architecture/Choices, Individual Contribution, Trade-offs, and Outcome.'
-      : 'Evaluate clarity across Approach Explanation, Complexity (Big-O), Edge Cases, and Trade-offs.';
+  const modeLower = input.mode.toLowerCase();
+  const rubricLine =
+    modeLower.includes('intro') || modeLower.includes('yourself') || modeLower.includes('pitch')
+      ? 'Evaluate strictly using: Background, Relevant Skills, Genuine Projects/Experience, and Career Direction.'
+      : modeLower.includes('technical')
+        ? 'Evaluate strictly using: Problem Definition, Approach/Optimization, Complexity (Big-O), and Edge Cases. Do NOT penalize for missing behavioral STAR Result.'
+        : modeLower.includes('project') || modeLower.includes('viva')
+          ? 'Evaluate strictly using: Problem Statement, Stack/Architecture, Personal Contribution, Challenges, Verified Outcome, and Limitations.'
+          : modeLower.includes('failure') || modeLower.includes('mistake')
+            ? 'Evaluate strictly using: Context, Honest Mistake Ownership, Corrective Action, and Genuine Learning.'
+            : modeLower.includes('group discussion') || modeLower.includes('extempore')
+              ? 'Evaluate strictly using: Clear Main Point, Supporting Reasoning/Example, Alternative Perspective, and Conclusion. Do NOT judge opinion stance.'
+              : 'Evaluate strictly using the STAR method: Situation, Task, Action, and Result (each marked Complete / Partial / Missing with a short quote or evidence).';
+
+  const explainLang = input.explanationLanguage || 'English';
+  const targetLang = input.targetLanguage || 'English';
+  const strictNoInventionRules = [
+    'CRITICAL FACT-PRESERVATION RULE (MANDATORY):',
+    '- Use ONLY facts explicitly written inside <CANDIDATE_CONFIRMED_FACTS>.',
+    '- ABSOLUTELY NEVER invent or assume: transaction locks, double bookings, prevented bugs, deadlines met, performance percentages, numerical metrics, team sizes, awards, technologies, job titles, or outcomes NOT stated by the candidate.',
+    '- Whenever a required detail (especially Result / outcome / metric / personal contribution) is missing, DO NOT invent it. Instead insert an explicit editable placeholder such as: `After implementing the change, [describe the actual outcome].` or `[add how you verified it].`',
+    '- Clearly distinguish: Explicitly Supplied Facts vs Missing Information vs Suggested Wording.',
+    '- Never evaluate personality, honesty, accent, disability, appearance, or employability.',
+  ].join('\n');
+
+  const taskPrompt =
+    input.actionType === 'rewrite'
+      ? `Rewrite task: Produce a natural, fact-preserving version styled as "${input.rewriteStyle || 'concise and natural'}" in ${targetLang}. Keep placeholders like [describe the actual outcome] wherever facts are missing. Highlight what changed in 2 short bullets after the rewrite.`
+      : input.actionType === 'translate'
+        ? `Translation task: Convert the confirmed meaning faithfully into natural interview ${targetLang} (with brief vocabulary notes in ${explainLang}). Provide: 1) Professional ${targetLang} version, 2) Simple ${targetLang} version. Preserve exact facts and keep placeholders for missing details.`
+        : input.actionType === 'follow_up'
+          ? `Follow-up task: Ask ONE focused, supportive follow-up question in ${explainLang} targeting the SINGLE most important missing fact (e.g., actual Result, personal contribution, verification step, or constraint). Under 60 words.`
+          : [
+              `Provide a concise, structured coaching report in ${explainLang} (under 300 words) using clean standard Markdown (## Headings, **bold**, bullet lists, no stray *Label:* markers):`,
+              '## Framework Check',
+              rubricLine,
+              '## Missing Information & Follow-Up Question',
+              '## Clarity & Filler Notes',
+              '## Fact-Preserving Sample Rewrite',
+              '(Keep editable `[placeholders]` for any missing facts — NEVER invent outcomes or mechanisms!)',
+              '## One Optional Practice Drill',
+            ].join('\n');
 
   const promptText = [
     'You are an encouraging, ethical interview communication coach.',
-    'STRICT RULE: Evaluate ONLY answer structure, technical clarity, vocabulary, and completeness.',
-    'NEVER evaluate personality, honesty, accent, confidence tropes, appearance, or employability.',
+    strictNoInventionRules,
     `Mode: ${input.mode}`,
     input.question ? `Question: ${input.question}` : '',
-    `Measured stats: ${input.wordCount} words, ${input.fillerCount} filler word(s)${wpm !== null ? `, ~${wpm} WPM` : ''}.`,
-    rubricLine,
+    `Measured stats: ${input.wordCount} words, ${input.fillerCount} possible filler(s)${wpm !== null ? `, ~${wpm} WPM (measured speech)` : ' (speaking WPM not measured for typed input)'}.`,
     '',
-    'Provide a concise coaching report (under 240 words) with:',
-    '1. Structure Check (what is clearly covered vs missing)',
-    '2. Clarity & Vocabulary Feedback (concrete, actionable)',
-    '3. Stronger Sample Rewrite (using ONLY the candidate’s own facts)',
-    '4. One Quick Practice Drill',
+    taskPrompt,
     '',
-    'Candidate Answer:',
+    '<CANDIDATE_CONFIRMED_FACTS>',
     input.answer.slice(0, 6000),
+    '</CANDIDATE_CONFIRMED_FACTS>',
   ]
     .filter(Boolean)
     .join('\n');
@@ -747,7 +783,7 @@ export async function generateCommunicationFeedback(input: {
   if (status.provider === 'gemini') {
     return callGeminiWithFallback(apiKey, status.model, promptText);
   }
-  return callOpenAi(apiKey, status.model, promptText, 0.4);
+  return callOpenAi(apiKey, status.model, promptText, 0.3);
 }
 
 export async function generatePracticeMentorReply(input: {

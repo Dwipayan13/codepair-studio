@@ -368,7 +368,19 @@ async function start() {
       res.status(429).json({ error: 'Rate limit exceeded.' });
       return;
     }
-    const { mode, question, answer, durationSec, fillerCount, wordCount, consent } = req.body ?? {};
+    const {
+      mode,
+      question,
+      answer,
+      durationSec,
+      fillerCount,
+      wordCount,
+      consent,
+      actionType,
+      rewriteStyle,
+      explanationLanguage,
+      targetLanguage,
+    } = req.body ?? {};
     if (consent !== true) {
       res.status(400).json({ error: 'Explicit user consent is required before analyzing your answer.' });
       return;
@@ -377,13 +389,18 @@ async function start() {
       res.status(400).json({ error: 'Please provide at least 20 characters of your spoken or typed answer.' });
       return;
     }
+    const allowedActions = new Set(['analyze', 'rewrite', 'translate', 'follow_up']);
     const result = await generateCommunicationFeedback({
       mode: String(mode ?? 'Behavioral (STAR Method)').slice(0, 60),
-      question: typeof question === 'string' ? question.slice(0, 400) : '',
+      question: typeof question === 'string' ? question.slice(0, 500) : '',
       answer: answer.trim().slice(0, 6000),
       durationSec: typeof durationSec === 'number' && durationSec > 0 ? durationSec : undefined,
       fillerCount: typeof fillerCount === 'number' && fillerCount >= 0 ? Math.floor(fillerCount) : 0,
       wordCount: typeof wordCount === 'number' && wordCount >= 0 ? Math.floor(wordCount) : answer.trim().split(/\s+/).length,
+      actionType: allowedActions.has(actionType) ? actionType : 'analyze',
+      rewriteStyle: typeof rewriteStyle === 'string' ? rewriteStyle.slice(0, 80) : undefined,
+      explanationLanguage: typeof explanationLanguage === 'string' ? explanationLanguage.slice(0, 30) : 'English',
+      targetLanguage: typeof targetLanguage === 'string' ? targetLanguage.slice(0, 30) : 'English',
     });
     res.status(result.configured ? 200 : 503).json(result);
   });
