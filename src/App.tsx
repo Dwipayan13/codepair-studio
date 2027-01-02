@@ -604,6 +604,7 @@ export default function App() {
         <DashboardView
           user={user}
           workspaceMode={workspaceMode}
+          onSwitchWorkspace={switchWorkspace}
           theme={theme}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
@@ -616,7 +617,25 @@ export default function App() {
           onOpenAssessments={navigateAssessmentHub}
           onOpenAssessmentCode={navigateAssessmentCand}
           onOpenSchedule={navigateSchedule}
-          onOpenProblems={() => navigateProblems('all')}
+          onOpenProblems={(t) => navigateProblems(t ?? 'all')}
+          onOpenCreateHub={(action) => {
+            window.location.hash = action ? `#/create?action=${action}` : '#/create';
+            setRoute({ page: 'create-hub', action });
+          }}
+          onLaunchCreatedRoom={(id, key) => {
+            setStoredKey(id, key);
+            if (user?.name) setUserName(user.name);
+            navigateRoom(id);
+          }}
+          onNavigate={{
+            home: navigateHome,
+            visualizer: navigateVisualizer,
+            sql: navigateSql,
+            quiz: navigatePractice,
+            aiInterview: navigateAiInterview,
+            coach: navigateCoach,
+            classroom: () => navigateClassroomHub(),
+          }}
         />
         <AuthModal
           open={authOpen}

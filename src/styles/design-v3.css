@@ -1440,3 +1440,37 @@ textarea.input:focus {
     padding: 16px;
   }
 }
+
+/* ==========================================================================
+ * Phase 02 Dashboard Redesign — Role Tabs, SVG Charts & Guest Preview Banner
+ * ========================================================================== */
+.dash-v2-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dash-demo-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.dash-demo-banner strong {
+  color: #f59e0b;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+}
+
+.dash-svg-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  margin-top: 8px;
+}
