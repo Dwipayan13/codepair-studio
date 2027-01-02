@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from './AppShell';
 import { HeroPreview } from './HeroPreview';
-import { ROOM_TYPES } from '../data/roomCapabilities';
+import { ROOM_TYPES, type RoomCreationPrefill } from '../data/roomCapabilities';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import {
   Language,
@@ -48,9 +48,9 @@ interface HomeViewProps {
   onOpenSchedule: () => void;
   onOpenSql: () => void;
   onOpenAiInterview: () => void;
-  onOpenClassroom?: () => void;
+  onOpenClassroom?: (prefill?: RoomCreationPrefill) => void;
   onOpenClassroomCode?: (code: string) => void;
-  onOpenAssessments?: () => void;
+  onOpenAssessments?: (prefill?: RoomCreationPrefill) => void;
   onOpenAssessmentCode?: (code: string) => void;
   onOpenCreateHub?: () => void;
   onOpenRoadmap?: () => void;
@@ -470,6 +470,64 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
         )}
 
+        {/* Interviewer Workspace Priority #1: Host section ABOVE learning/practice cards */}
+        {!isCandidateMode && (
+          <section id="create-room-form" style={{ margin: '18px 0 8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 22 }}>What would you like to host today?</h2>
+                <p className="muted" style={{ margin: '3px 0 0', fontSize: 13.5 }}>
+                  Choose the right experience for your interview, assessment, classroom or coding competition.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn sm" onClick={() => onOpenCreateHub?.()}>
+                  Help Me Decide
+                </button>
+                <button type="button" className="btn sm primary" onClick={() => onOpenCreateHub?.()}>
+                  Open Creation Center <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+            <div className="v3-room-grid">
+              {ROOM_TYPES.map((r) => (
+                <div key={r.id} className="v3-room-card" style={{ borderTopColor: r.accent, padding: 15 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 14.5 }}>{r.name}</strong>
+                    <span className="lang-pill" style={{ fontSize: 10.5, color: r.accent }}>{r.badge}</span>
+                  </div>
+                  <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>{r.shortDesc}</p>
+                  <div style={{ fontSize: 11.5, color: 'var(--dim)' }}>{r.capacityLabel}</div>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ marginTop: 'auto' }}
+                    onClick={() => {
+                      const directPrefill: RoomCreationPrefill = {
+                        roomType: r.id,
+                        source: 'direct',
+                        title: r.name,
+                        startMode: 'immediate',
+                        maxCandidates: r.id === 'one-to-one' || r.id === 'quick' ? 1 : 50,
+                        questionIds:
+                          r.id === 'assessment' || r.id === 'contest'
+                            ? ['two-sum', 'longest-unique-substring', 'lru-cache']
+                            : ['two-sum'],
+                        appliedNotes: [],
+                      };
+                      if (r.id === 'assessment' || r.id === 'contest') onOpenAssessments?.(directPrefill);
+                      else if (r.id === 'proctored' || r.id === 'teaching') onOpenClassroom?.(directPrefill);
+                      else onOpenCreateHub?.();
+                    }}
+                  >
+                    {r.cta} <ArrowRight size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Feature Accent Quick Launch Cards */}
         <section className="v3-quick-grid" aria-label="Explore platform features" style={{ margin: '18px 0 8px' }}>
           <button type="button" className="v3-feat-card" onClick={() => onOpenSoloPractice(lastSoloProblem?.id ?? PROBLEM_BANK[0].id)}>
@@ -513,47 +571,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span>Multi-question exams &amp; isolated classrooms.</span>
           </button>
         </section>
-
-        {/* Interviewer Room Discovery Hub (replaces bare default form so hosts discover ALL 6 room types!) */}
-        {!isCandidateMode && (
-          <section id="create-room-form" style={{ margin: '18px 0 8px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 22 }}>What would you like to host today?</h2>
-                <p className="muted" style={{ margin: '3px 0 0', fontSize: 13.5 }}>
-                  Choose the right experience for your interview, assessment, classroom or coding competition.
-                </p>
-              </div>
-              <button type="button" className="btn sm primary" onClick={() => onOpenCreateHub?.()}>
-                Open Full Creation Center &amp; Compare <ArrowRight size={13} />
-              </button>
-            </div>
-            <div className="v3-room-grid">
-              {ROOM_TYPES.map((r) => (
-                <div key={r.id} className="v3-room-card" style={{ borderTopColor: r.accent, padding: 15 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 14.5 }}>{r.name}</strong>
-                    <span className="lang-pill" style={{ fontSize: 10.5, color: r.accent }}>{r.badge}</span>
-                  </div>
-                  <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>{r.shortDesc}</p>
-                  <div style={{ fontSize: 11.5, color: 'var(--dim)' }}>{r.capacityLabel}</div>
-                  <button
-                    type="button"
-                    className="btn sm"
-                    style={{ marginTop: 'auto' }}
-                    onClick={() => {
-                      if (r.id === 'assessment' || r.id === 'contest') onOpenAssessments?.();
-                      else if (r.id === 'proctored' || r.id === 'teaching') onOpenClassroom?.();
-                      else onOpenCreateHub?.();
-                    }}
-                  >
-                    {r.cta} <ArrowRight size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
 
         {/* Candidate Quick Hub: Assessments & Learning Progress (mirrors Interviewer dual bar without changing navbar!) */}
         {isCandidateMode && (

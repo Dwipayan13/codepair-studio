@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
+import type { RoomCreationPrefill } from './data/roomCapabilities';
 import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeView } from './components/HomeView';
@@ -244,6 +245,7 @@ export default function App() {
   const [userName, setUserName] = useState<string>(() => getStoredHostName());
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState<string>('');
+  const [roomPrefill, setRoomPrefill] = useState<RoomCreationPrefill | null>(null);
 
   const switchWorkspace = (mode: WorkspaceMode) => {
     setWorkspaceMode(mode);
@@ -394,7 +396,8 @@ export default function App() {
     setRoute({ page: 'ai-interview' });
   };
 
-  const navigateClassroomHub = () => {
+  const navigateClassroomHub = (prefill?: RoomCreationPrefill) => {
+    setRoomPrefill(prefill ?? null);
     window.location.hash = '#/classroom';
     setRoute({ page: 'classroom-hub' });
   };
@@ -411,7 +414,8 @@ export default function App() {
     setRoute({ page: 'classroom-cand', code: clean });
   };
 
-  const navigateAssessmentHub = () => {
+  const navigateAssessmentHub = (prefill?: RoomCreationPrefill) => {
+    setRoomPrefill(prefill ?? null);
     window.location.hash = '#/assessments';
     setRoute({ page: 'assessment-hub' });
   };
@@ -730,6 +734,8 @@ export default function App() {
         <AssessmentHubView
           user={user}
           theme={theme}
+          prefill={roomPrefill}
+          onClearPrefill={() => setRoomPrefill(null)}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenHost={navigateAssessmentHost}
@@ -773,6 +779,8 @@ export default function App() {
         <ClassroomHubView
           user={user}
           theme={theme}
+          prefill={roomPrefill}
+          onClearPrefill={() => setRoomPrefill(null)}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onOpenHost={navigateClassroomHost}

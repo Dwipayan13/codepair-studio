@@ -10,12 +10,14 @@ import {
   type StrictnessMode,
 } from '../../shared/classroomTypes';
 import type { Language, UserProfile } from '../../shared/types';
+import type { RoomCreationPrefill } from '../data/roomCapabilities';
 import type { ThemeMode } from '../App';
 import { ThemeToggle } from './ThemeToggle';
 
 interface ClassroomCreateWizardProps {
   user: UserProfile | null;
   theme: ThemeMode;
+  prefill?: RoomCreationPrefill | null;
   onCycleTheme: () => void;
   onBack: () => void;
   onCreated: (code: string, hostKey: string) => void;
@@ -26,13 +28,29 @@ const STEPS = ['Mode & Basics', 'Candidates & Access', 'Questions', 'Exam Rules'
 export const ClassroomCreateWizard: React.FC<ClassroomCreateWizardProps> = ({
   user,
   theme,
+  prefill,
   onCycleTheme,
   onBack,
   onCreated,
 }) => {
+  const initialMode: ClassroomMode =
+    prefill?.roomType === 'teaching'
+      ? 'teaching_classroom'
+      : prefill?.roomType === 'contest'
+      ? 'coding_contest'
+      : 'proctored_exam';
+  const initialQuestions: ClassroomQuestion[] =
+    prefill?.questionIds && prefill.questionIds.length > 0
+      ? prefill.questionIds
+          .filter((id) => PROBLEM_BANK.some((p) => p.id === id))
+          .map((problemId, orderIndex) => ({ problemId, marks: 20, orderIndex }))
+      : [
+          { problemId: 'two-sum', marks: 20, orderIndex: 0 },
+          { problemId: 'valid-parentheses', marks: 20, orderIndex: 1 },
+        ];
   const [step, setStep] = useState(0);
-  const [mode, setMode] = useState<ClassroomMode>('proctored_exam');
-  const [title, setTitle] = useState('Coding Assessment');
+  const [mode, setMode] = useState<ClassroomMode>(initialMode);
+  const [title, setTitle] = useState(prefill?.title || 'Coding Assessment');
   const [classroomName, setClassroomName] = useState('');
   const [institution, setInstitution] = useState('');
   const [department, setDepartment] = useState('');
@@ -42,18 +60,24 @@ export const ClassroomCreateWizard: React.FC<ClassroomCreateWizardProps> = ({
   const [instructions, setInstructions] = useState(
     'Read every problem carefully. Save and run tests before submitting. Follow examination rules.'
   );
-  const [durationMin, setDurationMin] = useState(60);
-  const [maxCandidates, setMaxCandidates] = useState(50);
+  const [durationMin, setDurationMin] = useState(prefill?.durationMin || 60);
+  const [maxCandidates, setMaxCandidates] = useState(prefill?.maxCandidates || 50);
   const [password, setPassword] = useState('');
   const [expiresInHours, setExpiresInHours] = useState(24);
 
-  const [questions, setQuestions] = useState<ClassroomQuestion[]>([
-    { problemId: 'two-sum', marks: 20, orderIndex: 0 },
-    { problemId: 'valid-parentheses', marks: 20, orderIndex: 1 },
-  ]);
+  const [questions, setQuestions] = useState<ClassroomQuestion[]>(
+    initialQuestions.length > 0
+      ? initialQuestions
+      : [{ problemId: 'two-sum', marks: 20, orderIndex: 0 }]
+  );
   const [qSearch, setQSearch] = useState('');
 
-  const [rules, setRules] = useState<ClassroomRules>({ ...DEFAULT_CLASSROOM_RULES.proctored_exam });
+  const [rules, setRules] = useState<ClassroomRules>(() => ({
+    ...DEFAULT_CLASSROOM_RULES[initialMode],
+    ...(prefill?.fullscreen !== undefined ? { requireFullscreen: false } : {}),
+    ...(prefill?.visibilityAlerts !== undefined ? { monitorVisibility: false } : {}),
+  }));
+  const [monitoringConfirmed, setMonitoringConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdInfo, setCreatedInfo] = useState<{ code: string; hostKey: string } | null>(null);
@@ -256,6 +280,51 @@ export const ClassroomCreateWizard: React.FC<ClassroomCreateWizardProps> = ({
       </header>
 
       <main className="cls-main">
+        {prefill && (
+          <div
+            style={{
+              marginBottom: 14,
+              padding: '12px 16px',
+              borderRadius: 12,
+              background: 'rgba(129, 140, 248, 0.12)',
+              border: '1px solid rgba(129, 140, 248, 0.35)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+              Your recommended settings have been applied. You can customize them before creating the session.
+            </div>
+            {prefill.appliedNotes.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {prefill.appliedNotes.map((n) => (
+                  <span key={n} className="lang-pill" style={{ fontSize: 11 }}>{n}</span>
+                ))}
+              </div>
+            )}
+            {(prefill.fullscreen || prefill.visibilityAlerts) && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={monitoringConfirmed}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setMonitoringConfirmed(checked);
+                    setRules((r) => ({
+                      ...r,
+                      requireFullscreen: checked && Boolean(prefill.fullscreen),
+                      monitorVisibility: checked && Boolean(prefill.visibilityAlerts || prefill.fullscreen),
+                    }));
+                  }}
+                />
+                <span>
+                  I confirm enabling fullscreen readiness gate &amp; visibility monitoring for this examination.
+                </span>
+              </label>
+            )}
+          </div>
+        )}
         <div className="cls-wizard-card">
           <div className="cls-stepper">
             {STEPS.map((label, idx) => (

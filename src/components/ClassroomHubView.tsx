@@ -6,6 +6,7 @@ import {
   type ClassroomSummaryStats,
 } from '../../shared/classroomTypes';
 import type { UserProfile } from '../../shared/types';
+import type { RoomCreationPrefill } from '../data/roomCapabilities';
 import type { ThemeMode } from '../App';
 import { ClassroomCreateWizard } from './ClassroomCreateWizard';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -48,6 +49,8 @@ export function getAllClassroomHostKeys(): Record<string, string> {
 interface ClassroomHubViewProps {
   user: UserProfile | null;
   theme: ThemeMode;
+  prefill?: RoomCreationPrefill | null;
+  onClearPrefill?: () => void;
   onCycleTheme: () => void;
   onBack: () => void;
   onOpenHost: (code: string) => void;
@@ -57,12 +60,15 @@ interface ClassroomHubViewProps {
 export const ClassroomHubView: React.FC<ClassroomHubViewProps> = ({
   user,
   theme,
+  prefill,
+  onClearPrefill,
   onCycleTheme,
   onBack,
   onOpenHost,
   onOpenCandidate,
 }) => {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(Boolean(prefill));
+  const [activePrefill, setActivePrefill] = useState<RoomCreationPrefill | null>(prefill ?? null);
   const [classrooms, setClassrooms] = useState<OwnedClassroom[]>([]);
   const [loading, setLoading] = useState(true);
   const [joinCode, setJoinCode] = useState('');
@@ -81,6 +87,15 @@ export const ClassroomHubView: React.FC<ClassroomHubViewProps> = ({
   };
 
   useEffect(() => {
+    if (prefill) {
+      setActivePrefill(prefill);
+      setCreating(true);
+      onClearPrefill?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill]);
+
+  useEffect(() => {
     loadList();
   }, [user?.id]);
 
@@ -89,9 +104,11 @@ export const ClassroomHubView: React.FC<ClassroomHubViewProps> = ({
       <ClassroomCreateWizard
         user={user}
         theme={theme}
+        prefill={activePrefill}
         onCycleTheme={onCycleTheme}
         onBack={() => {
           setCreating(false);
+          setActivePrefill(null);
           loadList();
         }}
         onCreated={(code, hostKey) => {

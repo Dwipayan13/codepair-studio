@@ -21,6 +21,7 @@ import {
   type AssessmentTemplate,
 } from '../../shared/assessmentTypes';
 import type { Language, UserProfile } from '../../shared/types';
+import { saveRoomDraft, type RoomCreationPrefill } from '../data/roomCapabilities';
 import type { ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownText } from './MarkdownText';
@@ -63,21 +64,53 @@ export function getAllAsmtHostKeys(): Record<string, string> {
 interface AssessmentHubViewProps {
   user: UserProfile | null;
   theme: ThemeMode;
+  prefill?: RoomCreationPrefill | null;
+  onClearPrefill?: () => void;
   onCycleTheme: () => void;
   onBack: () => void;
   onOpenHost: (code: string) => void;
   onOpenCandidate: (code: string) => void;
 }
 
+function defaultTomorrow10Local(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(10, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function buildQuestionsFromIds(ids?: string[]): AssessmentQuestionConfig[] {
+  if (!ids || ids.length === 0) return [];
+  const valid = ids
+    .map((id) => PROBLEM_BANK.find((p) => p.id === id))
+    .filter((p): p is (typeof PROBLEM_BANK)[number] => Boolean(p));
+  if (valid.length === 0) return [];
+  const each = Math.max(10, Math.round(100 / valid.length));
+  return valid.map((p, idx) => ({
+    id: `q-pre-${idx + 1}-${p.id}`,
+    problemId: p.id,
+    title: p.title,
+    difficulty: p.difficulty,
+    timeLimitMin: p.timeLimitMin || 30,
+    marks: idx === valid.length - 1 ? Math.max(10, 100 - each * (valid.length - 1)) : each,
+  }));
+}
+
 export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   user,
   theme,
+  prefill,
+  onClearPrefill,
   onCycleTheme,
   onBack,
   onOpenHost,
   onOpenCandidate,
 }) => {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(Boolean(prefill));
+  const [appliedBanner, setAppliedBanner] = useState<string[] | null>(null);
+  const [dismissedHints, setDismissedHints] = useState<string[]>([]);
+  const [fullscreenConfirmed, setFullscreenConfirmed] = useState(false);
   const [list, setList] = useState<OwnedAssessment[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [templates, setTemplates] = useState<AssessmentTemplate[]>([]);
@@ -136,6 +169,53 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
         .catch(() => {});
     }
   };
+
+  useEffect(() => {
+    if (!prefill) return;
+    if (prefill.title) setTitle(prefill.title);
+    const mapped = buildQuestionsFromIds(prefill.questionIds);
+    if (mapped.length > 0) setQuestions(mapped);
+    if (prefill.startMode === 'scheduled') {
+      setStartMode('scheduled');
+      setScheduledDateTime((prev) => prev || defaultTomorrow10Local());
+    } else if (prefill.startMode === 'immediate') {
+      setStartMode('immediate');
+    }
+    setFullscreenConfirmed(false);
+    setSettings((s) => ({
+      ...s,
+      ...(prefill.maxCandidates ? { maxCandidates: prefill.maxCandidates } : {}),
+      ...(prefill.leaderboard ? { resultsVisibility: prefill.leaderboard } : {}),
+      ...(prefill.autoStart !== undefined ? { autoStart: prefill.autoStart } : {}),
+      ...(prefill.aiEval !== undefined ? { allowAiHints: prefill.aiEval } : {}),
+      // Never silently enforce fullscreen without host confirmation:
+      ...(prefill.fullscreen ? { requireFullscreen: false, monitorVisibility: false } : {}),
+    }));
+    const notes = [...(prefill.appliedNotes || [])];
+    if (prefill.fullscreen && !notes.some((n) => n.toLowerCase().includes('fullscreen'))) {
+      notes.push('Fullscreen gate ready for confirmation');
+    }
+    setAppliedBanner(notes);
+    setCreating(true);
+    // Persist safe draft (zero passwords!) so user can resume if interrupted
+    saveRoomDraft({
+      roomType: prefill.roomType,
+      source: prefill.source,
+      title: prefill.title || title,
+      startMode: prefill.startMode,
+      autoStart: prefill.autoStart,
+      autoSubmit: prefill.autoSubmit,
+      individualTimers: prefill.individualTimers,
+      fullscreen: prefill.fullscreen,
+      visibilityAlerts: prefill.visibilityAlerts,
+      aiEval: prefill.aiEval,
+      leaderboard: prefill.leaderboard,
+      maxCandidates: prefill.maxCandidates,
+      questionIds: mapped.length > 0 ? mapped.map((q) => q.problemId) : undefined,
+    });
+    onClearPrefill?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill]);
 
   useEffect(() => {
     loadData();
@@ -253,11 +333,61 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   });
 
   if (creating) {
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const smartSuggestions: Array<{ id: string; text: string; actionLabel?: string; onAction?: () => void }> = [];
+    if (startMode === 'scheduled' && !settings.autoStart) {
+      smartSuggestions.push({
+        id: 'auto-start',
+        text: 'Scheduled start is selected — enable server auto-start so rounds launch without keeping a tab open.',
+        actionLabel: 'Enable Auto-Start',
+        onAction: () => setSettings((s) => ({ ...s, autoStart: true })),
+      });
+    }
+    if (totalDurationMin > 120) {
+      smartSuggestions.push({
+        id: 'long-duration',
+        text: `Total max duration is ${totalDurationMin}m (over 2 hours). Double-check each question timer.`,
+      });
+    }
+    if (questions.length === 1 && settings.allowSkip) {
+      smartSuggestions.push({
+        id: 'single-skip',
+        text: 'Only 1 question is assigned — turning off "Allow Skip" prevents accidental early exit.',
+        actionLabel: 'Disable Skip',
+        onAction: () => setSettings((s) => ({ ...s, allowSkip: false })),
+      });
+    }
+    if (settings.requireFullscreen && !settings.lockOnFullscreenExit) {
+      smartSuggestions.push({
+        id: 'fs-lock',
+        text: 'Fullscreen mode is on — optionally enable auto-lock on fullscreen exit for stricter integrity.',
+        actionLabel: 'Enable Auto-Lock',
+        onAction: () => setSettings((s) => ({ ...s, lockOnFullscreenExit: true })),
+      });
+    }
+    const visibleHints = smartSuggestions.filter((h) => !dismissedHints.includes(h.id));
+    const visLabel: Record<AssessmentSettings['resultsVisibility'], string> = {
+      full_leaderboard: 'Full Leaderboard',
+      anonymous: 'Anonymous Leaderboard',
+      personal_only: 'Personal Result Only',
+      hidden: 'Hidden Until Released',
+    };
+
     return (
       <div className="cls-shell">
         <header className="cls-topbar">
           <div className="cls-topbar-left">
-            <button type="button" className="btn sm" onClick={() => setCreating(false)}><ArrowLeft size={14} /> Assessments</button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => {
+                setCreating(false);
+                setAppliedBanner(null);
+                onClearPrefill?.();
+              }}
+            >
+              <ArrowLeft size={14} /> Assessments
+            </button>
             <strong>Create Timed Multi-Question Assessment</strong>
           </div>
           <div className="cls-topbar-right">
@@ -266,7 +396,63 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
           </div>
         </header>
 
-        <main className="cls-main">
+        <main className="cls-main" style={{ maxWidth: 1280 }}>
+          {appliedBanner !== null && (
+            <div
+              style={{
+                marginBottom: 14,
+                padding: '12px 16px',
+                borderRadius: 12,
+                background: 'rgba(129, 140, 248, 0.12)',
+                border: '1px solid rgba(129, 140, 248, 0.35)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13.5 }}>
+                  Your recommended settings have been applied. You can customize them before creating the session.
+                </strong>
+                <button type="button" className="btn sm" onClick={() => setAppliedBanner(null)}>Dismiss</button>
+              </div>
+              {appliedBanner.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {appliedBanner.map((note) => (
+                    <span key={note} className="lang-pill" style={{ fontSize: 11 }}>{note}</span>
+                  ))}
+                </div>
+              )}
+              {appliedBanner.some((n) => n.toLowerCase().includes('fullscreen')) && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={fullscreenConfirmed}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setFullscreenConfirmed(checked);
+                      setSettings((s) => ({
+                        ...s,
+                        requireFullscreen: checked,
+                        monitorVisibility: checked,
+                      }));
+                    }}
+                  />
+                  <span>I confirm enabling fullscreen monitoring for candidates in this assessment.</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr) 310px',
+              gap: 18,
+              alignItems: 'start',
+            }}
+            className="asmt-create-grid"
+          >
           <div className="cls-wizard-card">
             <div className="field-row">
               <label className="field"><span>Assessment Room Name</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
@@ -279,7 +465,7 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
               <label className="field"><span>Room Password (optional)</span><input type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for open link" /></label>
               <label className="field"><span>Max Candidates</span><input type="number" className="input mono" min={1} max={300} value={settings.maxCandidates} onChange={(e) => setSettings((s) => ({ ...s, maxCandidates: Number(e.target.value) || 50 }))} /></label>
               <label className="field"><span>Passing %</span><input type="number" className="input mono" min={1} max={100} value={settings.passingPct} onChange={(e) => setSettings((s) => ({ ...s, passingPct: Number(e.target.value) || 60 }))} /></label>
-              <label className="field"><span>Negative Mark % (0/all fail)</span><input type="number" className="input mono" min={0} max={100} value={settings.negativeMarkingPct} onChange={(e) => setSettings((s) => ({ ...s, negativeMarkingPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} /></label>
+              <label className="field"><span>Wrong-Answer Penalty % (0 = no penalty)</span><input type="number" className="input mono" min={0} max={100} value={settings.negativeMarkingPct} onChange={(e) => setSettings((s) => ({ ...s, negativeMarkingPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} /></label>
               <label className="field">
                 <span>Invite Expiry</span>
                 <select className="input" value={settings.expiresInHours ?? 0} onChange={(e) => setSettings((s) => ({ ...s, expiresInHours: Number(e.target.value) || undefined }))}>
@@ -518,12 +704,118 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
             {msg && <div className="form-hint">{msg}</div>}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  saveRoomDraft({
+                    roomType: 'assessment',
+                    source: 'direct',
+                    title,
+                    startMode,
+                    autoStart: Boolean(settings.autoStart),
+                    autoSubmit: true,
+                    individualTimers: true,
+                    fullscreen: settings.requireFullscreen,
+                    visibilityAlerts: settings.monitorVisibility,
+                    aiEval: settings.allowAiHints,
+                    leaderboard: settings.resultsVisibility,
+                    maxCandidates: settings.maxCandidates,
+                    durationMin: totalDurationMin,
+                    questionIds: questions.map((q) => q.problemId),
+                  });
+                  setMsg('Draft saved locally (passwords are never stored).');
+                }}
+              >
+                Save Local Draft
+              </button>
               <button type="button" className="btn" onClick={handleSaveTemplate}><BookmarkCheck size={14} /> Save as Template</button>
               <button type="button" className="btn" disabled={busy} onClick={() => handleCreate(true)}>Save Draft</button>
               <button type="button" className="btn primary lg" disabled={busy} onClick={() => handleCreate(false)}>
                 {busy ? 'Creating...' : startMode === 'scheduled' ? 'Schedule Assessment' : 'Create Assessment Room'}
               </button>
             </div>
+          </div>
+
+          {/* Sticky Live Configuration Summary */}
+          <aside
+            style={{
+              position: 'sticky',
+              top: 74,
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 14,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+            aria-label="Live Configuration Summary"
+          >
+            <div>
+              <span className="lang-pill" style={{ fontSize: 10.5 }}>Live Summary</span>
+              <h3 style={{ margin: '6px 0 2px', fontSize: 16 }}>{title || 'Untitled Assessment'}</h3>
+              <div className="muted" style={{ fontSize: 12 }}>Timed Coding Assessment</div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5 }}>
+              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+                <div className="muted" style={{ fontSize: 11 }}>Questions</div>
+                <strong className="mono">{questions.length}</strong>
+              </div>
+              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+                <div className="muted" style={{ fontSize: 11 }}>Max Duration</div>
+                <strong className="mono">{totalDurationMin}m</strong>
+              </div>
+              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+                <div className="muted" style={{ fontSize: 11 }}>Total Marks</div>
+                <strong className="mono">{totalMarks}</strong>
+              </div>
+              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
+                <div className="muted" style={{ fontSize: 11 }}>Candidates</div>
+                <strong className="mono">Up to {settings.maxCandidates}</strong>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Passing</span><strong className="mono">{settings.passingPct}%</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Penalty</span><strong className="mono">{settings.negativeMarkingPct}%</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Auto-Submit</span><strong>On timeout</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Fullscreen</span><strong>{settings.requireFullscreen ? 'Required' : 'Off'}</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Results</span><strong>{visLabel[settings.resultsVisibility]}</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Start Mode</span><strong>{startMode === 'scheduled' ? 'Scheduled' : 'Immediate'}</strong></div>
+              {startMode === 'scheduled' && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Auto-Start</span><strong>{settings.autoStart ? 'Enabled' : 'Manual'}</strong></div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Timezone</span><strong style={{ fontSize: 11 }}>{localTz}</strong></div>
+            </div>
+            {visibleHints.length > 0 && (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 12 }}>Smart Suggestions</strong>
+                {visibleHints.map((h) => (
+                  <div
+                    key={h.id}
+                    style={{
+                      padding: 9,
+                      borderRadius: 9,
+                      background: 'var(--surface-2)',
+                      border: '1px solid var(--border)',
+                      fontSize: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <span style={{ lineHeight: 1.4 }}>{h.text}</span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {h.actionLabel && h.onAction && (
+                        <button type="button" className="btn sm primary" onClick={h.onAction}>{h.actionLabel}</button>
+                      )}
+                      <button type="button" className="btn sm" onClick={() => setDismissedHints((d) => [...d, h.id])}>Dismiss</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
           </div>
         </main>
       </div>

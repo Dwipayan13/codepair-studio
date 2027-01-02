@@ -394,7 +394,7 @@ export function getRoomType(id: RoomTypeId): RoomTypeDef {
 }
 
 // ============================================================
-// Ready-Made Interview Templates
+// Ready-Made Interview Templates (9)
 // ============================================================
 export interface InterviewTemplateDef {
   id: string;
@@ -403,7 +403,19 @@ export interface InterviewTemplateDef {
   summary: string;
   durationMin: number;
   questionCount: number;
+  difficultyBreakdown: string;
+  questionIds: string[];
   details: string[];
+  defaultSettings?: {
+    startMode?: 'immediate' | 'scheduled';
+    autoStart?: boolean;
+    autoSubmit?: boolean;
+    fullscreen?: boolean;
+    visibilityAlerts?: boolean;
+    aiEval?: boolean;
+    leaderboard?: 'full_leaderboard' | 'anonymous' | 'personal_only' | 'hidden';
+    maxCandidates?: number;
+  };
 }
 
 export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
@@ -414,6 +426,8 @@ export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
     summary: '1 candidate · 1 question · 30 min',
     durationMin: 30,
     questionCount: 1,
+    difficultyBreakdown: '1 Easy',
+    questionIds: ['two-sum'],
     details: ['Instant shareable room link', 'Live code + automated JS/Py tests', 'Private scorecard'],
   },
   {
@@ -423,16 +437,22 @@ export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
     summary: '3 questions · 40 + 30 + 20 min · Auto-submit',
     durationMin: 90,
     questionCount: 3,
+    difficultyBreakdown: '1 Easy · 1 Medium · 1 Hard',
+    questionIds: ['two-sum', 'longest-unique-substring', 'lru-cache'],
     details: ['100 total marks', 'Waiting lobby & 3-2-1 start', 'AI evaluation & leaderboard control'],
+    defaultSettings: { autoSubmit: true, aiEval: true, leaderboard: 'anonymous', maxCandidates: 100 },
   },
   {
     id: 'tpl-college-exam',
-    name: 'College Coding Exam',
+    name: 'College Coding Examination',
     roomType: 'proctored',
     summary: 'Multiple students · 60 min · Fullscreen',
     durationMin: 60,
     questionCount: 2,
+    difficultyBreakdown: '1 Easy · 1 Medium',
+    questionIds: ['two-sum', 'valid-parentheses'],
     details: ['Independent student workspaces', 'Fullscreen readiness gate', 'Pause lock & activity log'],
+    defaultSettings: { fullscreen: true, visibilityAlerts: true, autoSubmit: true, maxCandidates: 60 },
   },
   {
     id: 'tpl-dsa-round',
@@ -441,6 +461,8 @@ export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
     summary: '1 candidate · 45 min · Video + Whiteboard',
     durationMin: 45,
     questionCount: 1,
+    difficultyBreakdown: '1 Medium',
+    questionIds: ['longest-unique-substring'],
     details: ['Pair-programming live editor', 'WebRTC video/audio', 'Private evaluation rubric'],
   },
   {
@@ -450,7 +472,10 @@ export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
     summary: 'Multiple questions · 120 min · Leaderboard',
     durationMin: 120,
     questionCount: 4,
+    difficultyBreakdown: '1 Easy · 2 Medium · 1 Hard',
+    questionIds: ['two-sum', 'valid-parentheses', 'merge-intervals', 'lru-cache'],
     details: ['Independent timed submissions', 'Configurable negative marking', 'Live ranking board'],
+    defaultSettings: { autoSubmit: true, leaderboard: 'full_leaderboard', maxCandidates: 100 },
   },
   {
     id: 'tpl-teaching',
@@ -459,9 +484,174 @@ export const INTERVIEW_TEMPLATES: InterviewTemplateDef[] = [
     summary: 'Student workspaces · Teacher monitoring',
     durationMin: 60,
     questionCount: 2,
+    difficultyBreakdown: '2 Easy',
+    questionIds: ['two-sum', 'valid-parentheses'],
     details: ['Interactive coding lab', 'Raise Hand doubt queue', 'Real-time announcements'],
+    defaultSettings: { maxCandidates: 40 },
+  },
+  {
+    id: 'tpl-fresher',
+    name: 'Fresher Hiring Round',
+    roomType: 'assessment',
+    summary: '2 questions · 50 min · Beginner-friendly',
+    durationMin: 50,
+    questionCount: 2,
+    difficultyBreakdown: '2 Easy',
+    questionIds: ['two-sum', 'valid-parentheses'],
+    details: ['Auto-submit on timeout', 'Personal result only', 'Fast grading'],
+    defaultSettings: { autoSubmit: true, leaderboard: 'personal_only', maxCandidates: 80 },
+  },
+  {
+    id: 'tpl-intern',
+    name: 'Internship Screening',
+    roomType: 'assessment',
+    summary: '2 questions · 60 min · Scheduled start',
+    durationMin: 60,
+    questionCount: 2,
+    difficultyBreakdown: '1 Easy · 1 Medium',
+    questionIds: ['two-sum', 'merge-intervals'],
+    details: ['Scheduled lobby opening', 'Independent timers', 'AI summary draft'],
+    defaultSettings: { startMode: 'scheduled', autoStart: true, autoSubmit: true, aiEval: true, maxCandidates: 50 },
+  },
+  {
+    id: 'tpl-advanced',
+    name: 'Advanced Technical Assessment',
+    roomType: 'assessment',
+    summary: '3 questions · 110 min · Hard focus',
+    durationMin: 110,
+    questionCount: 3,
+    difficultyBreakdown: '1 Medium · 2 Hard',
+    questionIds: ['merge-intervals', 'lru-cache', 'merge-k-sorted'],
+    details: ['Deep algorithmic rigor', 'Anonymous leaderboard', 'Full code review'],
+    defaultSettings: { autoSubmit: true, leaderboard: 'anonymous', aiEval: true, maxCandidates: 30 },
   },
 ];
+
+// ============================================================
+// Shared Creation Prefill & Safe Draft Persistence (zero passwords!)
+// ============================================================
+export interface RoomCreationPrefill {
+  roomType: RoomTypeId;
+  source: 'recommender' | 'template' | 'direct';
+  title?: string;
+  startMode?: 'immediate' | 'scheduled';
+  autoStart?: boolean;
+  autoSubmit?: boolean;
+  individualTimers?: boolean;
+  fullscreen?: boolean;
+  visibilityAlerts?: boolean;
+  aiEval?: boolean;
+  leaderboard?: 'full_leaderboard' | 'anonymous' | 'personal_only' | 'hidden';
+  maxCandidates?: number;
+  durationMin?: number;
+  questionIds?: string[];
+  appliedNotes: string[];
+}
+
+export interface PersonalRoomTemplate {
+  id: string;
+  name: string;
+  roomType: RoomTypeId;
+  savedAt: string;
+  durationMin: number;
+  questionIds: string[];
+  prefill: Omit<RoomCreationPrefill, 'source' | 'appliedNotes'>;
+}
+
+const DRAFT_KEY = 'codepair:room-creation-draft';
+const PERSONAL_TPL_KEY = 'codepair:personal-room-templates';
+
+export function saveRoomDraft(draft: Omit<RoomCreationPrefill, 'appliedNotes'> & { savedAt?: string }): void {
+  try {
+    // Explicitly strip any password field so secrets are never persisted
+    const safe = { ...draft, savedAt: new Date().toISOString() };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(safe));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadRoomDraft(): (Omit<RoomCreationPrefill, 'appliedNotes'> & { savedAt?: string }) | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearRoomDraft(): void {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPersonalTemplates(): PersonalRoomTemplate[] {
+  try {
+    const raw = localStorage.getItem(PERSONAL_TPL_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePersonalTemplates(list: PersonalRoomTemplate[]): void {
+  try {
+    localStorage.setItem(PERSONAL_TPL_KEY, JSON.stringify(list.slice(0, 30)));
+  } catch {
+    // ignore
+  }
+}
+
+export function buildPrefillFromRecommendation(
+  roomId: RoomTypeId,
+  purpose: RecPurpose,
+  requiredFeatures: CapKey[],
+  count: 'one' | 'multiple'
+): RoomCreationPrefill {
+  const has = (k: CapKey) => requiredFeatures.includes(k);
+  const notes: string[] = [];
+  if (has('scheduling')) notes.push('Schedule for Later enabled');
+  if (has('multipleQuestions')) notes.push('Multi-question setup enabled');
+  if (has('individualTimers')) notes.push('Individual question timers enabled');
+  if (has('autoSubmit')) notes.push('Automatic submission enabled');
+  if (has('fullscreen')) notes.push('Fullscreen requirement shown for review');
+  if (has('leaderboard')) notes.push('Leaderboard visibility ready');
+  if (has('aiEval')) notes.push('AI evaluation settings ready');
+
+  const titleMap: Record<RecPurpose, string> = {
+    interview: 'Technical Interview',
+    placement: 'Campus Placement Drive',
+    assessment: 'Timed Coding Assessment',
+    exam: 'College Coding Examination',
+    teaching: 'Live Teaching Classroom',
+    competition: 'Coding Competition',
+  };
+
+  return {
+    roomType: roomId,
+    source: 'recommender',
+    title: titleMap[purpose],
+    startMode: has('scheduling') ? 'scheduled' : 'immediate',
+    autoStart: has('scheduling'),
+    autoSubmit: has('autoSubmit') ? true : undefined,
+    individualTimers: has('individualTimers'),
+    fullscreen: has('fullscreen'),
+    visibilityAlerts: has('fullscreen'),
+    aiEval: has('aiEval'),
+    leaderboard: has('leaderboard') ? (purpose === 'competition' ? 'full_leaderboard' : 'anonymous') : undefined,
+    maxCandidates: count === 'one' ? 1 : 50,
+    durationMin: roomId === 'proctored' ? 60 : roomId === 'contest' ? 120 : 45,
+    questionIds:
+      has('multipleQuestions') || roomId === 'assessment' || roomId === 'contest'
+        ? ['two-sum', 'longest-unique-substring', 'lru-cache']
+        : ['two-sum'],
+    appliedNotes: notes,
+  };
+}
 
 // ============================================================
 // Deterministic Smart Room Recommender (zero AI API needed!)

@@ -21,7 +21,10 @@ import { ThemeToggle } from './ThemeToggle';
 import {
   INTERVIEW_TEMPLATES,
   ROOM_TYPES,
+  loadRoomDraft,
+  clearRoomDraft,
   type InterviewTemplateDef,
+  type RoomCreationPrefill,
   type RoomTypeDef,
   type RoomTypeId,
 } from '../data/roomCapabilities';
@@ -38,8 +41,8 @@ interface CreateRoomHubViewProps {
   onCycleTheme: () => void;
   onBack: () => void;
   onSelectOneToOne: () => void;
-  onSelectClassroom: () => void;
-  onSelectAssessment: () => void;
+  onSelectClassroom: (prefill?: RoomCreationPrefill) => void;
+  onSelectAssessment: (prefill?: RoomCreationPrefill) => void;
   onCreateQuickRoom?: (payload: {
     title: string;
     candidateName: string;
@@ -61,6 +64,78 @@ const ROOM_ICON: Record<RoomTypeId, React.ReactNode> = {
   quick: <Zap size={22} />,
 };
 
+/** Lightweight SVG miniature previews representing each room experience */
+const RoomMiniPreview: React.FC<{ id: RoomTypeId; accent: string }> = ({ id, accent }) => {
+  if (id === 'one-to-one') {
+    return (
+      <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+        <circle cx="24" cy="26" r="10" fill={accent} opacity="0.85" />
+        <circle cx="48" cy="26" r="10" fill="#22d3ee" opacity="0.8" />
+        <rect x="72" y="13" width="128" height="6" rx="3" fill={accent} opacity="0.45" />
+        <rect x="72" y="24" width="96" height="5" rx="2.5" fill="var(--muted)" opacity="0.35" />
+        <rect x="72" y="34" width="112" height="5" rx="2.5" fill="#10b981" opacity="0.45" />
+      </svg>
+    );
+  }
+  if (id === 'assessment') {
+    return (
+      <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+        <rect x="14" y="14" width="116" height="8" rx="4" fill="var(--border)" />
+        <rect x="14" y="14" width="76" height="8" rx="4" fill={accent} />
+        <rect x="144" y="11" width="62" height="16" rx="6" fill={accent} opacity="0.22" />
+        <text x="175" y="23" textAnchor="middle" fill={accent} fontSize="10" fontWeight="700" fontFamily="monospace">24:18</text>
+        <text x="14" y="39" fill="var(--muted)" fontSize="9.5" fontFamily="sans-serif">Q1 ✓   Q2 Active   Q3 Next</text>
+      </svg>
+    );
+  }
+  if (id === 'proctored') {
+    return (
+      <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+        {[14, 65, 116, 167].map((x, i) => (
+          <g key={x}>
+            <rect x={x} y="10" width="42" height="32" rx="5" fill="var(--surface)" stroke={i === 2 ? accent : 'var(--border)'} strokeWidth="1.5" />
+            <circle cx={x + 11} cy="21" r="4" fill={i === 2 ? accent : '#10b981'} />
+            <rect x={x + 8} y="30" width="26" height="4" rx="2" fill="var(--muted)" opacity="0.35" />
+          </g>
+        ))}
+      </svg>
+    );
+  }
+  if (id === 'teaching') {
+    return (
+      <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+        <rect x="14" y="10" width="84" height="32" rx="5" fill={accent} opacity="0.2" stroke={accent} strokeWidth="1.2" />
+        <rect x="22" y="18" width="52" height="4" rx="2" fill={accent} />
+        <rect x="22" y="27" width="66" height="4" rx="2" fill={accent} opacity="0.55" />
+        {[114, 150, 186].map((x) => (
+          <rect key={x} x={x} y="15" width="24" height="22" rx="4" fill="var(--surface)" stroke="var(--border)" />
+        ))}
+      </svg>
+    );
+  }
+  if (id === 'contest') {
+    return (
+      <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+        <rect x="16" y="12" width="142" height="7" rx="3.5" fill={accent} />
+        <rect x="16" y="24" width="110" height="7" rx="3.5" fill={accent} opacity="0.65" />
+        <rect x="16" y="36" width="80" height="7" rx="3.5" fill={accent} opacity="0.4" />
+        <text x="190" y="19" textAnchor="middle" fill="var(--muted)" fontSize="9.5" fontFamily="monospace">#1</text>
+        <text x="190" y="31" textAnchor="middle" fill="var(--muted)" fontSize="9.5" fontFamily="monospace">#2</text>
+        <text x="190" y="43" textAnchor="middle" fill="var(--muted)" fontSize="9.5" fontFamily="monospace">#3</text>
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 220 52" style={{ width: '100%', height: 52, borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }} aria-hidden="true">
+      <rect x="14" y="12" width="122" height="28" rx="5" fill="var(--surface)" stroke="var(--border)" />
+      <rect x="22" y="20" width="68" height="4" rx="2" fill={accent} />
+      <rect x="22" y="29" width="88" height="4" rx="2" fill="var(--muted)" opacity="0.4" />
+      <rect x="148" y="17" width="58" height="18" rx="9" fill={accent} opacity="0.22" stroke={accent} strokeWidth="1" />
+      <text x="177" y="29" textAnchor="middle" fill={accent} fontSize="9.5" fontWeight="700">INVITE</text>
+    </svg>
+  );
+};
+
 export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
   user,
   theme,
@@ -75,8 +150,9 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
   const [previewRoom, setPreviewRoom] = useState<RoomTypeDef | null>(null);
   const [showCompare, setShowCompare] = useState(false);
   const [showRecommender, setShowRecommender] = useState(false);
+  const [savedDraft, setSavedDraft] = useState(() => loadRoomDraft());
 
-  // Quick Interview / 1-to-1 inline setup state (preserved when switching back to compare!)
+  // Quick Interview / 1-to-1 inline setup state (preserved when switching back!)
   const [quickMode, setQuickMode] = useState<'quick' | 'one-to-one' | null>(null);
   const [title, setTitle] = useState('Technical Interview');
   const [interviewerName, setInterviewerName] = useState(() => {
@@ -95,15 +171,18 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const launchRoomType = (id: RoomTypeId, presetDuration?: number, presetTitle?: string) => {
+  const launchRoomType = (id: RoomTypeId, prefill?: RoomCreationPrefill) => {
     setFeaturesRoom(null);
     setPreviewRoom(null);
     setShowCompare(false);
     setShowRecommender(false);
 
     if (id === 'one-to-one' || id === 'quick') {
-      if (presetDuration) setDurationMin(presetDuration);
-      if (presetTitle) setTitle(presetTitle);
+      if (prefill?.durationMin) setDurationMin(prefill.durationMin);
+      if (prefill?.title) setTitle(prefill.title);
+      if (prefill?.questionIds?.[0] && PROBLEM_BANK.some((p) => p.id === prefill.questionIds![0])) {
+        setProblemId(prefill.questionIds[0]);
+      }
       if (onCreateQuickRoom) {
         setQuickMode(id);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -112,16 +191,41 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
       }
       return;
     }
+    const finalPrefill: RoomCreationPrefill = prefill ?? {
+      roomType: id,
+      source: 'direct',
+      appliedNotes: [],
+    };
     if (id === 'assessment' || id === 'contest') {
-      onSelectAssessment();
+      onSelectAssessment(finalPrefill);
       return;
     }
-    // proctored & teaching use the Classroom wizard
-    onSelectClassroom();
+    onSelectClassroom(finalPrefill);
   };
 
   const applyTemplate = (tpl: InterviewTemplateDef) => {
-    launchRoomType(tpl.roomType, tpl.durationMin, tpl.name);
+    const ds = tpl.defaultSettings;
+    const notes: string[] = [`Template "${tpl.name}" applied`];
+    if (ds?.startMode === 'scheduled') notes.push('Schedule for Later enabled');
+    if (ds?.autoSubmit) notes.push('Automatic submission enabled');
+    if (ds?.fullscreen) notes.push('Fullscreen requirement enabled for review');
+    if (ds?.leaderboard) notes.push(`Leaderboard set to ${ds.leaderboard.replace('_', ' ')}`);
+    launchRoomType(tpl.roomType, {
+      roomType: tpl.roomType,
+      source: 'template',
+      title: tpl.name,
+      durationMin: tpl.durationMin,
+      questionIds: tpl.questionIds,
+      startMode: ds?.startMode,
+      autoStart: ds?.autoStart,
+      autoSubmit: ds?.autoSubmit,
+      fullscreen: ds?.fullscreen,
+      visibilityAlerts: ds?.visibilityAlerts,
+      aiEval: ds?.aiEval,
+      leaderboard: ds?.leaderboard,
+      maxCandidates: ds?.maxCandidates,
+      appliedNotes: notes,
+    });
   };
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
@@ -160,15 +264,37 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
           <strong>Interview &amp; Assessment Creation Center</strong>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button type="button" className="btn sm" onClick={() => setShowCompare(true)}>
-            <Columns size={13} /> Compare Room Types
+          <button type="button" className="btn sm" onClick={() => setShowRecommender(true)}>
+            <HelpCircle size={13} /> Help Me Decide
           </button>
           <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
         </div>
       </header>
 
       <main className="cls-main" style={{ maxWidth: 1220 }}>
-        {/* Inline Quick / 1-to-1 Setup Panel (only shown after explicit selection!) */}
+        {/* Unfinished Draft Recovery Banner */}
+        {savedDraft && !quickMode && (
+          <div className="vz2-mycode-alert ok-note" style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span>
+              <strong>Resume unfinished draft:</strong> {savedDraft.title || savedDraft.roomType}
+              {savedDraft.savedAt ? ` (saved ${new Date(savedDraft.savedAt).toLocaleTimeString()})` : ''}
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn sm primary"
+                onClick={() => launchRoomType(savedDraft.roomType, { ...savedDraft, appliedNotes: ['Restored from your saved draft.'] })}
+              >
+                Resume Draft
+              </button>
+              <button type="button" className="btn sm" onClick={() => { clearRoomDraft(); setSavedDraft(null); }}>
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Quick / 1-to-1 Setup Panel */}
         {quickMode && (
           <div className="vz2-card" style={{ padding: 20, marginBottom: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="vz2-mycode-alert ok-note" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
@@ -256,7 +382,7 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
           </div>
         )}
 
-        {/* Section Header + Discovery Helpers */}
+        {/* Section Header + ONE Prominent Compare Button */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap', marginBottom: 18 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 28, letterSpacing: '-0.02em' }}>What would you like to host today?</h2>
@@ -264,17 +390,12 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
               Choose the right experience for your interview, assessment, classroom or coding competition.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn sm" onClick={() => setShowRecommender(true)}>
-              <HelpCircle size={14} /> Not sure? Help me decide
-            </button>
-            <button type="button" className="btn sm" onClick={() => setShowCompare(true)}>
-              <Columns size={14} /> Compare Room Types
-            </button>
-          </div>
+          <button type="button" className="btn sm" onClick={() => setShowCompare(true)}>
+            <Columns size={14} /> Compare Room Types
+          </button>
         </div>
 
-        {/* 6 Color-Coded Room Discovery Cards (3-col desktop / 2-col tablet / 1-col mobile) */}
+        {/* 6 Color-Coded Room Discovery Cards with SVG Mini Previews */}
         <div className="v3-room-grid">
           {ROOM_TYPES.map((r) => (
             <div key={r.id} className="v3-room-card" style={{ borderTopColor: r.accent }}>
@@ -285,12 +406,14 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
                 <span className="lang-pill" style={{ fontSize: 11 }}>{r.capacityLabel}</span>
               </div>
 
+              <RoomMiniPreview id={r.id} accent={r.accent} />
+
               <div>
-                <h3 style={{ margin: '4px 0 4px', fontSize: 17 }}>{r.name}</h3>
-                <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>{r.shortDesc}</p>
+                <h3 style={{ margin: '2px 0 5px', fontSize: 18 }}>{r.name}</h3>
+                <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>{r.shortDesc}</p>
               </div>
 
-              <div style={{ fontSize: 11.5, color: 'var(--dim)' }}>
+              <div style={{ fontSize: 12, color: 'var(--dim)' }}>
                 <strong>Best for:</strong> {r.bestFor}
               </div>
 
@@ -322,12 +445,12 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
           ))}
         </div>
 
-        {/* Ready-Made Templates */}
-        <section style={{ marginTop: 32 }}>
+        {/* 9 Ready-Made Templates */}
+        <section style={{ marginTop: 34 }}>
           <div style={{ marginBottom: 14 }}>
-            <h3 style={{ margin: 0, fontSize: 20 }}>Start with a Template</h3>
+            <h3 style={{ margin: 0, fontSize: 21 }}>Start with a Template</h3>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 13.5 }}>
-              Pre-configured setups — edit every detail before publishing.
+              Pre-configured setups that open directly into the configuration form with every setting applied.
             </p>
           </div>
           <div className="v3-room-grid">
@@ -336,16 +459,17 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
               return (
                 <div key={tpl.id} className="vz2-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <strong style={{ fontSize: 14.5 }}>{tpl.name}</strong>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 6 }}>
+                      <strong style={{ fontSize: 15 }}>{tpl.name}</strong>
                       <span className="lang-pill" style={{ fontSize: 10.5, color: room.accent }}>{room.badge}</span>
                     </div>
-                    <div className="mono muted" style={{ fontSize: 11.5, marginBottom: 8 }}>{tpl.summary}</div>
+                    <div className="mono muted" style={{ fontSize: 11.5, marginBottom: 4 }}>{tpl.summary}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--dim)', marginBottom: 8 }}>Difficulty: {tpl.difficultyBreakdown}</div>
                     <ul className="v3-room-feats" style={{ margin: 0 }}>
                       {tpl.details.map((d) => <li key={d}>{d}</li>)}
                     </ul>
                   </div>
-                  <button type="button" className="btn sm" onClick={() => applyTemplate(tpl)}>
+                  <button type="button" className="btn sm primary" onClick={() => applyTemplate(tpl)}>
                     Use Template <ArrowRight size={12} />
                   </button>
                 </div>
@@ -378,7 +502,7 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
       {showRecommender && (
         <RoomRecommenderModal
           onClose={() => setShowRecommender(false)}
-          onSelect={(id) => launchRoomType(id)}
+          onSelect={(id, prefill) => launchRoomType(id, prefill)}
           onOpenCompare={() => {
             setShowRecommender(false);
             setShowCompare(true);
