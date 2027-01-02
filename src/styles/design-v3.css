@@ -1587,3 +1587,15 @@ textarea.input:focus {
     bottom: 70px;
   }
 }
+
+/* SQL Lab NULL pill badge */
+.sql-null-pill {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--dim);
+  letter-spacing: 0.04em;
+}
