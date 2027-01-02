@@ -4,6 +4,7 @@ import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
 import type { RoomCreationPrefill } from './data/roomCapabilities';
 import type { ProblemCenterTab } from './components/ProblemCenterView';
 import { AuthModal } from './components/AuthModal';
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeView } from './components/HomeView';
 
@@ -670,14 +671,16 @@ export default function App() {
 
   if (route.page === 'visualizer') {
     return (
-      <Suspense fallback={PAGE_FALLBACK}>
-        <VisualizerView
-          theme={theme}
-          onCycleTheme={cycleTheme}
-          onBack={navigateHome}
-          onOpenProblem={navigateSoloPractice}
-        />
-      </Suspense>
+      <ChunkErrorBoundary label="Algorithm Visualizer" onGoHome={navigateHome}>
+        <Suspense fallback={PAGE_FALLBACK}>
+          <VisualizerView
+            theme={theme}
+            onCycleTheme={cycleTheme}
+            onBack={navigateHome}
+            onOpenProblem={navigateSoloPractice}
+          />
+        </Suspense>
+      </ChunkErrorBoundary>
     );
   }
 

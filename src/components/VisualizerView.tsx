@@ -32,12 +32,14 @@ import {
 } from 'lucide-react';
 import { ALGO_CATALOG, ALGO_CATEGORIES, ALGO_KEYS, GRAPH_PRESETS } from '../visualizer/catalog';
 import { MARKER_META, buildTrace } from '../visualizer/engine';
+import { buildDynamicComparison, type ComparisonMetric } from '../visualizer/comparisonRegistry';
 import type { AlgoCategory, AlgoDifficulty, AlgoKey, CodeLang, LearningMode, MarkerKind } from '../visualizer/types';
 import { findProblem } from '../../shared/problems';
 import type { ThemeMode } from '../App';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 import { CustomInputEditor } from './CustomInputEditor';
+import { ComplexityPlayground } from './ComplexityPlayground';
 
 const VisualizerStructures = lazy(() => import('./VisualizerStructures').then((m) => ({ default: m.VisualizerStructures })));
 const VisualizerCodeLab = lazy(() => import('./VisualizerCodeLab').then((m) => ({ default: m.VisualizerCodeLab })));
@@ -160,6 +162,9 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
     }
   });
   const [showRaceBars, setShowRaceBars] = useState(true);
+  const [compareMetric, setCompareMetric] = useState<ComparisonMetric>('comparisons');
+  const [hiddenCompareIds, setHiddenCompareIds] = useState<string[]>([]);
+  const [showComplexity, setShowComplexity] = useState(false);
 
   // Playback state
   const [stepIdx, setStepIdx] = useState(0);
@@ -481,25 +486,16 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
   const codeLines = meta.code[codeLang].split('\n');
   const nodeMap = new Map(graphPreset.nodes.map((n) => [n.id, n]));
 
-  const sortComparisonRows = useMemo(() => {
-    if (meta.isGraph) return [];
-    const list: AlgoKey[] = ['bubble', 'cocktail', 'selection', 'insertion', 'merge', 'quick', 'heap'];
-    return list.map((k) => {
-      const tr = buildTrace(k, numbers, {});
-      const last = tr[tr.length - 1];
-      return {
-        key: k,
-        name: ALGO_CATALOG[k].name,
-        comparisons: last?.comparisons ?? 0,
-        swaps: last?.swaps ?? 0,
-        writes: last?.writes ?? 0,
-        steps: tr.length,
-        avg: ALGO_CATALOG[k].timeAvg,
-        worst: ALGO_CATALOG[k].timeWorst,
-        space: ALGO_CATALOG[k].space,
-      };
-    });
-  }, [meta.isGraph, numbers]);
+  const dynamicComparison = useMemo(
+    () => buildDynamicComparison(algo, numbers, { target, windowK, graphPreset, startNode }),
+    [algo, numbers, target, windowK, graphPreset, startNode]
+  );
+
+  useEffect(() => {
+    setCompareMetric(dynamicComparison.availableMetrics[0]?.key ?? 'comparisons');
+    setHiddenCompareIds([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dynamicComparison.groupId]);
 
   return (
     <div className={`vz2-shell ${fullscreen ? 'is-fullscreen' : ''}`}>
@@ -1228,61 +1224,150 @@ export const VisualizerView: React.FC<VisualizerViewProps> = ({
             </div>
           </section>
 
-          {/* Bottom Section: Sort Comparison & Related Coding Problems */}
-          {!meta.isGraph && (
-            <section className="vz2-card" style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
-                <h3 style={{ margin: 0, fontSize: 15 }}>Side-by-Side Sort Comparison (Same Input)</h3>
-                <button type="button" className="btn sm" onClick={() => setShowRaceBars((v) => !v)}>
-                  {showRaceBars ? 'Hide Progress Bars' : 'Show Progress Bars'}
-                </button>
-              </div>
-              <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--muted)' }}>
-                Real operation counts measured on <code>[{numbers.join(', ')}]</code> — separate from animation duration.
-              </p>
-              {showRaceBars && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
-                  {sortComparisonRows.map((r) => {
-                    const maxSteps = Math.max(1, ...sortComparisonRows.map((x) => x.steps));
-                    const curStepEst = Math.min(r.steps, Math.round((progressPct / 100) * Math.max(1, ...sortComparisonRows.map((x) => x.steps))));
-                    const barPct = Math.min(100, Math.round((curStepEst / Math.max(1, r.steps)) * 100));
-                    return (
-                      <div key={r.key} style={{ display: 'grid', gridTemplateColumns: '140px 1fr 78px', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                        <strong style={{ color: r.key === algo ? 'var(--accent)' : undefined }}>{r.name}</strong>
-                        <div className="bar-track" style={{ height: 8 }}>
-                          <div className="bar-fill" style={{ width: `${barPct}%`, background: barPct >= 100 ? '#22c55e' : undefined }} />
-                        </div>
-                        <span className="mono" style={{ fontSize: 11, textAlign: 'right', color: 'var(--muted)' }}>
-                          {barPct >= 100 ? 'Done' : `${barPct}%`} ({r.steps}/{maxSteps})
-                        </span>
-                      </div>
-                    );
-                  })}
+          {/* Bottom Section: Universal Dynamic Comparison Engine + Complexity Playground */}
+          {(() => {
+            const visibleRows = dynamicComparison.rows.filter(
+              (r) => r.isCurrent || !hiddenCompareIds.includes(r.id)
+            );
+            const activeMetricLabel =
+              dynamicComparison.availableMetrics.find((m) => m.key === compareMetric)?.label ?? 'Comparisons';
+            const metricVal = (r: (typeof visibleRows)[number]) => r[compareMetric] ?? 0;
+            const maxMetricVal = Math.max(1, ...visibleRows.map(metricVal));
+
+            return (
+              <section className="vz2-card" style={{ padding: 16 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
+                  <h3 style={{ margin: 0, fontSize: 15 }}>{dynamicComparison.heading}</h3>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      className="input sm-select"
+                      style={{ width: 'auto', fontSize: 12 }}
+                      value={compareMetric}
+                      onChange={(e) => setCompareMetric(e.target.value as ComparisonMetric)}
+                      aria-label="Comparison metric"
+                    >
+                      {dynamicComparison.availableMetrics.map((m) => (
+                        <option key={m.key} value={m.key}>Metric: {m.label}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn sm" onClick={() => setShowRaceBars((v) => !v)}>
+                      {showRaceBars ? 'Hide Bars' : 'Show Bars'}
+                    </button>
+                    <button type="button" className="btn sm" onClick={() => setShowComplexity((v) => !v)}>
+                      {showComplexity ? 'Hide' : 'Show'} Complexity Playground
+                    </button>
+                  </div>
                 </div>
-              )}
-              <div className="history-table-wrap">
-                <table className="history-table">
-                  <thead>
-                    <tr><th>Algorithm</th><th>Comparisons</th><th>Swaps</th><th>Writes</th><th>Steps</th><th>Avg Time</th><th>Worst Time</th><th>Space</th></tr>
-                  </thead>
-                  <tbody>
-                    {sortComparisonRows.map((r) => (
-                      <tr key={r.key} onClick={() => setAlgo(r.key)} style={{ cursor: 'pointer', fontWeight: r.key === algo ? 700 : undefined }}>
-                        <td>{r.name}</td>
-                        <td className="mono">{r.comparisons}</td>
-                        <td className="mono">{r.swaps}</td>
-                        <td className="mono">{r.writes}</td>
-                        <td className="mono">{r.steps}</td>
-                        <td className="mono">{r.avg}</td>
-                        <td className="mono">{r.worst}</td>
-                        <td className="mono">{r.space}</td>
+                <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--muted)' }}>
+                  {dynamicComparison.description}
+                </p>
+                {dynamicComparison.note && (
+                  <div className="vz2-mycode-alert warn" style={{ marginBottom: 10 }}>
+                    <span>{dynamicComparison.note}</span>
+                  </div>
+                )}
+
+                {dynamicComparison.rows.length > 3 && (
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
+                    {dynamicComparison.rows.map((r) => {
+                      const shown = r.isCurrent || !hiddenCompareIds.includes(r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className={`filter-chip ${shown ? 'active' : ''}`}
+                          style={{ fontSize: 11, opacity: r.isCurrent ? 1 : shown ? 0.95 : 0.55 }}
+                          disabled={r.isCurrent}
+                          onClick={() =>
+                            setHiddenCompareIds((prev) =>
+                              prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
+                            )
+                          }
+                          title={r.isCurrent ? 'Active algorithm is always shown' : 'Toggle visibility'}
+                        >
+                          {r.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {showRaceBars && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginBottom: 12 }}>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      <strong>Active playback:</strong> Step {safeIdx + 1} of {trace.length} ({progressPct}% complete) · <strong>Bars below:</strong> Relative {activeMetricLabel} (lower bar = fewer operations)
+                    </div>
+                    {visibleRows.map((r) => {
+                      const val = metricVal(r);
+                      const relPct = val === 0 ? 0 : Math.max(4, Math.round((val / maxMetricVal) * 100));
+                      return (
+                        <div key={r.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(130px, 190px) 1fr 120px', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                          <strong style={{ color: r.isCurrent ? 'var(--accent)' : undefined }}>
+                            {r.name}{r.isCurrent ? ' (Active)' : ''}
+                          </strong>
+                          <div className="bar-track" style={{ height: 8 }}>
+                            <div
+                              className="bar-fill"
+                              style={{
+                                width: `${relPct}%`,
+                                background: r.isCurrent ? 'var(--accent-2)' : val === Math.min(...visibleRows.map(metricVal)) ? '#10b981' : undefined,
+                              }}
+                            />
+                          </div>
+                          <span className="mono" style={{ fontSize: 11, textAlign: 'right', color: 'var(--muted)' }}>
+                            {val} / {maxMetricVal} ({Math.round((val / maxMetricVal) * 100)}%)
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="history-table-wrap">
+                  <table className="history-table">
+                    <thead>
+                      <tr>
+                        <th>Algorithm</th>
+                        <th>Result</th>
+                        <th>{dynamicComparison.groupId === 'graphs' ? 'Visited' : 'Comparisons'}</th>
+                        {dynamicComparison.groupId === 'sorting' && <th>Swaps</th>}
+                        {dynamicComparison.groupId === 'sorting' && <th>Writes</th>}
+                        <th>Steps</th>
+                        <th>Avg</th>
+                        <th>Worst</th>
+                        <th>Space</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
+                    </thead>
+                    <tbody>
+                      {visibleRows.map((r) => (
+                        <tr
+                          key={r.id}
+                          onClick={() => { if (r.key) setAlgo(r.key); }}
+                          style={{ cursor: r.key ? 'pointer' : 'default', fontWeight: r.isCurrent ? 700 : undefined }}
+                        >
+                          <td>
+                            {r.name}
+                            {r.warning && <div style={{ fontSize: 10.5, color: '#f59e0b', fontWeight: 400 }}>{r.warning}</div>}
+                          </td>
+                          <td className="mono" style={{ fontSize: 11.5 }}>{r.resultText}</td>
+                          <td className="mono">{r.comparisons}</td>
+                          {dynamicComparison.groupId === 'sorting' && <td className="mono">{r.swaps}</td>}
+                          {dynamicComparison.groupId === 'sorting' && <td className="mono">{r.writes}</td>}
+                          <td className="mono">{r.steps}</td>
+                          <td className="mono">{r.avg}</td>
+                          <td className="mono">{r.worst}</td>
+                          <td className="mono">{r.space}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="muted" style={{ fontSize: 11, marginTop: 8 }}>{dynamicComparison.disclaimer}</div>
+              </section>
+            );
+          })()}
+
+          {showComplexity && <ComplexityPlayground />}
 
           {meta.relatedProblemIds.length > 0 && (
             <section className="vz2-card" style={{ padding: 16 }}>

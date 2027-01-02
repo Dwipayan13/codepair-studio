@@ -1941,11 +1941,19 @@ async function start() {
     });
   });
 
-  // Serve built frontend in production
+  // Serve built frontend in production (never cache index.html so lazy chunks stay fresh across deploys)
   const distDir = path.resolve(process.cwd(), 'dist');
   if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(express.static(distDir, { index: false }));
     app.get(/^(?!\/api|\/socket\.io).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
