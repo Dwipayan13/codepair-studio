@@ -1,16 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   BookmarkCheck,
+  Calendar,
+  Check,
+  Copy,
+  Eye,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import { PROBLEM_BANK } from '../../shared/problems';
 import {
@@ -20,14 +27,33 @@ import {
   type AssessmentSettings,
   type AssessmentTemplate,
 } from '../../shared/assessmentTypes';
-import type { Language, UserProfile } from '../../shared/types';
+import type { Language, Problem, UserProfile } from '../../shared/types';
 import { saveRoomDraft, type RoomCreationPrefill } from '../data/roomCapabilities';
 import type { ThemeMode } from '../App';
+import {
+  BUILTIN_ASSESSMENT_TEMPLATES,
+  buildSchedulePreview,
+  clearLocalWizardDraft,
+  computeDifficultyBreakdown,
+  detectAssessmentIssues,
+  distributeMarksEqually,
+  distributeTimeEqually,
+  formatTimezoneLabel,
+  loadLocalWizardDraft,
+  saveLocalWizardDraft,
+  suggestTimeByDifficulty,
+  syncQuestionWithBank,
+  type BuiltinTemplate,
+} from '../utils/assessmentHelpers';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
 
 type OwnedAssessment = AssessmentPublicInfo & { participantCount: number; completedCount: number };
+type HubTab = 'overview' | 'mine' | 'scheduled' | 'live' | 'drafts' | 'templates' | 'completed';
+type WizardStep = 1 | 2 | 3 | 4 | 5;
+
+const TIMELINE_COLORS = ['#6366f1', '#06b6d4', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899'];
 
 export function getAsmtHostKey(code: string): string | null {
   try {
@@ -40,9 +66,7 @@ export function getAsmtHostKey(code: string): string | null {
 export function setAsmtHostKey(code: string, key: string): void {
   try {
     localStorage.setItem(`codepair:asmt-host:${code.toUpperCase()}`, key);
-  } catch {
-    // ignore
-  }
+  } catch { /* ignore */ }
 }
 
 export function getAllAsmtHostKeys(): Record<string, string> {
@@ -55,10 +79,16 @@ export function getAllAsmtHostKeys(): Record<string, string> {
         if (val) out[k.slice('codepair:asmt-host:'.length)] = val;
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch { /* ignore */ }
   return out;
+}
+
+function defaultTomorrow10Local(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(10, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 interface AssessmentHubViewProps {
@@ -72,31 +102,6 @@ interface AssessmentHubViewProps {
   onOpenCandidate: (code: string) => void;
 }
 
-function defaultTomorrow10Local(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  d.setHours(10, 0, 0, 0);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function buildQuestionsFromIds(ids?: string[]): AssessmentQuestionConfig[] {
-  if (!ids || ids.length === 0) return [];
-  const valid = ids
-    .map((id) => PROBLEM_BANK.find((p) => p.id === id))
-    .filter((p): p is (typeof PROBLEM_BANK)[number] => Boolean(p));
-  if (valid.length === 0) return [];
-  const each = Math.max(10, Math.round(100 / valid.length));
-  return valid.map((p, idx) => ({
-    id: `q-pre-${idx + 1}-${p.id}`,
-    problemId: p.id,
-    title: p.title,
-    difficulty: p.difficulty,
-    timeLimitMin: p.timeLimitMin || 30,
-    marks: idx === valid.length - 1 ? Math.max(10, 100 - each * (valid.length - 1)) : each,
-  }));
-}
-
 export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   user,
   theme,
@@ -108,20 +113,26 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   onOpenCandidate,
 }) => {
   const [creating, setCreating] = useState(Boolean(prefill));
-  const [appliedBanner, setAppliedBanner] = useState<string[] | null>(null);
-  const [dismissedHints, setDismissedHints] = useState<string[]>([]);
-  const [fullscreenConfirmed, setFullscreenConfirmed] = useState(false);
+  const [createChooserOpen, setCreateChooserOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<WizardStep>(1);
+  const [hubTab, setHubTab] = useState<HubTab>('overview');
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'candidates' | 'title'>('newest');
+
   const [list, setList] = useState<OwnedAssessment[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [templates, setTemplates] = useState<AssessmentTemplate[]>([]);
   const [myHistory, setMyHistory] = useState<Array<{ code: string; title: string; companyName: string; status: string; totalScore: number; maxScore: number }>>([]);
-  const [joinCode, setJoinCode] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<OwnedAssessment | null>(null);
+  const [previewProblem, setPreviewProblem] = useState<Problem | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
   const createLockRef = useRef(false);
   const reqIdRef = useRef<string>(`req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
 
-  // Create form state
-  const [title, setTitle] = useState('Technical Round 1');
+  // Wizard state (Start From Scratch starts with ZERO questions — fixes unwanted preloaded 3Q!)
+  const [title, setTitle] = useState('Technical Assessment');
   const [companyName, setCompanyName] = useState('');
   const [roundName, setRoundName] = useState('Coding Assessment');
   const [instructorName, setInstructorName] = useState(user?.name ?? '');
@@ -129,25 +140,37 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
     'Each question has its own independent timer. Submitting or letting a timer expire immediately advances you to the next question.'
   );
   const [password, setPassword] = useState('');
-  const [questions, setQuestions] = useState<AssessmentQuestionConfig[]>([
-    { id: 'q1', problemId: 'two-sum', title: 'Two Sum', difficulty: 'Easy', timeLimitMin: 40, marks: 30 },
-    { id: 'q2', problemId: 'longest-unique-substring', title: 'Longest Substring Without Repeating Characters', difficulty: 'Medium', timeLimitMin: 30, marks: 30 },
-    { id: 'q3', problemId: 'lru-cache', title: 'LRU Cache', difficulty: 'Hard', timeLimitMin: 20, marks: 40 },
-  ]);
+  const [questions, setQuestions] = useState<AssessmentQuestionConfig[]>([]);
   const [qSearch, setQSearch] = useState('');
   const [qDiff, setQDiff] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
+  const [qCat, setQCat] = useState('All');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
-  const [settings, setSettings] = useState<AssessmentSettings>({ ...DEFAULT_ASSESSMENT_SETTINGS });
+  const [settings, setSettings] = useState<AssessmentSettings>({
+    ...DEFAULT_ASSESSMENT_SETTINGS,
+    resultsVisibility: 'personal_only',
+  });
+  const [fullscreenConfirmed, setFullscreenConfirmed] = useState(false);
   const [startMode, setStartMode] = useState<'immediate' | 'scheduled'>('immediate');
   const [scheduledDateTime, setScheduledDateTime] = useState<string>('');
+  const [appliedBanner, setAppliedBanner] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [localDraftBanner, setLocalDraftBanner] = useState(() => loadLocalWizardDraft());
+
+  // AI Question Idea Generator
   const [aiTopic, setAiTopic] = useState('');
   const [aiDiff, setAiDiff] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
   const [aiRole, setAiRole] = useState('Software Engineer');
   const [aiQBusy, setAiQBusy] = useState(false);
   const [aiQDraft, setAiQDraft] = useState<string | null>(null);
   const [aiQErr, setAiQErr] = useState<string | null>(null);
+
+  const localTz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
+
+  const showToast = (t: string) => {
+    setToast(t);
+    window.setTimeout(() => setToast(null), 2600);
+  };
 
   const loadData = () => {
     fetch('/api/assessments', {
@@ -158,6 +181,7 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
       .then((d) => setList(d.assessments ?? []))
       .catch(() => {})
       .finally(() => setLoadingList(false));
+
     if (user) {
       fetch('/api/assessments/templates', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : { templates: [] }))
@@ -171,33 +195,40 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
   };
 
   useEffect(() => {
+    loadData();
+    const sock = io({ transports: ['websocket', 'polling'], withCredentials: true });
+    sock.on('asmt:history_dirty', () => loadData());
+    return () => { sock.disconnect(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  useEffect(() => {
     if (!prefill) return;
     if (prefill.title) setTitle(prefill.title);
-    const mapped = buildQuestionsFromIds(prefill.questionIds);
-    if (mapped.length > 0) setQuestions(mapped);
+    if (prefill.questionIds?.length) {
+      const synced = prefill.questionIds
+        .map((id, i) => syncQuestionWithBank(id, { id: `q-pre-${i}-${id}` }))
+        .filter((x): x is AssessmentQuestionConfig => Boolean(x));
+      if (synced.length > 0) setQuestions(distributeMarksEqually(synced, 100));
+    }
     if (prefill.startMode === 'scheduled') {
       setStartMode('scheduled');
       setScheduledDateTime((prev) => prev || defaultTomorrow10Local());
     } else if (prefill.startMode === 'immediate') {
       setStartMode('immediate');
     }
-    setFullscreenConfirmed(false);
     setSettings((s) => ({
       ...s,
       ...(prefill.maxCandidates ? { maxCandidates: prefill.maxCandidates } : {}),
       ...(prefill.leaderboard ? { resultsVisibility: prefill.leaderboard } : {}),
       ...(prefill.autoStart !== undefined ? { autoStart: prefill.autoStart } : {}),
       ...(prefill.aiEval !== undefined ? { allowAiHints: prefill.aiEval } : {}),
-      // Never silently enforce fullscreen without host confirmation:
       ...(prefill.fullscreen ? { requireFullscreen: false, monitorVisibility: false } : {}),
     }));
-    const notes = [...(prefill.appliedNotes || [])];
-    if (prefill.fullscreen && !notes.some((n) => n.toLowerCase().includes('fullscreen'))) {
-      notes.push('Fullscreen gate ready for confirmation');
-    }
-    setAppliedBanner(notes);
+    setFullscreenConfirmed(false);
+    setAppliedBanner(prefill.appliedNotes ?? null);
+    setWizardStep(1);
     setCreating(true);
-    // Persist safe draft (zero passwords!) so user can resume if interrupted
     saveRoomDraft({
       roomType: prefill.roomType,
       source: prefill.source,
@@ -211,32 +242,73 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
       aiEval: prefill.aiEval,
       leaderboard: prefill.leaderboard,
       maxCandidates: prefill.maxCandidates,
-      questionIds: mapped.length > 0 ? mapped.map((q) => q.problemId) : undefined,
+      questionIds: prefill.questionIds,
     });
     onClearPrefill?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill]);
 
-  useEffect(() => {
-    loadData();
-    const sock = io({ transports: ['websocket', 'polling'], withCredentials: true });
-    sock.on('asmt:history_dirty', () => loadData());
-    return () => {
-      sock.disconnect();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
-
   const totalDurationMin = questions.reduce((s, q) => s + q.timeLimitMin, 0);
   const totalMarks = questions.reduce((s, q) => s + q.marks, 0);
+  const diffBreakdown = useMemo(() => computeDifficultyBreakdown(questions), [questions]);
+  const issues = useMemo(
+    () => detectAssessmentIssues({ title, questions, settings, startMode, scheduledDateTime }),
+    [title, questions, settings, startMode, scheduledDateTime]
+  );
+  const blockingErrors = issues.filter((i) => i.level === 'error');
+  const schedulePreview = useMemo(
+    () => (startMode === 'scheduled' && scheduledDateTime ? buildSchedulePreview(scheduledDateTime, totalDurationMin, localTz) : null),
+    [startMode, scheduledDateTime, totalDurationMin, localTz]
+  );
 
-  const addQuestion = (problemId: string) => {
-    const p = PROBLEM_BANK.find((x) => x.id === problemId);
-    if (!p) return;
-    setQuestions((prev) => [
-      ...prev,
-      { id: `q-${Date.now().toString(36)}-${prev.length}`, problemId: p.id, title: p.title, difficulty: p.difficulty, timeLimitMin: p.timeLimitMin, marks: 20 },
-    ]);
+  const openFreshScratch = () => {
+    setTitle('New Coding Assessment');
+    setCompanyName('');
+    setRoundName('Coding Assessment');
+    setPassword('');
+    setQuestions([]); // Explicitly ZERO questions!
+    setStartMode('immediate');
+    setScheduledDateTime('');
+    setSettings({ ...DEFAULT_ASSESSMENT_SETTINGS, resultsVisibility: 'personal_only' });
+    setFullscreenConfirmed(false);
+    setAppliedBanner(null);
+    setMsg(null);
+    setWizardStep(1);
+    setCreateChooserOpen(false);
+    setCreating(true);
+  };
+
+  const applyBuiltinTemplate = (t: BuiltinTemplate) => {
+    setTitle(t.name);
+    setRoundName(t.roundName);
+    setInstructions(t.instructions);
+    setQuestions(t.questions.map((q, i) => ({ ...q, id: `q-${Date.now().toString(36)}-${i}` })));
+    if (t.settingsPatch) setSettings((s) => ({ ...s, ...t.settingsPatch }));
+    setAppliedBanner([`Loaded template: ${t.name} (${t.questions.length} synced questions)`]);
+    setMsg(null);
+    setWizardStep(2);
+    setCreateChooserOpen(false);
+    setCreating(true);
+  };
+
+  const applySavedTemplate = (t: AssessmentTemplate) => {
+    setTitle(t.name);
+    setCompanyName(t.companyName);
+    setRoundName(t.roundName);
+    setInstructions(t.instructions);
+    setQuestions(t.questions);
+    setSettings(t.settings);
+    setAppliedBanner([`Loaded saved template: ${t.name}`]);
+    setWizardStep(2);
+    setCreateChooserOpen(false);
+    setCreating(true);
+  };
+
+  const addQuestion = (problemId: string, allowDup = false) => {
+    if (!allowDup && questions.some((q) => q.problemId === problemId)) return;
+    const synced = syncQuestionWithBank(problemId);
+    if (!synced) return;
+    setQuestions((prev) => [...prev, synced]);
   };
 
   const moveQ = (idx: number, dir: -1 | 1) => {
@@ -249,20 +321,42 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
     });
   };
 
-  const handleCreate = async (asDraft = false) => {
-    if (createLockRef.current) return;
-    if (questions.length === 0) {
-      setMsg('Please add at least one question.');
+  const handleSaveLocalDraft = () => {
+    saveLocalWizardDraft({ title, companyName, roundName, instructions, questions, settings, startMode, scheduledDateTime });
+    setLocalDraftBanner(loadLocalWizardDraft());
+    showToast('Draft saved on this device (passwords excluded).');
+  };
+
+  const handleSaveTemplate = async () => {
+    if (!user) {
+      setMsg('Sign in to save reusable assessment templates to your account.');
       return;
     }
-    if (!asDraft && startMode === 'scheduled' && !scheduledDateTime) {
-      setMsg('Please pick a scheduled date and time.');
+    const res = await fetch('/api/assessments/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ name: title, companyName, roundName, instructions, questions, settings }),
+    });
+    if (res.ok) {
+      const d = await res.json();
+      setTemplates((prev) => [d.template, ...prev]);
+      showToast(`Saved template "${d.template.name}".`);
+    } else {
+      setMsg('Could not save template.');
+    }
+  };
+
+  const handleCreate = async (asDraft = false) => {
+    if (createLockRef.current) return;
+    if (!asDraft && blockingErrors.length > 0) {
+      setMsg(blockingErrors[0].text);
+      setWizardStep(blockingErrors[0].step);
       return;
     }
     createLockRef.current = true;
     setBusy(true);
     setMsg(null);
-    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     try {
       const res = await fetch('/api/assessments', {
         method: 'POST',
@@ -278,683 +372,737 @@ export const AssessmentHubView: React.FC<AssessmentHubViewProps> = ({
           password: password.trim() || undefined,
           questions,
           initialStatus: asDraft ? 'draft' : 'lobby',
-          scheduledStartAt:
-            startMode === 'scheduled' && scheduledDateTime
-              ? new Date(scheduledDateTime).toISOString()
-              : null,
+          scheduledStartAt: startMode === 'scheduled' && scheduledDateTime ? new Date(scheduledDateTime).toISOString() : null,
           settings: { ...settings, timezone: localTz },
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create assessment.');
       reqIdRef.current = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      clearLocalWizardDraft();
+      setLocalDraftBanner(null);
       setAsmtHostKey(data.assessment.code, data.hostKey);
       onOpenHost(data.assessment.code);
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Failed.');
+      setMsg(e instanceof Error ? e.message : 'Failed to create assessment.');
     } finally {
       setBusy(false);
       createLockRef.current = false;
     }
   };
 
-  const handleSaveTemplate = async () => {
-    if (!user) {
-      setMsg('Sign in to save reusable assessment templates.');
-      return;
-    }
-    const res = await fetch('/api/assessments/templates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ name: title, companyName, roundName, instructions, questions, settings }),
-    });
-    if (res.ok) {
+  const handleGenerateAiIdea = async () => {
+    setAiQBusy(true);
+    setAiQErr(null);
+    setAiQDraft(null);
+    try {
+      const res = await fetch('/api/ai/generate-question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: aiTopic.trim() || 'Arrays & Hashing', difficulty: aiDiff, role: aiRole }),
+      });
       const d = await res.json();
-      setTemplates((prev) => [d.template, ...prev]);
-      setMsg(`Saved template "${d.template.name}".`);
+      if (!res.ok || !d.review) throw new Error(d.message || d.error || 'AI generator unavailable.');
+      setAiQDraft(d.review);
+    } catch (e) {
+      setAiQErr(e instanceof Error ? e.message : 'AI generation failed.');
+    } finally {
+      setAiQBusy(false);
     }
   };
 
-  const applyTemplate = (t: AssessmentTemplate) => {
-    setTitle(t.name);
-    setCompanyName(t.companyName);
-    setRoundName(t.roundName);
-    setInstructions(t.instructions);
-    setQuestions(t.questions);
-    setSettings(t.settings);
-    setCreating(true);
+  const copyInviteLink = (code: string) => {
+    const url = `${window.location.origin}/#/assessments/${code}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedCode(code);
+    showToast(`Copied invite link for ${code}`);
+    window.setTimeout(() => setCopiedCode(null), 1800);
   };
 
-  const filteredBank = PROBLEM_BANK.filter((p) => {
-    const matchDiff = qDiff === 'All' || p.difficulty === qDiff;
+  // Real Overview Stats
+  const stats = useMemo(() => {
+    const total = list.length;
+    const scheduled = list.filter((a) => a.scheduledStartAt && a.status === 'lobby').length;
+    const live = list.filter((a) => a.status === 'active' || a.status === 'starting').length;
+    const completed = list.filter((a) => a.status === 'ended').length;
+    const participants = list.reduce((s, a) => s + (a.participantCount || 0), 0);
+    return { total, scheduled, live, completed, participants };
+  }, [list]);
+
+  const categories = useMemo(() => ['All', ...Array.from(new Set(PROBLEM_BANK.map((p) => p.category)))], []);
+  const filteredBank = useMemo(() => {
     const q = qSearch.trim().toLowerCase();
-    return matchDiff && (!q || `${p.title} ${p.category} ${p.difficulty}`.toLowerCase().includes(q));
-  });
+    return PROBLEM_BANK.filter((p) => {
+      if (qDiff !== 'All' && p.difficulty !== qDiff) return false;
+      if (qCat !== 'All' && p.category !== qCat) return false;
+      if (q && !`${p.title} ${p.category} ${p.difficulty}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [qSearch, qDiff, qCat]);
 
+  const filteredList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const out = list.filter((a) => {
+      if (hubTab === 'scheduled' && !(a.scheduledStartAt && a.status === 'lobby')) return false;
+      if (hubTab === 'live' && !(a.status === 'active' || a.status === 'starting')) return false;
+      if (hubTab === 'drafts' && a.status !== 'draft') return false;
+      if (hubTab === 'completed' && a.status !== 'ended') return false;
+      if (q && !`${a.title} ${a.companyName} ${a.code} ${a.roundName}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (sortBy === 'candidates') return [...out].sort((a, b) => (b.participantCount || 0) - (a.participantCount || 0));
+    if (sortBy === 'title') return [...out].sort((a, b) => a.title.localeCompare(b.title));
+    return out;
+  }, [list, hubTab, search, sortBy]);
+
+  // ============================================================
+  // RENDER: 5-STEP GUIDED ASSESSMENT BUILDER WIZARD
+  // ============================================================
   if (creating) {
-    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const smartSuggestions: Array<{ id: string; text: string; actionLabel?: string; onAction?: () => void }> = [];
-    if (startMode === 'scheduled' && !settings.autoStart) {
-      smartSuggestions.push({
-        id: 'auto-start',
-        text: 'Scheduled start is selected — enable server auto-start so rounds launch without keeping a tab open.',
-        actionLabel: 'Enable Auto-Start',
-        onAction: () => setSettings((s) => ({ ...s, autoStart: true })),
-      });
-    }
-    if (totalDurationMin > 120) {
-      smartSuggestions.push({
-        id: 'long-duration',
-        text: `Total max duration is ${totalDurationMin}m (over 2 hours). Double-check each question timer.`,
-      });
-    }
-    if (questions.length === 1 && settings.allowSkip) {
-      smartSuggestions.push({
-        id: 'single-skip',
-        text: 'Only 1 question is assigned — turning off "Allow Skip" prevents accidental early exit.',
-        actionLabel: 'Disable Skip',
-        onAction: () => setSettings((s) => ({ ...s, allowSkip: false })),
-      });
-    }
-    if (settings.requireFullscreen && !settings.lockOnFullscreenExit) {
-      smartSuggestions.push({
-        id: 'fs-lock',
-        text: 'Fullscreen mode is on — optionally enable auto-lock on fullscreen exit for stricter integrity.',
-        actionLabel: 'Enable Auto-Lock',
-        onAction: () => setSettings((s) => ({ ...s, lockOnFullscreenExit: true })),
-      });
-    }
-    const visibleHints = smartSuggestions.filter((h) => !dismissedHints.includes(h.id));
-    const visLabel: Record<AssessmentSettings['resultsVisibility'], string> = {
-      full_leaderboard: 'Full Leaderboard',
-      anonymous: 'Anonymous Leaderboard',
-      personal_only: 'Personal Result Only',
-      hidden: 'Hidden Until Released',
-    };
-
     return (
-      <div className="cls-shell">
-        <header className="cls-topbar">
-          <div className="cls-topbar-left">
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => {
-                setCreating(false);
-                setAppliedBanner(null);
-                onClearPrefill?.();
-              }}
-            >
-              <ArrowLeft size={14} /> Assessments
-            </button>
-            <strong>Create Timed Multi-Question Assessment</strong>
+      <div className="home-shell">
+        <header className="home-nav">
+          <div className="brand">
+            <button type="button" className="btn sm" onClick={() => setCreating(false)}><ArrowLeft size={14} /> Assessments</button>
+            <div className="brand-icon"><Trophy size={17} /></div>
+            <span className="brand-name">Assessment Builder</span>
           </div>
-          <div className="cls-topbar-right">
-            <span className="cls-code-badge">{questions.length} Q • {totalDurationMin}m Max • {totalMarks} Marks</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button type="button" className="btn sm" onClick={handleSaveLocalDraft}>Save on Device</button>
             <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
           </div>
         </header>
 
-        <main className="cls-main" style={{ maxWidth: 1280 }}>
-          {appliedBanner !== null && (
-            <div
-              style={{
-                marginBottom: 14,
-                padding: '12px 16px',
-                borderRadius: 12,
-                background: 'rgba(129, 140, 248, 0.12)',
-                border: '1px solid rgba(129, 140, 248, 0.35)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: 13.5 }}>
-                  Your recommended settings have been applied. You can customize them before creating the session.
-                </strong>
-                <button type="button" className="btn sm" onClick={() => setAppliedBanner(null)}>Dismiss</button>
-              </div>
-              {appliedBanner.length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {appliedBanner.map((note) => (
-                    <span key={note} className="lang-pill" style={{ fontSize: 11 }}>{note}</span>
-                  ))}
-                </div>
-              )}
-              {appliedBanner.some((n) => n.toLowerCase().includes('fullscreen')) && (
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={fullscreenConfirmed}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setFullscreenConfirmed(checked);
-                      setSettings((s) => ({
-                        ...s,
-                        requireFullscreen: checked,
-                        monitorVisibility: checked,
-                      }));
-                    }}
-                  />
-                  <span>I confirm enabling fullscreen monitoring for candidates in this assessment.</span>
-                </label>
-              )}
+        <main className="home-main" style={{ maxWidth: 1280 }}>
+          {toast && <div className="pc-toast" role="status">{toast}</div>}
+
+          {/* 5-Step Progress Indicator */}
+          <nav className="pc-tabs" aria-label="Assessment creation steps" style={{ marginBottom: 14 }}>
+            {([
+              [1, '1. Details'],
+              [2, `2. Questions (${questions.length})`],
+              [3, '3. Rules & Security'],
+              [4, '4. Schedule'],
+              [5, '5. Review & Publish'],
+            ] as Array<[WizardStep, string]>).map(([s, lbl]) => (
+              <button key={s} type="button" className={`pc-tab ${wizardStep === s ? 'active' : ''}`} onClick={() => setWizardStep(s)}>
+                {lbl}
+              </button>
+            ))}
+          </nav>
+
+          {appliedBanner && appliedBanner.length > 0 && (
+            <div className="vz2-mycode-alert" style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span><Check size={13} style={{ verticalAlign: 'middle' }} /> {appliedBanner.join(' · ')}</span>
+              <button type="button" className="btn sm" onClick={() => setAppliedBanner(null)}><X size={12} /></button>
             </div>
           )}
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'minmax(0, 1fr) 310px',
-              gap: 18,
-              alignItems: 'start',
-            }}
-            className="asmt-create-grid"
-          >
-          <div className="cls-wizard-card">
-            <div className="field-row">
-              <label className="field"><span>Assessment Room Name</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-              <label className="field"><span>Company / Institution</span><input className="input" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Optional" /></label>
-              <label className="field"><span>Round Name</span><input className="input" value={roundName} onChange={(e) => setRoundName(e.target.value)} /></label>
-              <label className="field"><span>Instructor Name</span><input className="input" value={user ? user.name : instructorName} readOnly={Boolean(user)} onChange={(e) => setInstructorName(e.target.value)} /></label>
-            </div>
-
-            <div className="field-row">
-              <label className="field"><span>Room Password (optional)</span><input type="password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for open link" /></label>
-              <label className="field"><span>Max Candidates</span><input type="number" className="input mono" min={1} max={300} value={settings.maxCandidates} onChange={(e) => setSettings((s) => ({ ...s, maxCandidates: Number(e.target.value) || 50 }))} /></label>
-              <label className="field"><span>Passing %</span><input type="number" className="input mono" min={1} max={100} value={settings.passingPct} onChange={(e) => setSettings((s) => ({ ...s, passingPct: Number(e.target.value) || 60 }))} /></label>
-              <label className="field"><span>Wrong-Answer Penalty % (0 = no penalty)</span><input type="number" className="input mono" min={0} max={100} value={settings.negativeMarkingPct} onChange={(e) => setSettings((s) => ({ ...s, negativeMarkingPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} /></label>
-              <label className="field">
-                <span>Invite Expiry</span>
-                <select className="input" value={settings.expiresInHours ?? 0} onChange={(e) => setSettings((s) => ({ ...s, expiresInHours: Number(e.target.value) || undefined }))}>
-                  <option value={0}>Never</option>
-                  <option value={6}>6 hours</option>
-                  <option value={24}>24 hours</option>
-                  <option value={72}>3 days</option>
-                  <option value={168}>7 days</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Results Visibility</span>
-                <select className="input" value={settings.resultsVisibility} onChange={(e) => setSettings((s) => ({ ...s, resultsVisibility: e.target.value as AssessmentSettings['resultsVisibility'] }))}>
-                  <option value="full_leaderboard">Full Leaderboard</option>
-                  <option value="anonymous">Anonymous Leaderboard</option>
-                  <option value="personal_only">Personal Result Only</option>
-                  <option value="hidden">Hidden Until Released</option>
-                </select>
-              </label>
-            </div>
-
-            {/* Multi-question configuration with reorder, timers & marks */}
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-                <strong>Assigned Questions ({questions.length}) — Auto-Total: {totalDurationMin}m max, {totalMarks} marks</strong>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {questions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="asmt-roster-row"
-                    style={{ flexWrap: 'wrap', cursor: 'grab' }}
-                    draggable
-                    onDragStart={() => setDragIdx(idx)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (dragIdx === null || dragIdx === idx) return;
-                      setQuestions((prev) => {
-                        const copy = [...prev];
-                        const [moved] = copy.splice(dragIdx, 1);
-                        copy.splice(idx, 0, moved);
-                        return copy;
-                      });
-                      setDragIdx(null);
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
-                      <span className="cls-code-badge">Q{idx + 1}</span>
-                      <strong>{q.title}</strong>
-                      <span className={`diff-badge ${q.difficulty.toLowerCase()}`}>{q.difficulty}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                        Min:
-                        <input
-                          type="number"
-                          className="input mono"
-                          style={{ width: 64, padding: '3px 6px' }}
-                          min={1}
-                          max={180}
-                          value={q.timeLimitMin}
-                          onChange={(e) =>
-                            setQuestions((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, timeLimitMin: Math.max(1, Number(e.target.value) || 20) } : x))
-                            )
-                          }
-                        />
-                      </label>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                        Marks:
-                        <input
-                          type="number"
-                          className="input mono"
-                          style={{ width: 64, padding: '3px 6px' }}
-                          min={1}
-                          max={200}
-                          value={q.marks}
-                          onChange={(e) =>
-                            setQuestions((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, marks: Math.max(1, Number(e.target.value) || 20) } : x))
-                            )
-                          }
-                        />
-                      </label>
-                      <button type="button" className="icon-pill" title="Duplicate question" onClick={() => setQuestions((prev) => [...prev, { ...q, id: `q-${Date.now().toString(36)}` }])}><Plus size={13} /></button>
-                      <button type="button" className="icon-pill" onClick={() => moveQ(idx, -1)} disabled={idx === 0}><ArrowUp size={13} /></button>
-                      <button type="button" className="icon-pill" onClick={() => moveQ(idx, 1)} disabled={idx === questions.length - 1}><ArrowDown size={13} /></button>
-                      <button type="button" className="icon-pill danger" onClick={() => setQuestions((prev) => prev.filter((_, i) => i !== idx))}><Trash2 size={13} /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                <strong>Add Question from Bank (Drag rows above to reorder)</strong>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <select className="input sm-select" style={{ maxWidth: 110 }} value={qDiff} onChange={(e) => setQDiff(e.target.value as 'All' | 'Easy' | 'Medium' | 'Hard')}>
-                    <option value="All">All</option>
-                    <option value="Easy">Easy</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Hard">Hard</option>
-                  </select>
-                  <input className="input" style={{ maxWidth: 240 }} placeholder="Search title, topic..." value={qSearch} onChange={(e) => setQSearch(e.target.value)} />
-                </div>
-              </div>
-              <div className="cls-q-pick-list" style={{ maxHeight: 210 }}>
-                {filteredBank.map((p) => (
-                  <div key={p.id} className="cls-q-pick-row">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>{p.difficulty}</span>
-                      <span style={{ fontSize: 13 }}>{p.title}</span>
-                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{p.category}</span>
-                    </div>
-                    <button type="button" className="btn sm primary" onClick={() => addQuestion(p.id)}>
-                      <Plus size={12} /> Add
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="cls-toggle-grid">
-              <label className="cls-toggle-item"><span>Allow Skip Question</span><input type="checkbox" checked={settings.allowSkip} onChange={(e) => setSettings((s) => ({ ...s, allowSkip: e.target.checked }))} /></label>
-              <label className="cls-toggle-item"><span>Transfer Unused Time</span><input type="checkbox" checked={settings.transferUnusedTime} onChange={(e) => setSettings((s) => ({ ...s, transferUnusedTime: e.target.checked }))} /></label>
-              <label className="cls-toggle-item"><span>Require Fullscreen Mode</span><input type="checkbox" checked={settings.requireFullscreen} onChange={(e) => setSettings((s) => ({ ...s, requireFullscreen: e.target.checked }))} /></label>
-              <label className="cls-toggle-item"><span>Auto-Lock on Fullscreen Exit</span><input type="checkbox" checked={settings.lockOnFullscreenExit} onChange={(e) => setSettings((s) => ({ ...s, lockOnFullscreenExit: e.target.checked }))} /></label>
-              <label className="cls-toggle-item"><span>Allow Late Joining</span><input type="checkbox" checked={settings.allowLateJoin} onChange={(e) => setSettings((s) => ({ ...s, allowLateJoin: e.target.checked }))} /></label>
-            </div>
-
-            <div className="field">
-              <span>Allowed Languages</span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {(['javascript', 'python', 'java'] as Language[]).map((lang) => (
-                  <label key={lang} className="cls-toggle-item" style={{ width: 'auto' }}>
-                    <input
-                      type="checkbox"
-                      checked={settings.allowedLanguages.includes(lang)}
-                      onChange={() =>
-                        setSettings((s) => {
-                          const has = s.allowedLanguages.includes(lang);
-                          if (has && s.allowedLanguages.length === 1) return s;
-                          return { ...s, allowedLanguages: has ? s.allowedLanguages.filter((l) => l !== lang) : [...s.allowedLanguages, lang] };
-                        })
-                      }
-                    />
-                    <span style={{ textTransform: 'capitalize' }}>{lang}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* AI Question Idea Generator */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Sparkles size={14} style={{ color: 'var(--accent)' }} /> AI Question Idea Generator (Optional Draft)
-              </strong>
-              <div className="field-row">
-                <input className="input" style={{ flex: 2 }} placeholder="Topic (e.g. Monotonic Stack, Intervals, BFS)" value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} />
-                <select className="input sm-select" value={aiDiff} onChange={(e) => setAiDiff(e.target.value as 'Easy' | 'Medium' | 'Hard')}>
-                  <option value="Easy">Easy</option>
-                  <option value="Medium">Medium</option>
-                  <option value="Hard">Hard</option>
-                </select>
-                <input className="input" style={{ flex: 1 }} placeholder="Role focus" value={aiRole} onChange={(e) => setAiRole(e.target.value)} />
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  disabled={aiQBusy}
-                  onClick={async () => {
-                    if (!aiTopic.trim()) { setAiQErr('Enter a topic first.'); return; }
-                    setAiQBusy(true);
-                    setAiQErr(null);
-                    try {
-                      const res = await fetch('/api/ai/generate-question', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        credentials: 'include',
-                        body: JSON.stringify({
-                          topic: aiTopic.trim(),
-                          difficulty: aiDiff,
-                          roleFocus: aiRole.trim() || 'Software Engineer',
-                          language: settings.allowedLanguages[0] ?? 'javascript',
-                        }),
-                      });
-                      const d = await res.json();
-                      if (!res.ok) throw new Error(d.message || d.error || 'AI generator unavailable.');
-                      setAiQDraft(d.review || null);
-                    } catch (e) {
-                      setAiQErr(e instanceof Error ? e.message : 'Unable to generate question.');
-                    } finally {
-                      setAiQBusy(false);
-                    }
-                  }}
-                >
-                  <Sparkles size={12} /> {aiQBusy ? 'Generating...' : 'Generate Draft'}
-                </button>
-              </div>
-              {aiQErr && <div className="form-error">{aiQErr}</div>}
-              {aiQDraft && (
-                <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)' }}>
-                  <MarkdownText text={aiQDraft} />
-                </div>
-              )}
-            </div>
-
-            {/* Unified Scheduling Controls */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <strong>Start Schedule</strong>
-              <div className="cls-tabs" style={{ borderBottom: 'none', paddingBottom: 0 }}>
-                <button type="button" className={`cls-tab ${startMode === 'immediate' ? 'active' : ''}`} onClick={() => setStartMode('immediate')}>Start Immediately</button>
-                <button type="button" className={`cls-tab ${startMode === 'scheduled' ? 'active' : ''}`} onClick={() => setStartMode('scheduled')}>Schedule for Later</button>
-              </div>
-              {startMode === 'scheduled' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(270px, 0.55fr)', gap: 16, alignItems: 'start' }}>
+            {/* LEFT: ACTIVE WIZARD STEP */}
+            <section className="history-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* STEP 1: DETAILS */}
+              {wizardStep === 1 && (
                 <>
+                  <h2 style={{ margin: 0, fontSize: 19 }}>Step 1 — Assessment Details</h2>
                   <div className="field-row">
-                    <label className="field">
-                      <span>Assessment Date &amp; Time ({Intl.DateTimeFormat().resolvedOptions().timeZone})</span>
-                      <input type="datetime-local" className="input" value={scheduledDateTime} onChange={(e) => setScheduledDateTime(e.target.value)} />
-                    </label>
-                    <label className="cls-toggle-item" style={{ alignSelf: 'flex-end' }}>
-                      <span>Auto-start on server at scheduled time</span>
-                      <input type="checkbox" checked={Boolean(settings.autoStart)} onChange={(e) => setSettings((s) => ({ ...s, autoStart: e.target.checked }))} />
-                    </label>
+                    <label className="field"><span>Assessment Title *</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Campus SDE Round 1" /></label>
+                    <label className="field"><span>Company / Institution</span><input className="input" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Optional organization name" /></label>
                   </div>
-                  <div className="form-hint">
-                    Server-side scheduling runs automatically without needing an open interviewer browser. Note: on Render&apos;s free tier, sleeping instances wake on first HTTP traffic; use an always-on host for guaranteed exact-second cold-start timing.
+                  <div className="field-row">
+                    <label className="field"><span>Round Name</span><input className="input" value={roundName} onChange={(e) => setRoundName(e.target.value)} /></label>
+                    <label className="field"><span>Interviewer / Host Name</span><input className="input" value={instructorName} onChange={(e) => setInstructorName(e.target.value)} placeholder={user?.name || 'Host'} /></label>
+                  </div>
+                  <div className="field-row">
+                    <label className="field"><span>Max Candidates</span><input type="number" min={1} max={500} className="input mono" value={settings.maxCandidates} onChange={(e) => setSettings((s) => ({ ...s, maxCandidates: Math.max(1, Number(e.target.value) || 50) }))} /></label>
+                    <label className="field"><span>Passing Percentage (%)</span><input type="number" min={0} max={100} className="input mono" value={settings.passingPct} onChange={(e) => setSettings((s) => ({ ...s, passingPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))} /></label>
+                    <label className="field"><span>Optional Join Password</span><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Leave blank for open invite" /></label>
+                  </div>
+                  <label className="field"><span>Candidate Instructions</span><textarea className="input" rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} /></label>
+                </>
+              )}
+
+              {/* STEP 2: MODERN QUESTION SELECTION & VISUAL TIMELINE */}
+              {wizardStep === 2 && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <h2 style={{ margin: 0, fontSize: 19 }}>Step 2 — Add Questions &amp; Timeline</h2>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn sm" disabled={questions.length === 0} onClick={() => setQuestions(distributeTimeEqually(questions))}>Equal Time</button>
+                      <button type="button" className="btn sm" disabled={questions.length === 0} onClick={() => setQuestions(distributeMarksEqually(questions, 100))}>Equal Marks (100)</button>
+                      <button type="button" className="btn sm" disabled={questions.length === 0} onClick={() => setQuestions(suggestTimeByDifficulty(questions))}>Suggest by Difficulty</button>
+                    </div>
+                  </div>
+
+                  {/* Proportional Visual Question Timeline */}
+                  {questions.length > 0 && (
+                    <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                        <strong>Visual Question Timeline</strong>
+                        <span className="mono muted">{totalDurationMin}m total · {totalMarks} marks</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, height: 34, borderRadius: 8, overflow: 'hidden' }}>
+                        {questions.map((q, i) => {
+                          const pct = totalDurationMin > 0 ? Math.max(8, (q.timeLimitMin / totalDurationMin) * 100) : 100 / questions.length;
+                          return (
+                            <div
+                              key={q.id}
+                              style={{
+                                flex: `${pct} 0 0`,
+                                background: TIMELINE_COLORS[i % TIMELINE_COLORS.length],
+                                color: '#fff',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                padding: '0 4px',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                              }}
+                              title={`Q${i + 1}: ${q.title} — ${q.timeLimitMin}m, ${q.marks} marks`}
+                            >
+                              Q{i + 1} · {q.timeLimitMin}m
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Selected Questions Reorderable List */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {questions.length === 0 ? (
+                      <div className="empty-state">Zero questions selected yet. Add verified problems from the library below — or load a template!</div>
+                    ) : (
+                      questions.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          draggable
+                          onDragStart={() => setDragIdx(idx)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={() => {
+                            if (dragIdx === null || dragIdx === idx) return;
+                            setQuestions((prev) => {
+                              const copy = [...prev];
+                              const [moved] = copy.splice(dragIdx, 1);
+                              copy.splice(idx, 0, moved);
+                              return copy;
+                            });
+                            setDragIdx(null);
+                          }}
+                          className="rm-task-row"
+                          style={{ flexWrap: 'wrap' }}
+                        >
+                          <span className="lang-pill mono">Q{idx + 1}</span>
+                          <div style={{ flex: 1, minWidth: 160 }}>
+                            <strong style={{ fontSize: 13 }}>{q.title}</strong>
+                            <span className="lang-pill" style={{ marginLeft: 6, fontSize: 10 }}>{q.difficulty}</span>
+                          </div>
+                          <label style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            Min: <input type="number" min={1} max={180} className="input mono" style={{ width: 58, padding: '3px 6px' }} value={q.timeLimitMin} onChange={(e) => setQuestions((p) => p.map((x, i) => (i === idx ? { ...x, timeLimitMin: Math.max(1, Number(e.target.value) || 1) } : x)))} />
+                          </label>
+                          <label style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            Marks: <input type="number" min={1} max={500} className="input mono" style={{ width: 58, padding: '3px 6px' }} value={q.marks} onChange={(e) => setQuestions((p) => p.map((x, i) => (i === idx ? { ...x, marks: Math.max(1, Number(e.target.value) || 1) } : x)))} />
+                          </label>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button type="button" className="btn sm" onClick={() => moveQ(idx, -1)} aria-label="Move up"><ArrowUp size={12} /></button>
+                            <button type="button" className="btn sm" onClick={() => moveQ(idx, 1)} aria-label="Move down"><ArrowDown size={12} /></button>
+                            <button type="button" className="btn sm" onClick={() => addQuestion(q.problemId, true)} title="Duplicate"><Copy size={12} /></button>
+                            <button type="button" className="btn sm danger-outline" onClick={() => setQuestions((p) => p.filter((_, i) => i !== idx))} aria-label="Remove"><Trash2 size={12} /></button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Searchable Public Library */}
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                    <div className="rm-explore-controls">
+                      <div className="rm-search-box">
+                        <Search size={13} className="muted" />
+                        <input className="input" placeholder="Search coding problem library…" value={qSearch} onChange={(e) => setQSearch(e.target.value)} />
+                      </div>
+                      <select className="input" value={qDiff} onChange={(e) => setQDiff(e.target.value as typeof qDiff)}>
+                        <option value="All">All Difficulties</option>
+                        <option value="Easy">Easy</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Hard">Hard</option>
+                      </select>
+                      <select className="input" value={qCat} onChange={(e) => setQCat(e.target.value)}>
+                        {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
+                      {filteredBank.slice(0, 40).map((p) => {
+                        const existingIdx = questions.findIndex((x) => x.problemId === p.id);
+                        return (
+                          <div key={p.id} className="rm-explore-card" style={{ padding: 10 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                              <span className="lang-pill" style={{ fontSize: 10 }}>{p.difficulty}</span>
+                              <span className="mono muted" style={{ fontSize: 10.5 }}>{p.timeLimitMin}m</span>
+                            </div>
+                            <strong style={{ fontSize: 12.5, margin: '5px 0 3px' }}>{p.title}</strong>
+                            <span className="muted" style={{ fontSize: 11, marginBottom: 6 }}>{p.category}</span>
+                            <div style={{ display: 'flex', gap: 5, marginTop: 'auto' }}>
+                              <button type="button" className="btn sm" onClick={() => setPreviewProblem(p)}><Eye size={11} /></button>
+                              {existingIdx >= 0 ? (
+                                <span className="chip-green" style={{ fontSize: 11, padding: '3px 8px' }}>✓ Added as Q{existingIdx + 1}</span>
+                              ) : (
+                                <button type="button" className="btn sm primary" onClick={() => addQuestion(p.id)}><Plus size={11} /> Add</button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* AI Question Idea Generator (Real /api/ai/generate-question) */}
+                  <div className="vz2-card" style={{ padding: 12 }}>
+                    <strong style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><Sparkles size={14} /> AI Question Idea Generator (Review before using)</strong>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                      <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Topic (e.g. Sliding Window, Graphs)" value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} />
+                      <select className="input" value={aiDiff} onChange={(e) => setAiDiff(e.target.value as typeof aiDiff)}>
+                        <option value="Easy">Easy</option><option value="Medium">Medium</option><option value="Hard">Hard</option>
+                      </select>
+                      <input className="input" style={{ maxWidth: 150 }} placeholder="Role" value={aiRole} onChange={(e) => setAiRole(e.target.value)} />
+                      <button type="button" className="btn sm primary" disabled={aiQBusy} onClick={handleGenerateAiIdea}>{aiQBusy ? 'Generating…' : 'Generate Idea'}</button>
+                    </div>
+                    {aiQErr && <div className="form-error" style={{ marginTop: 6 }}>{aiQErr}</div>}
+                    {aiQDraft && <div className="ai-review-body" style={{ marginTop: 8, padding: 10, background: 'var(--surface-2)', borderRadius: 8 }}><MarkdownText text={aiQDraft} /></div>}
                   </div>
                 </>
               )}
-            </div>
 
-            <label className="field"><span>Candidate Instructions</span><textarea className="input" rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} /></label>
-
-            {msg && <div className="form-hint">{msg}</div>}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  saveRoomDraft({
-                    roomType: 'assessment',
-                    source: 'direct',
-                    title,
-                    startMode,
-                    autoStart: Boolean(settings.autoStart),
-                    autoSubmit: true,
-                    individualTimers: true,
-                    fullscreen: settings.requireFullscreen,
-                    visibilityAlerts: settings.monitorVisibility,
-                    aiEval: settings.allowAiHints,
-                    leaderboard: settings.resultsVisibility,
-                    maxCandidates: settings.maxCandidates,
-                    durationMin: totalDurationMin,
-                    questionIds: questions.map((q) => q.problemId),
-                  });
-                  setMsg('Draft saved locally (passwords are never stored).');
-                }}
-              >
-                Save Local Draft
-              </button>
-              <button type="button" className="btn" onClick={handleSaveTemplate}><BookmarkCheck size={14} /> Save as Template</button>
-              <button type="button" className="btn" disabled={busy} onClick={() => handleCreate(true)}>Save Draft</button>
-              <button type="button" className="btn primary lg" disabled={busy} onClick={() => handleCreate(false)}>
-                {busy ? 'Creating...' : startMode === 'scheduled' ? 'Schedule Assessment' : 'Create Assessment Room'}
-              </button>
-            </div>
-          </div>
-
-          {/* Sticky Live Configuration Summary */}
-          <aside
-            style={{
-              position: 'sticky',
-              top: 74,
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: 14,
-              padding: 16,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-            aria-label="Live Configuration Summary"
-          >
-            <div>
-              <span className="lang-pill" style={{ fontSize: 10.5 }}>Live Summary</span>
-              <h3 style={{ margin: '6px 0 2px', fontSize: 16 }}>{title || 'Untitled Assessment'}</h3>
-              <div className="muted" style={{ fontSize: 12 }}>Timed Coding Assessment</div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5 }}>
-              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
-                <div className="muted" style={{ fontSize: 11 }}>Questions</div>
-                <strong className="mono">{questions.length}</strong>
-              </div>
-              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
-                <div className="muted" style={{ fontSize: 11 }}>Max Duration</div>
-                <strong className="mono">{totalDurationMin}m</strong>
-              </div>
-              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
-                <div className="muted" style={{ fontSize: 11 }}>Total Marks</div>
-                <strong className="mono">{totalMarks}</strong>
-              </div>
-              <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-2)' }}>
-                <div className="muted" style={{ fontSize: 11 }}>Candidates</div>
-                <strong className="mono">Up to {settings.maxCandidates}</strong>
-              </div>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Passing</span><strong className="mono">{settings.passingPct}%</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Penalty</span><strong className="mono">{settings.negativeMarkingPct}%</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Auto-Submit</span><strong>On timeout</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Fullscreen</span><strong>{settings.requireFullscreen ? 'Required' : 'Off'}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Results</span><strong>{visLabel[settings.resultsVisibility]}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Start Mode</span><strong>{startMode === 'scheduled' ? 'Scheduled' : 'Immediate'}</strong></div>
-              {startMode === 'scheduled' && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Auto-Start</span><strong>{settings.autoStart ? 'Enabled' : 'Manual'}</strong></div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="muted">Timezone</span><strong style={{ fontSize: 11 }}>{localTz}</strong></div>
-            </div>
-            {visibleHints.length > 0 && (
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 12 }}>Smart Suggestions</strong>
-                {visibleHints.map((h) => (
-                  <div
-                    key={h.id}
-                    style={{
-                      padding: 9,
-                      borderRadius: 9,
-                      background: 'var(--surface-2)',
-                      border: '1px solid var(--border)',
-                      fontSize: 12,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                    }}
-                  >
-                    <span style={{ lineHeight: 1.4 }}>{h.text}</span>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {h.actionLabel && h.onAction && (
-                        <button type="button" className="btn sm primary" onClick={h.onAction}>{h.actionLabel}</button>
-                      )}
-                      <button type="button" className="btn sm" onClick={() => setDismissedHints((d) => [...d, h.id])}>Dismiss</button>
+              {/* STEP 3: RULES & SECURITY */}
+              {wizardStep === 3 && (
+                <>
+                  <h2 style={{ margin: 0, fontSize: 19 }}>Step 3 — Rules, Languages &amp; Integrity</h2>
+                  <div>
+                    <strong style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>Allowed Programming Languages</strong>
+                    <div className="filter-chips">
+                      {(['javascript', 'python', 'java'] as Language[]).map((lang) => {
+                        const on = settings.allowedLanguages.includes(lang);
+                        return (
+                          <button
+                            key={lang}
+                            type="button"
+                            className={`filter-chip ${on ? 'active' : ''}`}
+                            onClick={() =>
+                              setSettings((s) => ({
+                                ...s,
+                                allowedLanguages: on ? s.allowedLanguages.filter((l) => l !== lang) : [...s.allowedLanguages, lang],
+                              }))
+                            }
+                          >
+                            {lang.toUpperCase()}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                ))}
+                  <label className="field">
+                    <span>Results Visibility (Default: Personal Result Only for privacy)</span>
+                    <select className="input" value={settings.resultsVisibility} onChange={(e) => setSettings((s) => ({ ...s, resultsVisibility: e.target.value as AssessmentSettings['resultsVisibility'] }))}>
+                      <option value="personal_only">Personal Result Only (Recommended)</option>
+                      <option value="full_leaderboard">Full Leaderboard</option>
+                      <option value="anonymous">Anonymous Leaderboard</option>
+                      <option value="hidden">Hidden Until Host Releases</option>
+                    </select>
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                    <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.allowSkip} onChange={(e) => setSettings((s) => ({ ...s, allowSkip: e.target.checked }))} /> Allow candidates to skip questions</label>
+                    <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.transferUnusedTime} onChange={(e) => setSettings((s) => ({ ...s, transferUnusedTime: e.target.checked }))} /> Transfer unused time from early submissions to the next question</label>
+                    <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.requireApproval} onChange={(e) => setSettings((s) => ({ ...s, requireApproval: e.target.checked }))} /> Require host approval in lobby before joining</label>
+                    <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.allowLateJoin} onChange={(e) => setSettings((s) => ({ ...s, allowLateJoin: e.target.checked }))} /> Allow late joining after start</label>
+                    <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                      <input type="checkbox" checked={fullscreenConfirmed} onChange={(e) => { setFullscreenConfirmed(e.target.checked); if (!e.target.checked) setSettings((s) => ({ ...s, requireFullscreen: false, monitorVisibility: false })); }} />
+                      Enable browser-supported fullscreen &amp; visibility monitoring controls (disclosed to candidates)
+                    </label>
+                    {fullscreenConfirmed && (
+                      <div style={{ paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.requireFullscreen} onChange={(e) => setSettings((s) => ({ ...s, requireFullscreen: e.target.checked }))} /> Require fullscreen mode during active coding</label>
+                        <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={settings.monitorVisibility} onChange={(e) => setSettings((s) => ({ ...s, monitorVisibility: e.target.checked }))} /> Record tab visibility / focus change events</label>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* STEP 4: SMART SCHEDULING */}
+              {wizardStep === 4 && (
+                <>
+                  <h2 style={{ margin: 0, fontSize: 19 }}>Step 4 — Schedule &amp; Start Method</h2>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
+                    <button
+                      type="button"
+                      className={`roadmap-track-card ${startMode === 'immediate' ? 'active' : ''}`}
+                      onClick={() => { setStartMode('immediate'); setSettings((s) => ({ ...s, autoStart: false })); }}
+                    >
+                      <strong>Create Lobby &amp; Start Manually</strong>
+                      <span className="muted" style={{ fontSize: 11.5 }}>Open lobby immediately and launch when ready.</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`roadmap-track-card ${startMode === 'scheduled' && settings.autoStart ? 'active' : ''}`}
+                      onClick={() => {
+                        setStartMode('scheduled');
+                        setScheduledDateTime((p) => p || defaultTomorrow10Local());
+                        setSettings((s) => ({ ...s, autoStart: true }));
+                      }}
+                    >
+                      <strong>Schedule Automatic Start</strong>
+                      <span className="muted" style={{ fontSize: 11.5 }}>Server auto-starts at the scheduled UTC time.</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`roadmap-track-card ${startMode === 'scheduled' && !settings.autoStart ? 'active' : ''}`}
+                      onClick={() => {
+                        setStartMode('scheduled');
+                        setScheduledDateTime((p) => p || defaultTomorrow10Local());
+                        setSettings((s) => ({ ...s, autoStart: false }));
+                      }}
+                    >
+                      <strong>Schedule Manual Start</strong>
+                      <span className="muted" style={{ fontSize: 11.5 }}>Share scheduled time; host clicks Start Round.</span>
+                    </button>
+                  </div>
+
+                  {startMode === 'scheduled' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div className="field-row">
+                        <label className="field"><span>Assessment Date &amp; Start Time *</span><input type="datetime-local" className="input mono" value={scheduledDateTime} onChange={(e) => setScheduledDateTime(e.target.value)} /></label>
+                        <div className="field"><span>Detected Timezone</span><div className="input" style={{ background: 'var(--surface-2)' }}>{formatTimezoneLabel(localTz)}</div></div>
+                      </div>
+                      {schedulePreview && (
+                        <div className="rm-example-card" style={{ fontSize: 12.5 }}>
+                          <strong>Final Schedule Preview</strong>
+                          <p>Lobby opens: {schedulePreview.lobbyOpens} · Starts: {schedulePreview.startsAt} · Expected finish: {schedulePreview.expectedFinish} · Method: {settings.autoStart ? 'Automatic' : 'Manual'}</p>
+                        </div>
+                      )}
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Note: Scheduled jobs persist in SQLite and sweep every 10 seconds when the server is awake. On free-tier Render plans that sleep when idle, wake-up latency may briefly delay exact auto-start until an incoming request wakes the instance.
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* STEP 5: REVIEW & PUBLISH */}
+              {wizardStep === 5 && (
+                <>
+                  <h2 style={{ margin: 0, fontSize: 19 }}>Step 5 — Preview &amp; Publish</h2>
+                  <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>Review blocking checks below, then publish your assessment lobby, save as a draft, or save as a reusable template.</p>
+                  {issues.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {issues.map((iss) => (
+                        <button
+                          key={iss.id}
+                          type="button"
+                          className={`vz2-mycode-alert ${iss.level === 'warning' ? 'warn' : ''}`}
+                          style={{ textAlign: 'left', cursor: 'pointer', borderColor: iss.level === 'error' ? '#f43f5e' : undefined }}
+                          onClick={() => setWizardStep(iss.step)}
+                        >
+                          <AlertTriangle size={13} /> <strong>[{iss.level.toUpperCase()}]</strong> {iss.text} (click to edit Step {iss.step})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn primary lg" disabled={busy || blockingErrors.length > 0} onClick={() => handleCreate(false)}>
+                      {busy ? 'Creating…' : startMode === 'scheduled' ? 'Schedule Assessment' : 'Create & Open Lobby'}
+                    </button>
+                    <button type="button" className="btn lg" disabled={busy} onClick={() => handleCreate(true)}>Save as Draft</button>
+                    <button type="button" className="btn lg" disabled={busy} onClick={handleSaveTemplate}><BookmarkCheck size={14} /> Save as Template</button>
+                  </div>
+                </>
+              )}
+
+              {msg && <div className="form-error">{msg}</div>}
+
+              {/* Persistent Wizard Footer Navigation */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                <button type="button" className="btn sm" disabled={wizardStep === 1} onClick={() => setWizardStep((s) => Math.max(1, s - 1) as WizardStep)}>
+                  <ArrowLeft size={13} /> Back
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn sm" onClick={handleSaveLocalDraft}>Save Draft</button>
+                  {wizardStep < 5 && (
+                    <button type="button" className="btn sm primary" onClick={() => setWizardStep((s) => Math.min(5, s + 1) as WizardStep)}>
+                      Continue <ArrowRight size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
-          </aside>
+            </section>
+
+            {/* RIGHT: STICKY LIVE ASSESSMENT SUMMARY */}
+            <aside className="history-card" style={{ padding: 18, position: 'sticky', top: 76, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <strong style={{ fontSize: 14.5 }}>Live Assessment Summary</strong>
+              <div><strong>{title || 'Untitled Assessment'}</strong></div>
+              <div className="rm-kpi-strip" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <div className="rm-kpi"><strong>{questions.length}</strong><span>Questions</span></div>
+                <div className="rm-kpi"><strong>{totalDurationMin}m</strong><span>Max Time</span></div>
+                <div className="rm-kpi"><strong>{totalMarks}</strong><span>Total Marks</span></div>
+                <div className="rm-kpi"><strong>{settings.passingPct}%</strong><span>Pass %</span></div>
+              </div>
+              <div style={{ fontSize: 12 }}>
+                <strong>Difficulty Mix:</strong>{' '}
+                <span style={{ color: '#10b981' }}>Easy {diffBreakdown.Easy}</span> ·{' '}
+                <span style={{ color: '#f59e0b' }}>Med {diffBreakdown.Medium}</span> ·{' '}
+                <span style={{ color: '#f43f5e' }}>Hard {diffBreakdown.Hard}</span>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Languages: {settings.allowedLanguages.join(', ').toUpperCase() || 'None'}
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Results: {settings.resultsVisibility.replace('_', ' ')}
+              </div>
+              {issues.length > 0 && (
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8, fontSize: 12 }}>
+                  <strong style={{ color: blockingErrors.length > 0 ? '#f43f5e' : '#f59e0b' }}>
+                    {blockingErrors.length} error(s), {issues.length - blockingErrors.length} suggestion(s)
+                  </strong>
+                </div>
+              )}
+            </aside>
           </div>
         </main>
+
+        {/* Problem Preview Modal (Zero hidden tests exposed!) */}
+        {previewProblem && (
+          <div className="vz2-modal-backdrop" role="dialog" aria-modal="true" onClick={() => setPreviewProblem(null)}>
+            <div className="vz2-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 600 }}>
+              <div className="vz2-modal-head">
+                <h3 style={{ margin: 0, fontSize: 17 }}>{previewProblem.title} ({previewProblem.difficulty})</h3>
+                <button type="button" className="btn sm" onClick={() => setPreviewProblem(null)}><X size={14} /></button>
+              </div>
+              <div className="vz2-modal-body" style={{ fontSize: 13 }}>
+                <p>{previewProblem.prompt}</p>
+                <strong style={{ display: 'block', marginBottom: 4 }}>Constraints</strong>
+                <ul className="rm-lesson-list">{previewProblem.constraints.map((c, i) => <li key={i}>{c}</li>)}</ul>
+              </div>
+              <div className="vz2-modal-foot">
+                <button type="button" className="btn sm" onClick={() => setPreviewProblem(null)}>Close</button>
+                <button type="button" className="btn sm primary" onClick={() => { addQuestion(previewProblem.id); setPreviewProblem(null); }}>Add to Assessment</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
+  // ============================================================
+  // RENDER: ASSESSMENTS LANDING DASHBOARD
+  // ============================================================
   return (
-    <div className="cls-shell">
-      <header className="cls-topbar">
-        <div className="cls-topbar-left">
+    <div className="home-shell">
+      <header className="home-nav">
+        <div className="brand">
           <button type="button" className="btn sm" onClick={onBack}><ArrowLeft size={14} /> Home</button>
-          <Trophy size={18} style={{ color: 'var(--accent)' }} />
-          <strong>Timed Coding Assessments</strong>
-          <span className="lang-pill">Waiting Lobby • Auto-Transition • Leaderboard</span>
+          <div className="brand-icon"><Trophy size={18} /></div>
+          <span className="brand-name">Assessments</span>
         </div>
-        <div className="cls-topbar-right">
-          <button type="button" className="btn primary sm" onClick={() => setCreating(true)}><Plus size={14} /> Create Assessment Room</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <ThemeToggle theme={theme} onCycleTheme={onCycleTheme} />
+          <a href="#/join" className="btn sm"><Users size={13} /> Join Assessment</a>
+          <button type="button" className="btn primary sm" onClick={() => setCreateChooserOpen(true)}>
+            <Plus size={14} /> Create Assessment
+          </button>
         </div>
       </header>
 
-      <main className="cls-main">
-        <section className="hero-grid" style={{ alignItems: 'stretch' }}>
-          <div className="dual-hub-card" style={{ padding: 22 }}>
-            <h2 style={{ margin: 0 }}>Multi-Question Live Assessments</h2>
-            <p className="solo-launch-desc">
-              Configure multiple questions with independent timers (e.g. 40m / 30m / 20m = 90m max), gather candidates in a live waiting lobby, launch with a synchronized <code>3-2-1</code> countdown, auto-transition on timeout, run AI post-submission review, and reveal the leaderboard.
-            </p>
-            <div>
-              <button type="button" className="btn primary lg" onClick={() => setCreating(true)}><Plus size={16} /> Create Assessment Room</button>
+      <main className="home-main" style={{ maxWidth: 1240, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {toast && <div className="pc-toast" role="status">{toast}</div>}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 28 }}>Assessments</h1>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 14 }}>Create, schedule, monitor and evaluate multi-question coding assessments in one place.</p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn sm" onClick={() => setHubTab('templates')}>Browse Templates</button>
+            <a href="#/join" className="btn sm">Join Assessment</a>
+            <button type="button" className="btn primary sm" onClick={() => setCreateChooserOpen(true)}><Plus size={14} /> Create Assessment</button>
+          </div>
+        </div>
+
+        {/* Restore Interrupted Local Draft Banner */}
+        {localDraftBanner && (
+          <div className="vz2-mycode-alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span>Unfinished local draft: <strong>{localDraftBanner.title}</strong> ({localDraftBanner.questions.length} Qs)</span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn sm primary"
+                onClick={() => {
+                  setTitle(localDraftBanner.title);
+                  setCompanyName(localDraftBanner.companyName);
+                  setRoundName(localDraftBanner.roundName);
+                  setInstructions(localDraftBanner.instructions);
+                  setQuestions(localDraftBanner.questions);
+                  setSettings(localDraftBanner.settings);
+                  setStartMode(localDraftBanner.startMode);
+                  setScheduledDateTime(localDraftBanner.scheduledDateTime);
+                  setCreating(true);
+                }}
+              >
+                Restore Draft
+              </button>
+              <button type="button" className="btn sm" onClick={() => { clearLocalWizardDraft(); setLocalDraftBanner(null); }}>Dismiss</button>
             </div>
           </div>
+        )}
 
-          <form
-            className="dual-hub-card"
-            style={{ padding: 22, justifyContent: 'center' }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const c = joinCode.trim().toUpperCase();
-              if (c) onOpenCandidate(c);
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Users size={16} style={{ color: 'var(--accent)' }} />
-              <h3 style={{ margin: 0 }}>Join Waiting Lobby</h3>
-            </div>
-            <p className="solo-launch-desc">Enter your assessment room code (e.g. <code>ASM4K9R</code>).</p>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input className="input mono" style={{ flex: 1 }} placeholder="Assessment code" value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} maxLength={12} />
-              <button type="submit" className="btn primary">Join <ArrowRight size={14} /></button>
-            </div>
-          </form>
+        {/* Compact Real Stats Strip */}
+        <section className="rm-kpi-strip" aria-label="Assessment statistics">
+          <div className="rm-kpi"><strong>{stats.total}</strong><span>Total Assessments</span></div>
+          <div className="rm-kpi"><strong>{stats.scheduled}</strong><span>Scheduled</span></div>
+          <div className="rm-kpi"><strong>{stats.live}</strong><span>Live</span></div>
+          <div className="rm-kpi"><strong>{stats.completed}</strong><span>Completed</span></div>
+          <div className="rm-kpi"><strong>{stats.participants}</strong><span>Participants</span></div>
         </section>
 
-        {templates.length > 0 && (
-          <section>
-            <h3 style={{ margin: '0 0 10px' }}>Saved Assessment Templates</h3>
-            <div className="sample-grid">
+        {/* Navigation Tabs */}
+        <nav className="pc-tabs" role="tablist" aria-label="Assessment sections">
+          {([
+            ['overview', 'Overview'],
+            ['mine', `My Assessments (${list.length})`],
+            ['scheduled', `Scheduled (${stats.scheduled})`],
+            ['live', `Live (${stats.live})`],
+            ['drafts', 'Drafts'],
+            ['templates', `Templates (${BUILTIN_ASSESSMENT_TEMPLATES.length + templates.length})`],
+            ['completed', `Completed (${stats.completed})`],
+          ] as Array<[HubTab, string]>).map(([id, lbl]) => (
+            <button key={id} type="button" role="tab" aria-selected={hubTab === id} className={`pc-tab ${hubTab === id ? 'active' : ''}`} onClick={() => setHubTab(id)}>
+              {lbl}
+            </button>
+          ))}
+        </nav>
+
+        {/* TEMPLATES TAB */}
+        {hubTab === 'templates' ? (
+          <section className="history-card" style={{ padding: 20 }}>
+            <h2 style={{ margin: '0 0 12px', fontSize: 18 }}>Ready-to-Use &amp; Saved Templates</h2>
+            <div className="rm-explore-grid">
               {templates.map((t) => (
-                <button key={t.id} type="button" className="sample-card" onClick={() => applyTemplate(t)}>
-                  <div className="sample-top"><span className="sample-badge">Template</span><span className="mono">{t.questions.length} Q</span></div>
-                  <h3 style={{ margin: '6px 0' }}>{t.name}</h3>
-                  <div className="sample-meta">{t.questions.reduce((s, q) => s + q.timeLimitMin, 0)}m max • {t.questions.reduce((s, q) => s + q.marks, 0)} marks</div>
-                </button>
+                <article key={t.id} className="rm-explore-card">
+                  <span className="lang-pill">Saved Template</span>
+                  <strong style={{ margin: '6px 0 4px' }}>{t.name}</strong>
+                  <span className="muted" style={{ fontSize: 12, marginBottom: 8 }}>{t.questions.length} Qs · {t.companyName || t.roundName}</span>
+                  <button type="button" className="btn sm primary" onClick={() => applySavedTemplate(t)}>Use Template</button>
+                </article>
+              ))}
+              {BUILTIN_ASSESSMENT_TEMPLATES.map((t) => (
+                <article key={t.id} className="rm-explore-card">
+                  <span className="lang-pill">{t.category}</span>
+                  <strong style={{ margin: '6px 0 4px' }}>{t.name}</strong>
+                  <p className="muted" style={{ margin: '0 0 8px', fontSize: 12 }}>{t.desc}</p>
+                  <button type="button" className="btn sm primary" onClick={() => applyBuiltinTemplate(t)}>Customize &amp; Use</button>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section className="history-card" style={{ padding: 18 }}>
+            <div className="rm-explore-controls">
+              <div className="rm-search-box">
+                <Search size={14} className="muted" />
+                <input className="input" placeholder="Search assessments by title, code or organization…" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </div>
+              <select className="input" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+                <option value="newest">Sort: Newest</option>
+                <option value="candidates">Sort: Most Participants</option>
+                <option value="title">Sort: Title A–Z</option>
+              </select>
+            </div>
+
+            {loadingList ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="cp-skeleton" style={{ height: 52 }} />
+                <div className="cp-skeleton" style={{ height: 52 }} />
+              </div>
+            ) : filteredList.length === 0 ? (
+              <div className="empty-state">No assessments match this view yet. Click <strong>Create Assessment</strong> or pick a template.</div>
+            ) : (
+              <div className="rm-explore-grid">
+                {filteredList.map((a) => (
+                  <article key={a.id} className="rm-explore-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                      <span className="cls-code-badge">{a.code}</span>
+                      <span className={`cls-status-pill ${a.status === 'active' ? 'active' : a.status === 'ended' ? 'ended' : ''}`}>{a.status}</span>
+                    </div>
+                    <h3 style={{ margin: '8px 0 3px', fontSize: 16 }}>{a.title}</h3>
+                    <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                      {a.companyName || a.roundName}
+                      {a.scheduledStartAt && <><br /><Calendar size={11} style={{ verticalAlign: 'middle' }} /> {new Date(a.scheduledStartAt).toLocaleString()}</>}
+                    </div>
+                    <div className="mono muted" style={{ fontSize: 11.5, marginBottom: 10 }}>
+                      {a.questionCount} Qs · {a.totalMaxDurationMin}m · {a.totalMarks} marks · {a.completedCount}/{a.participantCount} done
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
+                      <button type="button" className="btn sm primary" onClick={() => onOpenHost(a.code)}>Open</button>
+                      <button type="button" className="btn sm" onClick={() => copyInviteLink(a.code)}>
+                        {copiedCode === a.code ? <Check size={12} /> : <Copy size={12} />} Invite
+                      </button>
+                      <button type="button" className="btn sm danger-outline" onClick={() => setDeleteTarget(a)} aria-label="Delete assessment"><Trash2 size={12} /></button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Candidate Attempt History */}
+        {myHistory.length > 0 && (
+          <section className="history-card" style={{ padding: 18 }}>
+            <h2 style={{ margin: '0 0 10px', fontSize: 17 }}>My Assessments (Candidate History)</h2>
+            <div className="rm-task-list">
+              {myHistory.map((h) => (
+                <div key={h.code} className="rm-task-row" onClick={() => onOpenCandidate(h.code)} style={{ cursor: 'pointer' }}>
+                  <span className="cls-code-badge">{h.code}</span>
+                  <div style={{ flex: 1 }}><strong>{h.title}</strong> <span className="muted">· {h.companyName}</span></div>
+                  <span className="lang-pill">{h.status}</span>
+                  <span className="mono">{h.totalScore}/{h.maxScore}</span>
+                </div>
               ))}
             </div>
           </section>
         )}
-
-        <section>
-          <div className="section-head"><h2>Your Assessment Rooms (Room History)</h2></div>
-          <div className="history-card">
-            {loadingList ? (
-              <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Loading assessments">
-                <div className="cp-skeleton" style={{ height: 34 }} />
-                <div className="cp-skeleton" style={{ height: 34 }} />
-                <div className="cp-skeleton" style={{ height: 34 }} />
-              </div>
-            ) : list.length === 0 ? (
-              <div className="history-empty">No assessment rooms created yet.</div>
-            ) : (
-              <div className="history-table-wrap">
-                <table className="history-table">
-                  <thead>
-                    <tr><th>Code</th><th>Assessment</th><th>Questions</th><th>Max Time</th><th>Marks</th><th>Candidates</th><th>Status</th><th /></tr>
-                  </thead>
-                  <tbody>
-                    {list.map((a) => (
-                      <tr key={a.id} onClick={() => onOpenHost(a.code)}>
-                        <td><span className="cls-code-badge">{a.code}</span></td>
-                        <td>
-                          <div className="cell-title">{a.title}</div>
-                          <div className="cell-sub">
-                            {a.companyName || a.roundName}
-                            {a.scheduledStartAt ? ` • ${new Date(a.scheduledStartAt).toLocaleString()}` : ''}
-                          </div>
-                        </td>
-                        <td className="mono">{a.questionCount}</td>
-                        <td className="mono">{a.totalMaxDurationMin}m</td>
-                        <td className="mono">{a.totalMarks}</td>
-                        <td className="mono">{a.completedCount}/{a.participantCount} done</td>
-                        <td><span className={`cls-status-pill ${a.status === 'active' ? 'active' : a.status === 'ended' ? 'ended' : ''}`}>{a.status}</span></td>
-                        <td>
-                          <button type="button" className="icon-pill danger" onClick={(e) => { e.stopPropagation(); setDeleteTarget(a); }}>
-                            <Trash2 size={13} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {myHistory.length > 0 && (
-          <section>
-            <div className="section-head"><h2>My Assessments (Candidate History)</h2></div>
-            <div className="history-card">
-              <div className="history-table-wrap">
-                <table className="history-table">
-                  <thead><tr><th>Code</th><th>Assessment</th><th>Status</th><th>Score</th></tr></thead>
-                  <tbody>
-                    {myHistory.map((h) => (
-                      <tr key={h.code} onClick={() => onOpenCandidate(h.code)}>
-                        <td><span className="cls-code-badge">{h.code}</span></td>
-                        <td><div className="cell-title">{h.title}</div><div className="cell-sub">{h.companyName}</div></td>
-                        <td><span className="lang-pill">{h.status}</span></td>
-                        <td className="mono">{h.totalScore}/{h.maxScore}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-        )}
       </main>
+
+      {/* 4-Option Create Assessment Chooser Modal */}
+      {createChooserOpen && (
+        <div className="vz2-modal-backdrop" role="dialog" aria-modal="true" onClick={() => setCreateChooserOpen(false)}>
+          <div className="vz2-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+            <div className="vz2-modal-head">
+              <h3 style={{ margin: 0, fontSize: 18 }}>Create Assessment</h3>
+              <button type="button" className="btn sm" onClick={() => setCreateChooserOpen(false)}><X size={14} /></button>
+            </div>
+            <div className="vz2-modal-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+              <button type="button" className="roadmap-track-card" onClick={openFreshScratch}>
+                <strong>Start From Scratch</strong>
+                <span className="muted" style={{ fontSize: 12 }}>Begins with zero questions — choose exactly what you need.</span>
+              </button>
+              <button type="button" className="roadmap-track-card" onClick={() => { setCreateChooserOpen(false); setHubTab('templates'); }}>
+                <strong>Use a Template</strong>
+                <span className="muted" style={{ fontSize: 12 }}>Pick from 11 role-based templates or your saved templates.</span>
+              </button>
+              <button type="button" className="roadmap-track-card" onClick={() => { openFreshScratch(); setWizardStep(2); }}>
+                <strong>Generate With AI</strong>
+                <span className="muted" style={{ fontSize: 12 }}>Open the question builder with AI Question Idea Generator.</span>
+              </button>
+              <button type="button" className="roadmap-track-card" onClick={() => applyBuiltinTemplate(BUILTIN_ASSESSMENT_TEMPLATES[0])}>
+                <strong>Sample 3-Question Round</strong>
+                <span className="muted" style={{ fontSize: 12 }}>Load the 90-minute sample (Two Sum, Longest Substring, LRU Cache).</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
