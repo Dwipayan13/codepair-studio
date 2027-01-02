@@ -1014,3 +1014,170 @@ textarea.input:focus {
     position: static !important;
   }
 }
+
+/* ==========================================================================
+ * Navbar Daily Challenge Status Button (New Glow / Waiting Red / Completed Green / Last-Hour Countdown)
+ * ========================================================================== */
+.v3-daily-btn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3-daily-btn:hover {
+  transform: translateY(-1px);
+}
+
+.v3-daily-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+/* State: New Daily Challenge (unopened today) — stays glowing until clicked/opened */
+.v3-daily-btn.state-new {
+  background: rgba(129, 140, 248, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.72);
+  color: #e0e7ff;
+  animation: dailyGlowPulse 1.9s ease-in-out infinite;
+}
+
+[data-theme='light'] .v3-daily-btn.state-new {
+  background: rgba(79, 70, 229, 0.1);
+  border-color: rgba(79, 70, 229, 0.65);
+  color: #3730a3;
+}
+
+.v3-daily-btn.state-new .v3-daily-dot {
+  background: #22d3ee;
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.28), 0 0 10px rgba(34, 211, 238, 0.9);
+}
+
+.v3-daily-btn.state-new.is-urgent {
+  border-color: rgba(244, 63, 94, 0.8);
+  animation: dailyGlowUrgent 1.3s ease-in-out infinite;
+}
+
+.v3-daily-btn.state-new.is-urgent .v3-daily-dot {
+  background: #fb7185;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.3), 0 0 10px rgba(244, 63, 94, 0.95);
+}
+
+/* State: Challenge Completed — green light */
+.v3-daily-btn.state-completed {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
+[data-theme='light'] .v3-daily-btn.state-completed {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #065f46;
+}
+
+.v3-daily-btn.state-completed .v3-daily-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.26), 0 0 8px rgba(16, 185, 129, 0.85);
+}
+
+/* State: Waiting / Last-Hour Countdown — red */
+.v3-daily-btn.state-waiting,
+.v3-daily-btn.state-countdown {
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fda4af;
+}
+
+[data-theme='light'] .v3-daily-btn.state-waiting,
+[data-theme='light'] .v3-daily-btn.state-countdown {
+  background: rgba(225, 29, 72, 0.09);
+  border-color: rgba(225, 29, 72, 0.45);
+  color: #9f1239;
+}
+
+.v3-daily-btn.state-waiting .v3-daily-dot,
+.v3-daily-btn.state-countdown .v3-daily-dot {
+  background: #f43f5e;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.25), 0 0 8px rgba(244, 63, 94, 0.85);
+}
+
+.v3-daily-btn.state-countdown {
+  animation: dailyGlowUrgent 1.6s ease-in-out infinite;
+}
+
+@keyframes dailyGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.35), 0 0 10px rgba(34, 211, 238, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(129, 140, 248, 0.18), 0 0 22px rgba(34, 211, 238, 0.5);
+  }
+}
+
+@keyframes dailyGlowUrgent {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.32), 0 0 8px rgba(244, 63, 94, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.16), 0 0 18px rgba(244, 63, 94, 0.45);
+  }
+}
+
+/* Main Daily Challenge card highlight pulse when jumped from navbar */
+.daily-challenge-card.daily-card-pulse {
+  animation: dailyCardFocus 1.15s ease-in-out 2;
+}
+
+@keyframes dailyCardFocus {
+  0%, 100% {
+    border-color: var(--border);
+    box-shadow: none;
+  }
+  50% {
+    border-color: var(--accent-2);
+    box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.22), 0 0 24px rgba(129, 140, 248, 0.28);
+  }
+}
+
+@media (max-width: 1120px) {
+  .v3-daily-btn {
+    padding: 0 10px;
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .v3-search-trigger {
+    min-width: 0;
+  }
+  .v3-search-label {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .v3-daily-btn .v3-daily-label {
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-daily-btn.state-new,
+  .v3-daily-btn.state-countdown,
+  .daily-challenge-card.daily-card-pulse {
+    animation: none;
+  }
+}

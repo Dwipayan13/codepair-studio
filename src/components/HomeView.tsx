@@ -22,6 +22,7 @@ import {
 import { AppShell } from './AppShell';
 import { HeroPreview } from './HeroPreview';
 import { ROOM_TYPES, type RoomCreationPrefill } from '../data/roomCapabilities';
+import { getDailyProblem, markDailyOpened } from '../utils/dailyChallenge';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import {
   Language,
@@ -336,6 +337,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       onSwitchWorkspace={onSwitchWorkspace}
       onCycleTheme={onCycleTheme}
       onOpenAuth={onOpenAuth}
+      dailySolvedIds={solvedIds}
+      onDailyChallengeClick={() => {
+        const el = document.getElementById('daily-challenge');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.remove('daily-card-pulse');
+          void el.offsetWidth;
+          el.classList.add('daily-card-pulse');
+          window.setTimeout(() => el.classList.remove('daily-card-pulse'), 2400);
+        }
+      }}
       onNavigate={{
         home: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
         dashboard: onOpenDashboard,
@@ -685,18 +697,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Problem Bank */}
         <section id="problems" className="home-section">
           {(() => {
-            const dayIdx = Math.floor(Date.now() / 86400_000) % PROBLEM_BANK.length;
-            const daily = PROBLEM_BANK[dayIdx];
+            const daily = getDailyProblem();
+            const dailyDone = solvedIds.includes(daily.id);
             return (
-              <div className="history-card" style={{ padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div
+                id="daily-challenge"
+                className="history-card daily-challenge-card"
+                style={{ padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, scrollMarginTop: 84 }}
+              >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span className="chip-green">Daily Challenge</span>
+                  <span className="chip-green">{dailyDone ? 'Daily Challenge · Completed' : 'Daily Challenge'}</span>
                   <strong>{daily.title}</strong>
                   <span className={`diff-badge ${daily.difficulty.toLowerCase()}`}>{daily.difficulty}</span>
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>{daily.category} • ~{daily.timeLimitMin}m</span>
                 </div>
-                <button type="button" className="btn primary sm" onClick={() => onOpenSoloPractice(daily.id)}>
-                  Solve Daily Challenge <ArrowRight size={13} />
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={() => {
+                    markDailyOpened();
+                    onOpenSoloPractice(daily.id);
+                  }}
+                >
+                  {dailyDone ? 'Review Solution' : 'Solve Daily Challenge'} <ArrowRight size={13} />
                 </button>
               </div>
             );

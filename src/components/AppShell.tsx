@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { UserProfile, WorkspaceMode } from '../../shared/types';
 import type { ThemeMode } from '../App';
+import { DailyChallengeNavButton } from './DailyChallengeNavButton';
 
 const SIDEBAR_KEY = 'codepair:v3-sidebar-collapsed';
 
@@ -39,6 +40,8 @@ interface AppShellProps {
   onCycleTheme: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onOpenCommandPalette?: () => void;
+  dailySolvedIds?: string[];
+  onDailyChallengeClick?: (dailyProblemId: string) => void;
   onNavigate: {
     home: () => void;
     dashboard: () => void;
@@ -67,6 +70,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onCycleTheme,
   onOpenAuth,
   onOpenCommandPalette,
+  dailySolvedIds,
+  onDailyChallengeClick,
   onNavigate,
   children,
 }) => {
@@ -251,6 +256,24 @@ export const AppShell: React.FC<AppShellProps> = ({
               </span>
               <span className="vz2-kbd" style={{ fontSize: 10 }}>Ctrl K</span>
             </button>
+            <DailyChallengeNavButton
+              solvedIds={dailySolvedIds}
+              onClick={(dailyProblemId) => {
+                if (onDailyChallengeClick) {
+                  onDailyChallengeClick(dailyProblemId);
+                  return;
+                }
+                const el = document.getElementById('daily-challenge');
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  el.classList.remove('daily-card-pulse');
+                  void el.offsetWidth;
+                  el.classList.add('daily-card-pulse');
+                } else {
+                  onNavigate.problems();
+                }
+              }}
+            />
           </div>
 
           <div className="v3-topbar-right">

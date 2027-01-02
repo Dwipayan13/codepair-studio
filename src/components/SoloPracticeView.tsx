@@ -35,6 +35,7 @@ import { CodeEditor } from './CodeEditor';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
+import { getDailyProblem, markDailyCompleted, markDailyOpened } from '../utils/dailyChallenge';
 
 interface SoloPracticeViewProps {
   problemId: string;
@@ -138,6 +139,13 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
   const saveTimerRef = useRef<number | null>(null);
 
   const currentCode = drafts[language] ?? problem.starterCode[language];
+
+  // Mark today's daily challenge opened if the user opens it directly
+  useEffect(() => {
+    if (problem.id === getDailyProblem().id) {
+      markDailyOpened();
+    }
+  }, [problem.id]);
 
   // Persist current problem state (server for logged-in users, localStorage for guests)
   const persistSession = useCallback(
@@ -394,6 +402,9 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
           const data = await subRes.json();
           setLastReport(data.submission);
           setSubmissions((prev) => [data.submission, ...prev]);
+          if (total > 0 && passed === total && problem.id === getDailyProblem().id) {
+            markDailyCompleted(problem.id);
+          }
           setBottomTab('report');
           persistSession();
           return;
@@ -426,6 +437,9 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
         return next;
       });
       setLastReport(localSub);
+      if (localSub.accepted && problem.id === getDailyProblem().id) {
+        markDailyCompleted(problem.id);
+      }
       setBottomTab('report');
     } finally {
       setSubmitting(false);
