@@ -1337,3 +1337,106 @@ textarea.input:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+ * Phase 01 Homepage — 3 Experiences, Welcome, Time Picker, Plan & Grids
+ * ========================================================================== */
+.p1-welcome-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.p1-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.p1-kpi-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.p1-kpi-item strong {
+  font-size: 19px;
+}
+
+.p1-upcoming-card {
+  background: var(--surface);
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.p1-three-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.p1-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.p1-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p1-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  width: 100%;
+  cursor: pointer;
+}
+
+@media (max-width: 960px) {
+  .p1-three-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .p1-dual-grid {
+    grid-template-columns: 1fr;
+  }
+  .p1-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .p1-three-grid {
+    grid-template-columns: 1fr;
+  }
+  .p1-welcome-card {
+    padding: 16px;
+  }
+}

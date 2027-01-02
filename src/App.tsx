@@ -52,7 +52,7 @@ type AppRoute =
   | { page: 'assessment-hub' }
   | { page: 'assessment-host'; code: string }
   | { page: 'assessment-cand'; code: string }
-  | { page: 'create-hub' }
+  | { page: 'create-hub'; action?: 'decide' | 'compare' | 'templates' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
 function parseProblemTab(raw: string | null): ProblemCenterTab {
@@ -80,7 +80,13 @@ function parseRouteFromHash(hash: string): AppRoute {
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/roadmap')) return { page: 'roadmap' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
-  if (hash.startsWith('#/create')) return { page: 'create-hub' };
+  const crh = hash.match(/^#\/create(?:\?(.*))?$/);
+  if (crh) {
+    const params = new URLSearchParams(crh[1] ?? '');
+    const raw = params.get('action');
+    const action = raw === 'decide' || raw === 'compare' || raw === 'templates' ? raw : undefined;
+    return { page: 'create-hub', action };
+  }
   const ah = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)\/host/);
   if (ah) return { page: 'assessment-host', code: ah[1].toUpperCase() };
   const ac = hash.match(/^#\/assessments\/([A-Za-z0-9_-]+)/);
@@ -821,6 +827,8 @@ export default function App() {
         <CreateRoomHubView
           user={user}
           theme={theme}
+          initialAction={route.action ?? null}
+          onClearInitialAction={() => setRoute({ page: 'create-hub' })}
           onCycleTheme={cycleTheme}
           onBack={navigateHome}
           onSelectOneToOne={() => {
@@ -959,9 +967,9 @@ export default function App() {
         onOpenClassroomCode={navigateClassroomCand}
         onOpenAssessments={navigateAssessmentHub}
         onOpenAssessmentCode={navigateAssessmentCand}
-        onOpenCreateHub={() => {
-          window.location.hash = '#/create';
-          setRoute({ page: 'create-hub' });
+        onOpenCreateHub={(action?: 'decide' | 'compare' | 'templates') => {
+          window.location.hash = action ? `#/create?action=${action}` : '#/create';
+          setRoute({ page: 'create-hub', action });
         }}
         onOpenRoadmap={() => {
           window.location.hash = '#/roadmap';

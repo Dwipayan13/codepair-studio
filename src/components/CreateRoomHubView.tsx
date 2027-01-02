@@ -38,6 +38,8 @@ import {
 interface CreateRoomHubViewProps {
   user?: UserProfile | null;
   theme: ThemeMode;
+  initialAction?: 'decide' | 'compare' | 'templates' | null;
+  onClearInitialAction?: () => void;
   onCycleTheme: () => void;
   onBack: () => void;
   onSelectOneToOne: () => void;
@@ -139,6 +141,8 @@ const RoomMiniPreview: React.FC<{ id: RoomTypeId; accent: string }> = ({ id, acc
 export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
   user,
   theme,
+  initialAction,
+  onClearInitialAction,
   onCycleTheme,
   onBack,
   onSelectOneToOne,
@@ -148,9 +152,22 @@ export const CreateRoomHubView: React.FC<CreateRoomHubViewProps> = ({
 }) => {
   const [featuresRoom, setFeaturesRoom] = useState<RoomTypeDef | null>(null);
   const [previewRoom, setPreviewRoom] = useState<RoomTypeDef | null>(null);
-  const [showCompare, setShowCompare] = useState(false);
-  const [showRecommender, setShowRecommender] = useState(false);
+  const [showCompare, setShowCompare] = useState(initialAction === 'compare');
+  const [showRecommender, setShowRecommender] = useState(initialAction === 'decide');
   const [savedDraft, setSavedDraft] = useState(() => loadRoomDraft());
+
+  React.useEffect(() => {
+    if (!initialAction) return;
+    if (initialAction === 'decide') setShowRecommender(true);
+    else if (initialAction === 'compare') setShowCompare(true);
+    else if (initialAction === 'templates') {
+      window.setTimeout(() => {
+        document.getElementById('room-templates')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+    onClearInitialAction?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAction]);
 
   // Quick Interview / 1-to-1 inline setup state (preserved when switching back!)
   const [quickMode, setQuickMode] = useState<'quick' | 'one-to-one' | null>(null);

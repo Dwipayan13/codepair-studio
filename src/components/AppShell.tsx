@@ -114,7 +114,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     {
       label: 'Practice & Learn',
       items: [
-        { id: 'problems', label: 'Coding Problems', icon: <Code2 size={16} />, onClick: onNavigate.problems, accent: 'var(--feat-practice)' },
+        { id: 'problems', label: 'Problem Center', icon: <Code2 size={16} />, onClick: onNavigate.problems, accent: 'var(--feat-practice)' },
         { id: 'visualizer', label: 'Algorithm Visualizer', icon: <Activity size={16} />, onClick: onNavigate.visualizer, accent: 'var(--feat-viz)' },
         { id: 'sql', label: 'SQL Lab', icon: <Database size={16} />, onClick: onNavigate.sql, accent: 'var(--feat-sql)' },
         { id: 'quiz', label: 'Quiz', icon: <BookOpen size={16} />, onClick: onNavigate.quiz, accent: 'var(--feat-quiz)' },
@@ -366,6 +366,25 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div><strong>Weighted Terrain:</strong> Costs 5 units in Pathfinding (use A* or Dijkstra for optimal routing).</div>
               <div><strong>Auto-Submit:</strong> Assessments freeze your latest saved answer when a question timer hits zero.</div>
               <div><strong>Isolated Tracing:</strong> My Code executes JS inside an AST subset interpreter (zero eval) and Python inside browser Pyodide WASM.</div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem('codepair:v3-onboard-done');
+                    localStorage.removeItem('codepair:home-onboarding-goal');
+                  } catch {
+                    // ignore
+                  }
+                  window.dispatchEvent(new Event('codepair:restart-onboarding'));
+                  setHelpOpen(false);
+                  go(onNavigate.home);
+                }}
+              >
+                Restart Onboarding Guide
+              </button>
             </div>
           </div>
         </div>
