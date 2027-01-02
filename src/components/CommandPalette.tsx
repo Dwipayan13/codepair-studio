@@ -32,6 +32,8 @@ interface CommandPaletteProps {
   onNavigate: (
     page:
       | 'home'
+      | 'problems'
+      | 'private-bank'
       | 'dashboard'
       | 'visualizer'
       | 'practice'
@@ -80,6 +82,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const actions = useMemo<CommandAction[]>(() => {
     const base: CommandAction[] = [
       { id: 'nav-home', label: 'Go to Home', group: 'Navigate', icon: <Home size={14} />, run: () => onNavigate('home') },
+      { id: 'nav-problems', label: 'Open Problem Center (100+ Challenges)', group: 'Navigate', icon: <Code2 size={14} />, run: () => onNavigate('problems') },
+      { id: 'nav-private-bank', label: 'Open My Private Question Bank', group: 'Navigate', icon: <Code2 size={14} />, run: () => onNavigate('private-bank') },
       { id: 'nav-dash', label: 'Open Progress Dashboard', group: 'Navigate', icon: <LayoutDashboard size={14} />, run: () => onNavigate('dashboard') },
       { id: 'nav-viz', label: 'Open Algorithm Visualizer (70+ labs)', group: 'Learn', icon: <Activity size={14} />, run: () => onNavigate('visualizer') },
       { id: 'nav-sql', label: 'Open SQL Practice Lab (28 challenges)', group: 'Learn', icon: <Database size={14} />, run: () => onNavigate('sql') },

@@ -1864,6 +1864,37 @@ class DatabaseService {
     };
   }
 
+  updateCustomProblem(
+    id: string,
+    ownerUserId: string,
+    patch: {
+      title: string;
+      difficulty: Difficulty;
+      category: string;
+      prompt: string;
+      durationMin: number;
+    }
+  ) {
+    const existing = this.getCustomProblem(id);
+    if (!existing || existing.ownerUserId !== ownerUserId) return null;
+    this.db.run(
+      `UPDATE custom_problems
+       SET title = ?, difficulty = ?, category = ?, prompt = ?, duration_min = ?
+       WHERE id = ? AND owner_user_id = ?`,
+      [
+        patch.title,
+        patch.difficulty,
+        patch.category,
+        patch.prompt,
+        patch.durationMin,
+        id,
+        ownerUserId,
+      ]
+    );
+    this.scheduleSave();
+    return this.getCustomProblem(id);
+  }
+
   deleteCustomProblem(id: string, ownerUserId: string): boolean {
     const existing = this.getCustomProblem(id);
     if (!existing || existing.ownerUserId !== ownerUserId) return false;

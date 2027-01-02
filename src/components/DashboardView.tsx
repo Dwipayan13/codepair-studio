@@ -50,6 +50,7 @@ interface DashboardViewProps {
   onOpenAssessments?: () => void;
   onOpenAssessmentCode?: (code: string) => void;
   onOpenSchedule?: () => void;
+  onOpenProblems?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -64,6 +65,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAssessments,
   onOpenAssessmentCode,
   onOpenSchedule,
+  onOpenProblems,
 }) => {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [myRooms, setMyRooms] = useState<RoomSummary[]>([]);
@@ -258,6 +260,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {onOpenProblems && (
+                  <button type="button" className="btn sm" onClick={onOpenProblems}>
+                    Problem Center
+                  </button>
+                )}
                 {onOpenAssessments && (
                   <button type="button" className="btn sm" onClick={onOpenAssessments}>
                     My Assessments

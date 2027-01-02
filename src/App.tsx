@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Code2, Users } from 'lucide-react';
 import type { Language, UserProfile, WorkspaceMode } from '../shared/types';
 import type { RoomCreationPrefill } from './data/roomCapabilities';
+import type { ProblemCenterTab } from './components/ProblemCenterView';
 import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeView } from './components/HomeView';
@@ -18,6 +19,7 @@ const CommunicationCoachView = lazy(() => import('./components/CommunicationCoac
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
 const InterviewRoom = lazy(() => import('./components/InterviewRoom').then((m) => ({ default: m.InterviewRoom })));
 const PlacementView = lazy(() => import('./components/PlacementView').then((m) => ({ default: m.PlacementView })));
+const ProblemCenterView = lazy(() => import('./components/ProblemCenterView').then((m) => ({ default: m.ProblemCenterView })));
 const RoadmapView = lazy(() => import('./components/RoadmapView').then((m) => ({ default: m.RoadmapView })));
 const ScheduleView = lazy(() => import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })));
 const SoloPracticeView = lazy(() => import('./components/SoloPracticeView').then((m) => ({ default: m.SoloPracticeView })));
@@ -38,6 +40,7 @@ type AppRoute =
   | { page: 'roadmap' }
   | { page: 'visualizer' }
   | { page: 'practice' }
+  | { page: 'problems'; tab: ProblemCenterTab }
   | { page: 'solo-practice'; problemId: string }
   | { page: 'schedule' }
   | { page: 'sql' }
@@ -52,7 +55,28 @@ type AppRoute =
   | { page: 'create-hub' }
   | { page: 'room'; roomId: string; forceCandidate: boolean };
 
+function parseProblemTab(raw: string | null): ProblemCenterTab {
+  if (
+    raw === 'all' ||
+    raw === 'private' ||
+    raw === 'bookmarked' ||
+    raw === 'solved' ||
+    raw === 'attempted' ||
+    raw === 'collections'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
+
 function parseRouteFromHash(hash: string): AppRoute {
+  if (hash === '#problems' || hash === '#/#problems') return { page: 'problems', tab: 'all' };
+  if (hash === '#custom-questions' || hash === '#/#custom-questions') return { page: 'problems', tab: 'private' };
+  const prb = hash.match(/^#\/problems(?:\?(.*))?$/);
+  if (prb) {
+    const params = new URLSearchParams(prb[1] ?? '');
+    return { page: 'problems', tab: parseProblemTab(params.get('tab')) };
+  }
   if (hash.startsWith('#/dashboard')) return { page: 'dashboard' };
   if (hash.startsWith('#/roadmap')) return { page: 'roadmap' };
   if (hash.startsWith('#/visualizer')) return { page: 'visualizer' };
@@ -366,6 +390,11 @@ export default function App() {
     setRoute({ page: 'practice' });
   };
 
+  const navigateProblems = (tab: ProblemCenterTab = 'all') => {
+    window.location.hash = tab === 'all' ? '#/problems' : `#/problems?tab=${tab}`;
+    setRoute({ page: 'problems', tab });
+  };
+
   const navigateSoloPractice = (problemId: string) => {
     try {
       localStorage.setItem('codepair:lastSoloProblem', problemId);
@@ -581,6 +610,7 @@ export default function App() {
           onOpenAssessments={navigateAssessmentHub}
           onOpenAssessmentCode={navigateAssessmentCand}
           onOpenSchedule={navigateSchedule}
+          onOpenProblems={() => navigateProblems('all')}
         />
         <AuthModal
           open={authOpen}
@@ -633,7 +663,7 @@ export default function App() {
           workspaceMode={workspaceMode}
           theme={theme}
           onCycleTheme={cycleTheme}
-          onBack={navigateHome}
+          onBack={() => navigateProblems('all')}
           onOpenAuth={openAuth}
           onSelectProblem={navigateSoloPractice}
           onUseInInterview={(pId, pTitle, durationMin) =>
@@ -653,6 +683,83 @@ export default function App() {
           user={user}
           onClose={() => setAuthOpen(false)}
           onAuthChange={handleAuthChange}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route.page === 'problems') {
+    return (
+      <Suspense fallback={PAGE_FALLBACK}>
+        <ProblemCenterView
+          initialTab={route.tab}
+          user={user}
+          theme={theme}
+          workspaceMode={workspaceMode}
+          onSwitchWorkspace={switchWorkspace}
+          onCycleTheme={cycleTheme}
+          onOpenAuth={openAuth}
+          onOpenSoloPractice={navigateSoloPractice}
+          onCreateRoom={handleCreateRoom}
+          onLaunchCreatedRoom={(id, key) => {
+            setStoredKey(id, key);
+            if (user?.name) setUserName(user.name);
+            navigateRoom(id);
+          }}
+          onTabChange={(t) => setRoute({ page: 'problems', tab: t })}
+          onNavigate={{
+            home: navigateHome,
+            dashboard: navigateDashboard,
+            visualizer: navigateVisualizer,
+            sql: navigateSql,
+            quiz: navigatePractice,
+            roadmap: () => {
+              window.location.hash = '#/roadmap';
+              setRoute({ page: 'roadmap' });
+            },
+            aiInterview: navigateAiInterview,
+            coach: navigateCoach,
+            assessments: () => navigateAssessmentHub(),
+            classroom: () => navigateClassroomHub(),
+            createHub: () => {
+              window.location.hash = '#/create';
+              setRoute({ page: 'create-hub' });
+            },
+            schedule: navigateSchedule,
+          }}
+        />
+        <AuthModal
+          open={authOpen}
+          initialMode={authMode}
+          user={user}
+          onClose={() => setAuthOpen(false)}
+          onAuthChange={handleAuthChange}
+        />
+        <CommandPalette
+          open={cmdOpen}
+          onClose={() => setCmdOpen(false)}
+          onNavigate={(page) => {
+            if (page === 'home') navigateHome();
+            else if (page === 'problems') navigateProblems('all');
+            else if (page === 'private-bank') navigateProblems('private');
+            else if (page === 'ai-interview') navigateAiInterview();
+            else if (page === 'coach') navigateCoach();
+            else if (page === 'sql') navigateSql();
+            else if (page === 'dashboard') navigateDashboard();
+            else if (page === 'visualizer') navigateVisualizer();
+            else if (page === 'practice') navigatePractice();
+            else if (page === 'roadmap') {
+              window.location.hash = '#/roadmap';
+              setRoute({ page: 'roadmap' });
+            } else if (page === 'assessments') navigateAssessmentHub();
+            else if (page === 'classroom') navigateClassroomHub();
+            else if (page === 'create-hub') {
+              window.location.hash = '#/create';
+              setRoute({ page: 'create-hub' });
+            } else navigateSchedule();
+          }}
+          onCycleTheme={cycleTheme}
+          onLaunchProblem={(pId) => navigateSoloPractice(pId)}
         />
       </Suspense>
     );
@@ -843,6 +950,7 @@ export default function App() {
         onOpenDashboard={navigateDashboard}
         onOpenVisualizer={navigateVisualizer}
         onOpenPractice={navigatePractice}
+        onOpenProblems={navigateProblems}
         onOpenSoloPractice={navigateSoloPractice}
         onOpenSchedule={navigateSchedule}
         onOpenSql={navigateSql}
@@ -880,6 +988,8 @@ export default function App() {
         onClose={() => setCmdOpen(false)}
         onNavigate={(page) => {
           if (page === 'home') navigateHome();
+          else if (page === 'problems') navigateProblems('all');
+          else if (page === 'private-bank') navigateProblems('private');
           else if (page === 'ai-interview') navigateAiInterview();
           else if (page === 'coach') navigateCoach();
           else if (page === 'sql') navigateSql();

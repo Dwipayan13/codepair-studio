@@ -1,19 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowRight,
-  Bookmark,
   BookOpen,
   Bot,
   Calendar,
-  CheckCircle2,
-  Clock,
   Code2,
   Database,
   FileText,
   LayoutDashboard,
-  LayoutGrid,
-  List,
   Plus,
   Sparkles,
   Trash2,
@@ -41,7 +36,7 @@ import {
 } from '../../shared/types';
 import { getAllStoredKeys, getStoredKey, type ThemeMode } from '../App';
 import { ConfirmDialog } from './ConfirmDialog';
-import { CustomProblemsPanel } from './CustomProblemsPanel';
+import type { ProblemCenterTab } from './ProblemCenterView';
 
 interface HomeViewProps {
   user: UserProfile | null;
@@ -53,6 +48,7 @@ interface HomeViewProps {
   onOpenDashboard: () => void;
   onOpenVisualizer: () => void;
   onOpenPractice: () => void;
+  onOpenProblems: (tab?: ProblemCenterTab) => void;
   onOpenSoloPractice: (problemId: string) => void;
   onOpenSchedule: () => void;
   onOpenSql: () => void;
@@ -96,6 +92,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenDashboard,
   onOpenVisualizer,
   onOpenPractice,
+  onOpenProblems,
   onOpenSoloPractice,
   onOpenSchedule,
   onOpenSql,
@@ -106,37 +103,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAssessmentCode,
   onOpenCreateHub,
   onOpenRoadmap,
-  onCreateRoom,
   onJoinRoom,
   onOpenRoom,
-  onLaunchCreatedRoom,
 }) => {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [roomsError, setRoomsError] = useState<string | null>(null);
 
-  // Kept only for Problem Card "Use in Interview" modal shortcut
-  const [interviewerName, setInterviewerName] = useState(() => {
-    try {
-      return localStorage.getItem('codepair:hostName') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [creating, setCreating] = useState(false);
-  const createLockRef = useRef(false);
-
   // Join room form
   const [joinCode, setJoinCode] = useState('');
   const [joinName, setJoinName] = useState('');
 
-  // Problem bank search & filter
-  const [problemQuery, setProblemQuery] = useState('');
-  const [difficultyFilter, setDifficultyFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
-  const [topicFilter, setTopicFilter] = useState<string>('All');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Solved' | 'Attempted' | 'Unsolved' | 'Bookmarked'>('All');
-  const [sortBy, setSortBy] = useState<'default' | 'easy_first' | 'hard_first' | 'shortest' | 'longest'>('default');
-  const [problemView, setProblemView] = useState<'list' | 'grid'>('list');
   const [onboardDismissed, setOnboardDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('codepair:v3-onboard-done') === '1';
@@ -160,15 +137,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.clearInterval(id);
     };
   }, []);
-  const [attemptedIds, setAttemptedIds] = useState<string[]>([]);
 
   // Confirmation modal for deletion
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
-  const [interviewTarget, setInterviewTarget] = useState<{ id: string; title: string; timeLimitMin: number } | null>(null);
-  const [interviewTitle, setInterviewTitle] = useState('');
-  const [interviewLang, setInterviewLang] = useState<Language>('javascript');
-  const [interviewDuration, setInterviewDuration] = useState<number>(30);
-  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -178,7 +149,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   useEffect(() => {
     if (user?.name) {
-      setInterviewerName(user.name);
       setJoinName((prev) => prev || user.name);
     }
   }, [user?.name]);
@@ -205,45 +175,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   useEffect(() => {
     loadRooms();
     if (user) {
-      fetch('/api/bookmarks', { credentials: 'include' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setBookmarkedIds(d.bookmarkedIds ?? []))
-        .catch(() => {});
       fetch('/api/dashboard', { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.stats) {
             setSolvedIds(d.stats.solvedIds ?? []);
-            const att = Array.from(new Set<string>((d.stats.recentSubmissions ?? []).map((s: { problemId: string }) => s.problemId)));
-            setAttemptedIds(att);
           }
         })
         .catch(() => {});
     } else {
-      setBookmarkedIds([]);
       setSolvedIds([]);
-      setAttemptedIds([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
-
-  const handleToggleBookmark = async (e: React.MouseEvent, pid: string) => {
-    e.stopPropagation();
-    if (!user) {
-      showToast('Sign in to bookmark problems.');
-      onOpenAuth('login');
-      return;
-    }
-    const res = await fetch(`/api/bookmarks/${pid}`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setBookmarkedIds(data.bookmarkedIds ?? []);
-      showToast(data.bookmarked ? 'Added to bookmarks' : 'Removed from bookmarks');
-    }
-  };
 
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,54 +222,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setRooms((prev) => prev.filter((r) => r.id !== id));
     showToast(`Deleted room ${id}`);
   };
-
-  const topics = Array.from(
-    new Set(PROBLEM_BANK.map((p) => p.category.split('&')[0].trim()))
-  ).sort();
-
-  const SEARCH_ALIASES: Record<string, string[]> = {
-    dp: ['dynamic programming'],
-    bfs: ['breadth first search', 'bfs'],
-    dfs: ['depth first search', 'dfs'],
-    bst: ['binary search tree', 'bst'],
-    ll: ['linked list'],
-    dsa: ['arrays', 'strings', 'trees', 'graphs', 'dynamic programming'],
-    oop: ['object oriented'],
-    js: ['javascript'],
-    ts: ['typescript'],
-    dbms: ['database', 'sql'],
-    sw: ['sliding window'],
-    tp: ['two pointers'],
-  };
-
-  const diffRank: Record<string, number> = { Easy: 0, Medium: 1, Hard: 2 };
-  const filteredProblems = PROBLEM_BANK.filter((p) => {
-    const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
-    const matchTopic =
-      topicFilter === 'All' || p.category.toLowerCase().includes(topicFilter.toLowerCase());
-    const matchStatus =
-      statusFilter === 'All' ||
-      (statusFilter === 'Solved' && solvedIds.includes(p.id)) ||
-      (statusFilter === 'Attempted' && attemptedIds.includes(p.id) && !solvedIds.includes(p.id)) ||
-      (statusFilter === 'Unsolved' && !solvedIds.includes(p.id)) ||
-      (statusFilter === 'Bookmarked' && bookmarkedIds.includes(p.id));
-    if (!matchDiff || !matchTopic || !matchStatus) return false;
-    const q = problemQuery.trim().toLowerCase();
-    if (!q) return true;
-    const haystack = `${p.title} ${p.category} ${p.difficulty}`.toLowerCase();
-    const tokens = q.split(/\s+/).filter(Boolean);
-    return tokens.every((tok) => {
-      if (haystack.includes(tok)) return true;
-      const expanded = SEARCH_ALIASES[tok];
-      return expanded ? expanded.some((alias) => haystack.includes(alias)) : false;
-    });
-  }).sort((a, b) => {
-    if (sortBy === 'easy_first') return diffRank[a.difficulty] - diffRank[b.difficulty];
-    if (sortBy === 'hard_first') return diffRank[b.difficulty] - diffRank[a.difficulty];
-    if (sortBy === 'shortest') return a.timeLimitMin - b.timeLimitMin;
-    if (sortBy === 'longest') return b.timeLimitMin - a.timeLimitMin;
-    return 0;
-  });
 
   const sampleRooms = rooms.filter((r) => r.isSample);
   const myRooms = rooms.filter((r) => !r.isSample);
@@ -374,7 +270,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       onNavigate={{
         home: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
         dashboard: onOpenDashboard,
-        problems: () => document.getElementById('problems')?.scrollIntoView({ behavior: 'smooth' }),
+        problems: () => onOpenProblems('all'),
         visualizer: onOpenVisualizer,
         sql: onOpenSql,
         quiz: onOpenPractice,
@@ -706,8 +602,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   1-to-1 Interview Room
                 </button>
                 <button type="button" className="btn sm" onClick={onOpenSchedule}>Schedule Interview</button>
-                <button type="button" className="btn sm" onClick={() => document.getElementById('custom-questions')?.scrollIntoView({ behavior: 'smooth' })}>
-                  Question Preparation
+                <button type="button" className="btn sm" onClick={() => onOpenProblems('private')}>
+                  My Question Bank
                 </button>
                 <button type="button" className="btn sm" onClick={() => document.getElementById('history')?.scrollIntoView({ behavior: 'smooth' })}>
                   Interview Reports
@@ -717,8 +613,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
         )}
 
-        {/* Problem Bank */}
-        <section id="problems" className="home-section">
+        {/* Compact Daily Challenge + Single Problem Center Shortcut */}
+        <section className="home-section">
           {(() => {
             const nowMs = Date.now();
             const dayKey = getUtcDayKey(nowMs);
@@ -731,17 +627,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 id="daily-challenge"
                 className="history-card daily-challenge-card"
                 style={{
-                  padding: 14,
-                  marginBottom: 16,
+                  padding: 16,
+                  marginBottom: 12,
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   flexWrap: 'wrap',
-                  gap: 10,
+                  gap: 12,
                   scrollMarginTop: 84,
-                  ...(dailyDone
-                    ? { borderColor: 'rgba(16, 185, 129, 0.45)' }
-                    : {}),
+                  ...(dailyDone ? { borderColor: 'rgba(16, 185, 129, 0.45)' } : {}),
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -766,259 +660,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             );
           })()}
-          <div className="section-head">
+          <div
+            className="history-card"
+            style={{
+              padding: 18,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
+            }}
+          >
             <div>
-              <h2>Coding Challenge Library ({PROBLEM_BANK.length} Problems)</h2>
-              <p>
-                {isCandidateMode
-                  ? 'Click any challenge to open Personal Solo Practice — no interview room is ever created.'
-                  : 'Click any challenge to open Personal Solo Practice (no room created). Use "Use in Interview" only when you intentionally want a live room.'}
+              <strong style={{ fontSize: 15.5 }}>Problem Center ({PROBLEM_BANK.length} Challenges)</strong>
+              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+                Browse the full library, track Easy/Medium/Hard progress, manage collections, and access your private question bank in one dedicated workspace.
               </p>
             </div>
+            <button type="button" className="btn primary sm" onClick={() => onOpenProblems('all')}>
+              Explore All Problems <ArrowRight size={13} />
+            </button>
           </div>
-          <div className="problem-filter-row">
-            <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-              <input
-                type="text"
-                className="input"
-                style={{ width: '100%', paddingRight: problemQuery ? 30 : undefined }}
-                placeholder="Search title or pattern (e.g. DP, BFS, Binary Search, Stack)..."
-                value={problemQuery}
-                onChange={(e) => setProblemQuery(e.target.value)}
-              />
-              {problemQuery && (
-                <button
-                  type="button"
-                  onClick={() => setProblemQuery('')}
-                  aria-label="Clear search"
-                  style={{
-                    position: 'absolute',
-                    right: 8,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--muted)',
-                    cursor: 'pointer',
-                    fontSize: 16,
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            <select
-              className="input sm-select"
-              value={topicFilter}
-              onChange={(e) => setTopicFilter(e.target.value)}
-              aria-label="Filter by topic"
-              style={{ maxWidth: 190 }}
-            >
-              <option value="All">All Topics ({PROBLEM_BANK.length})</option>
-              {topics.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-            <div className="filter-chips">
-              {(['All', 'Easy', 'Medium', 'Hard'] as const).map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  className={`filter-chip ${difficultyFilter === lvl ? 'active' : ''}`}
-                  onClick={() => setDifficultyFilter(lvl)}
-                >
-                  {lvl}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="problem-filter-row" style={{ marginTop: -4, marginBottom: 14 }}>
-            <div className="filter-chips" style={{ flexWrap: 'wrap' }}>
-              {(['All', 'Solved', 'Attempted', 'Unsolved', 'Bookmarked'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={`filter-chip ${statusFilter === st ? 'active' : ''}`}
-                  onClick={() => setStatusFilter(st)}
-                >
-                  {st}
-                  {st === 'Solved' && solvedIds.length > 0 ? ` (${solvedIds.length})` : ''}
-                  {st === 'Bookmarked' && bookmarkedIds.length > 0 ? ` (${bookmarkedIds.length})` : ''}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select
-                className="input sm-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                aria-label="Sort problems"
-                style={{ maxWidth: 165 }}
-              >
-                <option value="default">Sort: Default</option>
-                <option value="easy_first">Easy → Hard</option>
-                <option value="hard_first">Hard → Easy</option>
-                <option value="shortest">Shortest Time</option>
-                <option value="longest">Longest Time</option>
-              </select>
-              <div className="vz2-mode-pills" role="group" aria-label="Problem display mode">
-                <button type="button" className={problemView === 'list' ? 'active' : ''} onClick={() => setProblemView('list')} title="Compact List View" aria-label="Compact List View">
-                  <List size={14} />
-                </button>
-                <button type="button" className={problemView === 'grid' ? 'active' : ''} onClick={() => setProblemView('grid')} title="Grid View" aria-label="Grid View">
-                  <LayoutGrid size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
-          {filteredProblems.length === 0 ? (
-            <div className="history-card">
-              <div className="history-empty">No problems match your search filter.</div>
-            </div>
-          ) : problemView === 'list' ? (
-            <div className="v3-prob-table-wrap">
-              <table className="v3-prob-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 44 }}>Status</th>
-                    <th>Problem</th>
-                    <th>Difficulty</th>
-                    <th>Topic</th>
-                    <th>Time</th>
-                    <th style={{ width: 44 }}>Save</th>
-                    <th style={{ width: 120, textAlign: 'right' }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredProblems.map((p) => {
-                    const isBm = bookmarkedIds.includes(p.id);
-                    const isSolved = solvedIds.includes(p.id);
-                    const isTried = !isSolved && attemptedIds.includes(p.id);
-                    return (
-                      <tr key={p.id} onClick={() => onOpenSoloPractice(p.id)}>
-                        <td style={{ textAlign: 'center' }}>
-                          {isSolved ? (
-                            <CheckCircle2 size={16} color="#10b981" aria-label="Solved" />
-                          ) : isTried ? (
-                            <Clock size={15} color="#f59e0b" aria-label="Attempted" />
-                          ) : (
-                            <span style={{ color: 'var(--dim)' }}>—</span>
-                          )}
-                        </td>
-                        <td><strong>{p.title}</strong></td>
-                        <td>
-                          <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>{p.difficulty}</span>
-                        </td>
-                        <td className="muted">{p.category}</td>
-                        <td className="mono muted">{p.timeLimitMin}m</td>
-                        <td>
-                          <button
-                            type="button"
-                            className={`bookmark-btn ${isBm ? 'active' : ''}`}
-                            onClick={(e) => handleToggleBookmark(e, p.id)}
-                            aria-label={isBm ? `Remove bookmark for ${p.title}` : `Bookmark ${p.title}`}
-                          >
-                            <Bookmark size={14} fill={isBm ? 'currentColor' : 'none'} />
-                          </button>
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <button
-                            type="button"
-                            className="btn sm primary"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenSoloPractice(p.id);
-                            }}
-                          >
-                            Practice
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="problem-grid">
-              {filteredProblems.map((p) => {
-                const isBm = bookmarkedIds.includes(p.id);
-                return (
-                  <div
-                    key={p.id}
-                    role="button"
-                    tabIndex={0}
-                    className="problem-card"
-                    onClick={() => onOpenSoloPractice(p.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onOpenSoloPractice(p.id);
-                      }
-                    }}
-                  >
-                    <div className="problem-card-top">
-                      <span className={`diff-badge ${p.difficulty.toLowerCase()}`}>
-                        {p.difficulty}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {solvedIds.includes(p.id) && <span className="chip-green" style={{ fontSize: 10 }}>Solved</span>}
-                        {!solvedIds.includes(p.id) && attemptedIds.includes(p.id) && <span className="lang-pill" style={{ fontSize: 10 }}>Tried</span>}
-                        <span className="problem-time">
-                          <Clock size={11} /> {p.timeLimitMin}m
-                        </span>
-                        <button
-                          type="button"
-                          className={`bookmark-btn ${isBm ? 'active' : ''}`}
-                          onClick={(e) => handleToggleBookmark(e, p.id)}
-                          aria-label={isBm ? `Remove bookmark for ${p.title}` : `Bookmark ${p.title}`}
-                          title={isBm ? 'Bookmarked' : 'Bookmark problem'}
-                        >
-                          <Bookmark size={13} fill={isBm ? 'currentColor' : 'none'} />
-                        </button>
-                      </div>
-                    </div>
-                    <h3>{p.title}</h3>
-                    <div className="problem-card-foot">
-                      <span className="problem-cat">{p.category}</span>
-                      {!isCandidateMode ? (
-                        <button
-                          type="button"
-                          className="card-practice-pill card-interview-pill"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInterviewTarget({ id: p.id, title: p.title, timeLimitMin: p.timeLimitMin });
-                            setInterviewTitle(`${p.title} Interview`);
-                            setInterviewLang('javascript');
-                            setInterviewDuration(p.timeLimitMin);
-                          }}
-                          title="Intentionally create a live interview room with this problem"
-                        >
-                          Use in Interview
-                        </button>
-                      ) : (
-                        <span className="card-practice-hint">Practice</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </section>
-
-        {/* Private Custom Question Bank (Owner-scoped — Question Preparation Mode) */}
-        {!isCandidateMode && (
-          <div id="custom-questions">
-            <CustomProblemsPanel
-              user={user}
-              onOpenAuth={onOpenAuth}
-              onLaunchRoom={onLaunchCreatedRoom}
-            />
-          </div>
-        )}
 
         {/* Sample Scorecards (Clearly separated from real user sessions) */}
         {sampleRooms.length > 0 && (
@@ -1182,98 +845,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onCancel={() => setDeleteTarget(null)}
       />
 
-      {interviewTarget && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setInterviewTarget(null)}>
-          <div className="modal-card auth-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3>Create Interview Room</h3>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 12px' }}>
-              Confirm details to intentionally create a live room for <strong>{interviewTarget.title}</strong>.
-              Personal practice drafts and stats remain separate.
-            </p>
-            <label className="field">
-              <span>Session Title</span>
-              <input
-                type="text"
-                className="input"
-                value={interviewTitle}
-                onChange={(e) => setInterviewTitle(e.target.value)}
-              />
-            </label>
-            <div className="field-row">
-              <label className="field">
-                <span>Language</span>
-                <select
-                  className="input"
-                  value={interviewLang}
-                  onChange={(e) => setInterviewLang(e.target.value as Language)}
-                >
-                  <option value="javascript">JavaScript</option>
-                  <option value="python">Python 3</option>
-                  <option value="java">Java</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Duration (min)</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  min={5}
-                  max={180}
-                  value={interviewDuration}
-                  onChange={(e) => setInterviewDuration(Number(e.target.value) || interviewTarget.timeLimitMin)}
-                />
-              </label>
-            </div>
-            <div className="modal-actions" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-              <button type="button" className="btn" onClick={() => setInterviewTarget(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={creating}
-                onClick={async () => {
-                  const target = interviewTarget;
-                  setInterviewTarget(null);
-                  await handleCreateProblemRoom(
-                    target.id,
-                    interviewTitle.trim() || `${target.title} Interview`,
-                    interviewDuration,
-                    interviewLang
-                  );
-                }}
-              >
-                {creating ? 'Creating...' : 'Confirm & Create Room'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {toast && <div className="toast-pill">{toast}</div>}
     </AppShell>
   );
 
-  async function handleCreateProblemRoom(pId: string, pTitle: string, pMin: number, pLang: Language = 'javascript') {
-    if (createLockRef.current) return;
-    createLockRef.current = true;
-    setCreating(true);
-    try {
-      await onCreateRoom({
-        title: pTitle,
-        candidateName: 'Candidate',
-        interviewerName: user?.name || interviewerName.trim() || 'Interviewer',
-        problemId: pId,
-        language: pLang,
-        durationMin: pMin,
-      });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to create room.');
-    } finally {
-      setCreating(false);
-      createLockRef.current = false;
-    }
-  }
 };

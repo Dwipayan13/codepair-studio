@@ -998,6 +998,55 @@ async function start() {
     });
   });
 
+  app.put('/api/custom-problems/:id', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const { title, difficulty, category, prompt, durationMin } = req.body ?? {};
+    const cleanTitle = String(title ?? '').trim().slice(0, 100);
+    const cleanPrompt = String(prompt ?? '').trim().slice(0, 4000);
+    if (!cleanTitle || cleanPrompt.length < 10) {
+      res.status(400).json({ error: 'Title and a detailed prompt (min 10 chars) are required.' });
+      return;
+    }
+    const item = db.updateCustomProblem(req.params.id, user.id, {
+      title: cleanTitle,
+      difficulty: String(difficulty ?? 'Medium') as 'Easy' | 'Medium' | 'Hard',
+      category: String(category ?? 'Custom').trim().slice(0, 40) || 'Custom',
+      prompt: cleanPrompt,
+      durationMin: Math.max(5, Math.min(180, Number(durationMin) || 30)),
+    });
+    if (!item) {
+      res.status(404).json({ error: 'Custom question not found.' });
+      return;
+    }
+    res.json({ item });
+  });
+
+  app.post('/api/custom-problems/:id/duplicate', (req, res) => {
+    const user = getSessionUserFromReq(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const existing = db.getCustomProblem(req.params.id);
+    if (!existing || existing.ownerUserId !== user.id) {
+      res.status(404).json({ error: 'Custom question not found.' });
+      return;
+    }
+    const copy = db.createCustomProblem({
+      ownerUserId: user.id,
+      title: `${existing.title} (Copy)`.slice(0, 100),
+      difficulty: existing.difficulty,
+      category: existing.category,
+      prompt: existing.prompt,
+      durationMin: existing.durationMin,
+    });
+    res.status(201).json({ item: copy });
+  });
+
   app.delete('/api/custom-problems/:id', (req, res) => {
     const user = getSessionUserFromReq(req);
     if (!user) {
