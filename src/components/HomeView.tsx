@@ -22,7 +22,15 @@ import {
 import { AppShell } from './AppShell';
 import { HeroPreview } from './HeroPreview';
 import { ROOM_TYPES, type RoomCreationPrefill } from '../data/roomCapabilities';
-import { getDailyProblem, markDailyOpened } from '../utils/dailyChallenge';
+import {
+  DAILY_EVENT_NAME,
+  formatCountdownHuman,
+  getDailyProblem,
+  getMsUntilNextDaily,
+  getUtcDayKey,
+  isDailyCompletedLocally,
+  markDailyOpened,
+} from '../utils/dailyChallenge';
 import { PROBLEM_BANK, findProblem } from '../../shared/problems';
 import {
   Language,
@@ -137,6 +145,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   });
   const [solvedIds, setSolvedIds] = useState<string[]>([]);
+  const [, setDailySyncRev] = useState(0);
+
+  useEffect(() => {
+    const onDaily = () => setDailySyncRev((v) => v + 1);
+    window.addEventListener(DAILY_EVENT_NAME, onDaily);
+    window.addEventListener('storage', onDaily);
+    window.addEventListener('focus', onDaily);
+    const id = window.setInterval(onDaily, 60_000);
+    return () => {
+      window.removeEventListener(DAILY_EVENT_NAME, onDaily);
+      window.removeEventListener('storage', onDaily);
+      window.removeEventListener('focus', onDaily);
+      window.clearInterval(id);
+    };
+  }, []);
   const [attemptedIds, setAttemptedIds] = useState<string[]>([]);
 
   // Confirmation modal for deletion
@@ -697,29 +720,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Problem Bank */}
         <section id="problems" className="home-section">
           {(() => {
-            const daily = getDailyProblem();
-            const dailyDone = solvedIds.includes(daily.id);
+            const nowMs = Date.now();
+            const dayKey = getUtcDayKey(nowMs);
+            const daily = getDailyProblem(nowMs);
+            const dailyDone =
+              solvedIds.includes(daily.id) || isDailyCompletedLocally(daily.id, dayKey);
+            const nextIn = formatCountdownHuman(getMsUntilNextDaily(nowMs));
             return (
               <div
                 id="daily-challenge"
                 className="history-card daily-challenge-card"
-                style={{ padding: 14, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, scrollMarginTop: 84 }}
+                style={{
+                  padding: 14,
+                  marginBottom: 16,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  scrollMarginTop: 84,
+                  ...(dailyDone
+                    ? { borderColor: 'rgba(16, 185, 129, 0.45)' }
+                    : {}),
+                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span className="chip-green">{dailyDone ? 'Daily Challenge · Completed' : 'Daily Challenge'}</span>
+                  <span className="chip-green">{dailyDone ? 'Completed' : 'Daily Challenge'}</span>
                   <strong>{daily.title}</strong>
                   <span className={`diff-badge ${daily.difficulty.toLowerCase()}`}>{daily.difficulty}</span>
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{daily.category} • ~{daily.timeLimitMin}m</span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {daily.category} • ~{daily.timeLimitMin}m
+                    {dailyDone ? ` • Next in ${nextIn}` : ''}
+                  </span>
                 </div>
                 <button
                   type="button"
-                  className="btn primary sm"
+                  className={dailyDone ? 'btn sm' : 'btn primary sm'}
                   onClick={() => {
-                    markDailyOpened();
+                    markDailyOpened(dayKey);
                     onOpenSoloPractice(daily.id);
                   }}
                 >
-                  {dailyDone ? 'Review Solution' : 'Solve Daily Challenge'} <ArrowRight size={13} />
+                  {dailyDone ? 'See the code' : 'Solve Daily Challenge'} <ArrowRight size={13} />
                 </button>
               </div>
             );

@@ -35,7 +35,13 @@ import { CodeEditor } from './CodeEditor';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MarkdownText } from './MarkdownText';
 import { ThemeToggle } from './ThemeToggle';
-import { getDailyProblem, markDailyCompleted, markDailyOpened } from '../utils/dailyChallenge';
+import {
+  formatCountdownHuman,
+  getDailyProblem,
+  getMsUntilNextDaily,
+  markDailyCompleted,
+  markDailyOpened,
+} from '../utils/dailyChallenge';
 
 interface SoloPracticeViewProps {
   problemId: string;
@@ -958,14 +964,32 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
                   <div className="resume-hint">
                     Passed: {lastReport.passedCount}/{lastReport.totalCount} · Time: {formatClock(lastReport.activeSec)} · Hints: {lastReport.hintsUsed} · {lastReport.aiAssisted ? 'AI-assisted' : 'Solved Independently'}
                   </div>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn sm primary" onClick={() => onSelectProblem(nextProblem.id)}>
-                      Next: {nextProblem.title} <ArrowRight size={12} />
-                    </button>
-                    <button type="button" className="btn sm" onClick={() => setBottomTab('tests')}>
-                      Retry Problem
-                    </button>
-                  </div>
+                  {problem.id === getDailyProblem().id ? (
+                    <>
+                      {lastReport.totalCount > 0 && lastReport.passedCount === lastReport.totalCount && (
+                        <div style={{ marginTop: 8, fontSize: 12.5, color: '#10b981', fontWeight: 600 }}>
+                          Daily Challenge completed! New daily challenge refreshes in {formatCountdownHuman(getMsUntilNextDaily())}.
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                        <button type="button" className="btn sm primary" onClick={onBack}>
+                          Back to Home
+                        </button>
+                        <button type="button" className="btn sm" onClick={() => setBottomTab('tests')}>
+                          Retry Problem
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn sm primary" onClick={() => onSelectProblem(nextProblem.id)}>
+                        Next: {nextProblem.title} <ArrowRight size={12} />
+                      </button>
+                      <button type="button" className="btn sm" onClick={() => setBottomTab('tests')}>
+                        Retry Problem
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -982,8 +1006,8 @@ export const SoloPracticeView: React.FC<SoloPracticeViewProps> = ({
               </div>
             </div>
             <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto' }}>
-              <div className="field-row">
-                <select className="input sm-select" value={mentorLevel} onChange={(e) => setMentorLevel(Number(e.target.value))} aria-label="AI help level">
+              <div className="field-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                <select className="input sm-select" style={{ flex: 1, minWidth: 128 }} value={mentorLevel} onChange={(e) => setMentorLevel(Number(e.target.value))} aria-label="AI help level">
                   <option value={1}>Level 1: Small Hint</option>
                   <option value={2}>Level 2: Guided Thinking</option>
                   <option value={3}>Level 3: Algorithm</option>
