@@ -62,7 +62,9 @@ function parseProblemTab(raw: string | null): ProblemCenterTab {
     raw === 'bookmarked' ||
     raw === 'solved' ||
     raw === 'attempted' ||
-    raw === 'collections'
+    raw === 'collections' ||
+    raw === 'revision' ||
+    raw === 'history'
   ) {
     return raw;
   }
@@ -744,8 +746,8 @@ export default function App() {
             },
             aiInterview: navigateAiInterview,
             coach: navigateCoach,
-            assessments: () => navigateAssessmentHub(),
-            classroom: () => navigateClassroomHub(),
+            assessments: (prefill?: RoomCreationPrefill) => navigateAssessmentHub(prefill),
+            classroom: (prefill?: RoomCreationPrefill) => navigateClassroomHub(prefill),
             createHub: () => {
               window.location.hash = '#/create';
               setRoute({ page: 'create-hub' });

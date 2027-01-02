@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
+  Download,
   Edit3,
   Eye,
   FolderPlus,
@@ -8,8 +9,10 @@ import {
   Play,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Trophy,
+  Upload,
   X,
 } from 'lucide-react';
 import type { Difficulty, UserProfile } from '../../shared/types';
@@ -31,6 +34,7 @@ interface CustomProblemsPanelProps {
   onLaunchRoom: (roomId: string, interviewerKey: string) => void;
   onOpenAssessments?: () => void;
   onAddToCollection?: (item: { kind: 'custom'; id: string; title: string; difficulty: Difficulty; category: string }) => void;
+  onAddToBuilder?: (item: CustomProblemItem) => void;
   onItemsChange?: (items: CustomProblemItem[]) => void;
   openCreateSignal?: number;
 }
@@ -41,6 +45,7 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
   onLaunchRoom,
   onOpenAssessments,
   onAddToCollection,
+  onAddToBuilder,
   onItemsChange,
   openCreateSignal,
 }) => {
@@ -62,6 +67,115 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
   const [topicFilter, setTopicFilter] = useState('All');
   const [previewItem, setPreviewItem] = useState<CustomProblemItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomProblemItem | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiTopic, setAiTopic] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRaw, setImportRaw] = useState('');
+  const [importErr, setImportErr] = useState<string | null>(null);
+
+  const handleExportJson = () => {
+    const payload = items.map(({ title: t, difficulty: d, category: c, prompt: pr, durationMin: dm }) => ({
+      title: t, difficulty: d, category: c, prompt: pr, durationMin: dm,
+    }));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'codepair-private-questions.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Exported ${payload.length} private question(s).`);
+  };
+
+  const handleAiDraft = async () => {
+    if (!aiTopic.trim()) {
+      setError('Enter a topic first for AI draft generation.');
+      return;
+    }
+    setAiBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/ai/generate-question', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          topic: aiTopic.trim(),
+          difficulty,
+          roleFocus: 'Software Engineer',
+          language: 'javascript',
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.review) throw new Error(d.message || d.error || 'AI assistant unavailable.');
+      setTitle(title || `${aiTopic.trim()} Challenge`);
+      setCategory(aiTopic.trim().slice(0, 40));
+      setPrompt(String(d.review).slice(0, 4000));
+      setNotice('AI draft inserted for your review — nothing is saved until you click Save Private Question.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to generate AI draft.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleImportSubmit = async () => {
+    setImportErr(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(importRaw);
+    } catch {
+      setImportErr('Invalid JSON format. Provide an array of { title, difficulty, category, prompt, durationMin }.');
+      return;
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      setImportErr('Expected a non-empty JSON array of question objects.');
+      return;
+    }
+    const existingTitles = new Set(items.map((x) => x.title.toLowerCase()));
+    const errors: string[] = [];
+    const valid: Array<{ title: string; difficulty: Difficulty; category: string; prompt: string; durationMin: number }> = [];
+    parsed.slice(0, 50).forEach((row, idx) => {
+      const r = row as Record<string, unknown>;
+      const t = String(r?.title ?? '').trim();
+      const pr = String(r?.prompt ?? '').trim();
+      const diff = String(r?.difficulty ?? 'Medium');
+      if (!t || pr.length < 10) errors.push(`Row ${idx + 1}: title & prompt (min 10 chars) required.`);
+      else if (!['Easy', 'Medium', 'Hard'].includes(diff)) errors.push(`Row ${idx + 1}: invalid difficulty "${diff}".`);
+      else if (existingTitles.has(t.toLowerCase())) errors.push(`Row ${idx + 1}: duplicate title "${t}".`);
+      else {
+        existingTitles.add(t.toLowerCase());
+        valid.push({
+          title: t.slice(0, 100),
+          difficulty: diff as Difficulty,
+          category: String(r?.category ?? 'Custom').trim().slice(0, 40) || 'Custom',
+          prompt: pr.slice(0, 4000),
+          durationMin: Math.max(5, Math.min(180, Number(r?.durationMin) || 30)),
+        });
+      }
+    });
+    if (errors.length > 0 && valid.length === 0) {
+      setImportErr(errors.slice(0, 4).join(' '));
+      return;
+    }
+    let added: CustomProblemItem[] = [];
+    for (const q of valid) {
+      const res = await fetch('/api/custom-problems', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(q),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.item) added.push(d.item);
+      }
+    }
+    syncItems([...added, ...items]);
+    setImportOpen(false);
+    setImportRaw('');
+    setNotice(`Imported ${added.length} question(s)${errors.length > 0 ? ` (${errors.length} skipped)` : ''}.`);
+  };
 
   useEffect(() => {
     if (openCreateSignal && openCreateSignal > 0 && user) {
@@ -230,13 +344,23 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
           </p>
         </div>
         {user ? (
-          <button
-            type="button"
-            className="btn sm primary"
-            onClick={() => (formOpen ? resetForm() : setFormOpen(true))}
-          >
-            <Plus size={13} /> {formOpen ? 'Cancel' : 'New Custom Question'}
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn sm" onClick={() => setImportOpen((v) => !v)}>
+              <Upload size={13} /> Import JSON
+            </button>
+            {items.length > 0 && (
+              <button type="button" className="btn sm" onClick={handleExportJson}>
+                <Download size={13} /> Export JSON
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn sm primary"
+              onClick={() => (formOpen ? resetForm() : setFormOpen(true))}
+            >
+              <Plus size={13} /> {formOpen ? 'Cancel' : 'New Custom Question'}
+            </button>
+          </div>
         ) : (
           <button type="button" className="btn sm primary" onClick={() => onOpenAuth('login')}>
             Sign In to Create
@@ -247,13 +371,56 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
       {!user && (
         <div className="history-card" style={{ padding: 28, textAlign: 'center' }}>
           <Lock size={28} style={{ color: 'var(--accent)', marginBottom: 8 }} />
-          <h3 style={{ margin: '4px 0 6px' }}>Your Private Question Bank is Protected</h3>
-          <p className="muted" style={{ maxWidth: 460, margin: '0 auto 14px', fontSize: 13.5 }}>
-            Sign in to author custom interview questions, keep them private to your account, duplicate variations, and launch them directly in live interviews.
+          <h3 style={{ margin: '4px 0 6px' }}>Build Your Private Question Bank</h3>
+          <p className="muted" style={{ maxWidth: 480, margin: '0 auto 14px', fontSize: 13.5 }}>
+            Create your own question bank, organize interview questions and reuse them in future assessments.
           </p>
-          <button type="button" className="btn primary" onClick={() => onOpenAuth('login')}>
-            Sign In to Create
-          </button>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="btn primary" onClick={() => onOpenAuth('login')}>
+              Sign In
+            </button>
+            <button type="button" className="btn" onClick={() => onOpenAuth('register')}>
+              Create Free Account
+            </button>
+          </div>
+        </div>
+      )}
+
+      {user && importOpen && (
+        <div className="create-card" style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: 14.5 }}>Import Questions (JSON Array)</strong>
+            <button type="button" className="btn sm" onClick={() => setImportOpen(false)}><X size={14} /></button>
+          </div>
+          <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+            Paste an array of objects with <code>title</code>, <code>difficulty</code>, <code>category</code>, <code>durationMin</code>, and <code>prompt</code> (min 10 chars). Duplicates are skipped safely.
+          </p>
+          <textarea
+            className="input mono"
+            rows={5}
+            placeholder={'[\n  { "title": "LRU Cache Variant", "difficulty": "Medium", "category": "Design", "durationMin": 35, "prompt": "Design a thread-safe LRU cache with TTL support..." }\n]'}
+            value={importRaw}
+            onChange={(e) => setImportRaw(e.target.value)}
+          />
+          {importErr && <div className="form-error">{importErr}</div>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn sm primary" onClick={handleImportSubmit}>Validate &amp; Import</button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() =>
+                setImportRaw(
+                  JSON.stringify(
+                    [{ title: 'Sample Rate Limiter', difficulty: 'Medium', category: 'Design', durationMin: 35, prompt: 'Implement a sliding window rate limiter allowing K requests per T seconds per user.' }],
+                    null,
+                    2
+                  )
+                )
+              }
+            >
+              Load Template Example
+            </button>
+          </div>
         </div>
       )}
 
@@ -329,6 +496,19 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
               required
             />
           </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: 10, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)', alignItems: 'center' }}>
+            <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 180 }}
+              placeholder="Optional AI Assistant topic (e.g. Intervals, Trie, Sliding Window)..."
+              value={aiTopic}
+              onChange={(e) => setAiTopic(e.target.value)}
+            />
+            <button type="button" className="btn sm" disabled={aiBusy} onClick={handleAiDraft}>
+              {aiBusy ? 'Generating Draft...' : 'Draft with AI'}
+            </button>
+          </div>
           {error && <div className="form-error">{error}</div>}
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="submit" className="btn primary sm" disabled={busy}>
@@ -415,6 +595,11 @@ export const CustomProblemsPanel: React.FC<CustomProblemsPanelProps> = ({
                     <button type="button" className="btn sm primary" onClick={() => handleLaunch(it.id)} title="Create live interview room">
                       <Play size={12} /> Use in Interview
                     </button>
+                    {onAddToBuilder && (
+                      <button type="button" className="btn sm" onClick={() => onAddToBuilder(it)} title="Add to Interview Builder">
+                        + Build
+                      </button>
+                    )}
                     <button type="button" className="btn sm" onClick={() => setPreviewItem(it)} title="Preview question">
                       <Eye size={12} />
                     </button>

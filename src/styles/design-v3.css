@@ -1474,3 +1474,116 @@ textarea.input:focus {
   display: block;
   margin-top: 8px;
 }
+
+/* ==========================================================================
+ * Phase 03 Problem Center — Compact Progress, Preview Drawer & Builder Bar
+ * ========================================================================== */
+.pc-compact-progress {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.pc-inline-metrics {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.pc-metric-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition: background-color 0.14s ease;
+}
+
+.pc-metric-btn:hover {
+  background: var(--surface-2);
+}
+
+.pc-metric-btn strong {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.pc-metric-btn span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pc-inline-diffs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pc-diff-chip {
+  width: 108px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-diff-chip:hover {
+  border-color: var(--accent);
+}
+
+.pc-preview-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 100vw);
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  box-shadow: var(--shadow-pop);
+  z-index: 90;
+}
+
+.pc-builder-bar {
+  position: fixed;
+  left: 268px;
+  right: 20px;
+  bottom: 16px;
+  z-index: 50;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  padding: 12px 16px;
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .pc-builder-bar {
+    left: 12px;
+    right: 12px;
+    bottom: 70px;
+  }
+}
